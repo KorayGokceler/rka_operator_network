@@ -44,6 +44,24 @@ Konvansiyonlar (zaman, açı, polarizasyon, RCS tanımı): `docs/CONVENTIONS.md`
 | 3 | Ölçek | 1M bilinmeyen, bellek/hız optimizasyonu, SAI ön koşullayıcı |
 | 4 | İleri | MPI/GPU, frekans taraması, ISAR, operatör ağı için veri seti üretimi |
 
+## Durum (Faz 1 tamamlandı)
+
+**1M bilinmeyen kabul testi geçti** — PEC küre, N = 1.004.670, CFIE, MLFMA (9 seviye), 4 çekirdek:
+toplam 141 s, tepe bellek 7.2 GB (hedef ≤ 12 GB), GMRES+SAI 23 iterasyon, monostatik RCS hatası
+−0.19 dB (tol 1e-3) / −0.026 dB (tol 1e-4). MLFMA matris-vektör hatası 3 hanede 2.5–6e-4.
+
+| N | Seviye | Kurulum | Matvec | İter. | Toplam | Tepe RAM | RCS hatası |
+|---|---|---|---|---|---|---|---|
+| 9.720 | 5 | 0.9 s | 0.017 s | 11 | 1.1 s | 0.07 GB | −0.05 dB |
+| 50.430 | 6 | 4.4 s | 0.076 s | 14 | 5.6 s | 0.35 GB | +0.08 dB |
+| 201.720 | 7 | 17 s | 0.32 s | 18 | 23 s | 1.4 GB | +0.02 dB |
+| 499.230 | 8 | 43 s | 1.02 s | 20 | 65 s | 3.6 GB | −0.12 dB |
+| 1.004.670 | 9 | 91 s | 2.0 s | 23 | 141 s | 7.2 GB | −0.19 dB |
+
+Ayrıntılar: core/mlfma/README.md. Sonraki iyileştirmeler: SAI kurulumunda yakın alan kopyasını
+kaldırmak (tepe belleği ~3 GB düşürür), yakın alan doldurmada üçgen-çifti paylaşımı ve EFIE
+simetrisi (~2× hız), çok sağ taraflı (blok) GMRES ile monostatik taramaların hızlandırılması.
+
 ## Doğrulama
 1. PEC küre ↔ Mie serisi (monostatik frekans taraması + bistatik desen)
 2. MLFMA ↔ yoğun MoM matris-vektör karşılaştırması

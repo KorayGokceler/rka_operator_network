@@ -13,6 +13,8 @@ struct MlfmaOptions {
   bool   near_field_single = true;      // store near-field matrix as complex<float>
   int    num_threads = 0;               // 0 = OpenMP default
   mom::AssemblyOptions assembly{};      // quadrature for near-field entries / RHS
+  // Implementation extras (all defaulted; see core/mlfma/README.md): interp_order, pattern_points,
+  // truncation_trim, truncation_margin, precision, single_noise_threshold, verbose.
 };
 
 // progress(stage, fraction): stage in {"tree","near_field","translation","patterns"}; fraction in [0,1].
@@ -48,3 +50,10 @@ public:
 
 The far-field evaluation after solving uses `mom::FarFieldEvaluator` on the coefficient vector
 (same as dense MoM), so it is not part of this API.
+
+Implementation extras on `MlfmaOperator` (not required by callers): `memory_report()`,
+`print_memory_report()`, `level_info()`, `setup_timings()`, `last_apply_timings()`, `apply_far()`,
+`apply_near()`, `near_field_nnz()`. `apply()` is not re-entrant; `pm` must outlive the operator.
+
+Preconditioner policy used by `rka_solve` (`preconditioner: "auto"`): SAI on the near field
+(pattern 30). EFIE + MLFMA forces GMRES restart >= 100.

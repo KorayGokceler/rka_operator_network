@@ -1,6 +1,7 @@
 // The rka_solve pipeline: job.json -> mesh -> (dense MoM | MLFMA) -> solve -> far field -> result.h5.
 #include "solve_job.hpp"
 
+#include <cstdio>
 #include <sys/resource.h>
 
 #include <algorithm>
@@ -216,6 +217,11 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
   opt.tol = c.cfg.tol;
   opt.max_iter = c.cfg.max_iter;
   opt.restart = c.cfg.restart;
+  // MLFMA + EFIE needs a long Krylov memory (core/mlfma/README.md): enforce restart >= 100.
+  if (c.method == "mlfma" && c.form_name == "EFIE" && opt.restart < 100) {
+    std::fprintf(stderr, "rka_solve: EFIE + MLFMA: GMRES restart %d -> 100\n", opt.restart);
+    opt.restart = 100;
+  }
   opt.stop_flag = &c.stop.flag;
 
   // Warm start: previous solution of the same polarisation, used only when the right-hand sides are
@@ -540,7 +546,9 @@ static int run_inner(Ctx& c) {
   if (c.solver_type == "auto") c.solver_type = c.method == "mom" ? "direct" : "gmres";
   if (c.solver_type == "direct" && c.method != "mom") throw JobError(kExitUnsupported, "direct çözücü yalnızca method=mom ile kullanılabilir");
   c.precond = cfg.preconditioner;
-  if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : "block_jacobi";  // dense & MLFMA: block-Jacobi
+  // auto: dense iterative -> block-Jacobi on spatial boxes; MLFMA -> SAI on the near field
+  // (core/mlfma/README.md: the only preconditioner that converges for EFIE, robust and small for CFIE).
+  if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" ? "sai" : "block_jacobi");
   if (c.solver_type == "direct") c.precond = "none";
 
   // ---- setup event (MLFMA emits its own once the octree exists: levels/memory are known only then)
