@@ -52,8 +52,10 @@ TEST(TriangleRules, SumAndExactness) {
     EXPECT_NEAR(s, 1.0, 1e-13) << np;
     for (int q = 0; q < r.size(); ++q) {
       EXPECT_NEAR(r.bary[q][0] + r.bary[q][1] + r.bary[q][2], 1.0, 1e-14);
-      if (np != 13) EXPECT_GT(r.w[q], 0.0) << np;
-      if (np != 13) for (int k = 0; k < 3; ++k) EXPECT_GT(r.bary[q][k], 0.0);
+      if (np != 13) {
+        EXPECT_GT(r.w[q], 0.0) << np;
+        for (int k = 0; k < 3; ++k) EXPECT_GT(r.bary[q][k], 0.0);
+      }
     }
     // exact integration of l1^a l2^b : 2 a! b! / (a+b+2)!
     for (int a = 0; a <= r.degree; ++a)
@@ -188,7 +190,7 @@ TEST(Extraction, GreenIntegralsAccuracy) {
   TriangleFrame fr = TriangleFrame::make(A, B, C);
   const double k = 2 * PI / (10 * 1.3);  // k*h ~ 0.6 (h ~ 1.3)
   const double tests_d[] = {0.0, 0.01, 0.3};
-  std::vector<Vec3> in_plane = {fr.centroid, A + 0.3 * (B - A), 0.5 * (A + B), A, fr.centroid + 0.9 * fr.u[0], fr.centroid + 0.05 * fr.t[0]};
+  std::vector<Vec3> in_plane = {fr.centroid, Vec3(A + 0.3 * (B - A)), Vec3(0.5 * (A + B)), A, Vec3(fr.centroid + 0.9 * fr.u[0]), Vec3(fr.centroid + 0.05 * fr.t[0])};
   for (double dd : tests_d) {
     for (const Vec3& p0 : in_plane) {
       const Vec3 r = p0 + dd * fr.n;
@@ -220,7 +222,7 @@ TEST(Extraction, GradientGreenOffPlane) {
   TriangleFrame fr = TriangleFrame::make(A, B, C);
   const double k = 2 * PI / (10 * 1.3);
   for (double dd : {0.05, 0.3, -0.2, 1.5}) {
-    for (const Vec3& p0 : {fr.centroid, fr.centroid + 0.7 * fr.u[1], A + 0.1 * (B - A)}) {
+    for (const Vec3& p0 : std::vector<Vec3>{fr.centroid, Vec3(fr.centroid + 0.7 * fr.u[1]), Vec3(A + 0.1 * (B - A))}) {
       const Vec3 r = p0 + dd * fr.n;
       CVec3 W = gradient_green_extracted(fr, k, r, triangle_rule(7));
       CVec3 Wr = ref_integrate(fr, r, 64, [&](const Vec3& rp) {
@@ -243,8 +245,11 @@ TEST(Extraction, RemainderKernels) {
     // reference with extended precision via series check for small R, formula for larger R
     const double x = k * R;
     const cplx ref2 = ((1.0 + J * x) * std::exp(cplx(0, -x)) - 1.0) / (4 * PI * R * R * R);
-    if (x > 0.05) EXPECT_LT(std::abs(gg - ref2), 1e-9 * std::abs(ref2)) << R;
-    if (x <= 0.05 && x > 1e-3) EXPECT_LT(std::abs(gg - ref2), 1e-7 * std::abs(ref2)) << R;
+    if (x > 0.05) {
+      EXPECT_LT(std::abs(gg - ref2), 1e-9 * std::abs(ref2)) << R;
+    } else if (x > 1e-3) {
+      EXPECT_LT(std::abs(gg - ref2), 1e-7 * std::abs(ref2)) << R;
+    }
   }
   EXPECT_NEAR(green_remainder(k, 0.0).imag(), -k / (4 * PI), 1e-15);
 }

@@ -22,6 +22,7 @@
 // K0 is -grad_r I0. For r in the plane of S' and inside it, K0 is the Cauchy principal value
 // (normal component zero); K0 diverges logarithmically if r lies exactly on an edge of S' (a large
 // finite value is returned).
+#include <Eigen/Geometry>  // Vector3::cross
 #include "rka/quadrature/triangle_rules.hpp"
 #include "rka/types.hpp"
 

@@ -338,7 +338,7 @@ def icosphere(radius: float, n_div: int) -> tuple[np.ndarray, np.ndarray]:
 def _revolved_shape_mesh(shape: str, p: dict[str, float], h: float) -> tuple[np.ndarray, np.ndarray]:
     ratio = 1.0
     if shape == "sphere":
-        return icosphere(p["radius"], max(1, int(round(ICOSA_EDGE * p["radius"] / h))))
+        return icosphere(p["radius"], max(1, int(np.ceil(ICOSA_EDGE * p["radius"] / h))))
     elif shape == "ogive":
         a = p["half_length"] * np.tan(np.radians(p["half_angle_deg"]) / 2.0)
         prof = [
@@ -364,6 +364,7 @@ def _revolved_shape_mesh(shape: str, p: dict[str, float], h: float) -> tuple[np.
 # ---------------------------------------------------------------------------------------
 # gmsh drivers
 # ---------------------------------------------------------------------------------------
+MAX_EDGE_FACTOR = 1.25  # build_surface_mesh keeps max edge <= this * edge_length_m (best effort)
 _GMSH_LOCK = threading.RLock()
 _REVOLVED = {"sphere", "ogive", "double_ogive", "almond", "cone_sphere"}
 
@@ -429,16 +430,32 @@ def build_surface_mesh(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Generate and orient a surface mesh; returns (vertices (Nv,3) float64, triangles (Nt,3) int32).
 
-    Closed surfaces are oriented with outward normals; the plate gets +z normals.
+    Closed surfaces are oriented with outward normals; the plate gets +z normals.  The mesh is
+    refined iteratively (best effort) so that the longest edge does not exceed
+    ``MAX_EDGE_FACTOR * edge_length_m`` (1.25); this is impossible when the requested edge is
+    larger than the geometry itself.
     """
     h = float(edge_length_m)
     if not np.isfinite(h) or h <= 0:
         raise ValueError("edge_length_m must be positive")
     p = _resolve_params(shape, params)
-    if shape in _REVOLVED:
-        v, t = _revolved_shape_mesh(shape, p, h)
-    else:
-        v, t = _gmsh_surface_mesh(shape, p, h)
+    # The mesh generators only aim at the requested edge length on average.  Re-mesh with a
+    # corrected target until the longest edge is within MAX_EDGE_FACTOR * edge_length_m.
+    best = None
+    h_try = h
+    for _ in range(6):
+        if shape in _REVOLVED:
+            v, t = _revolved_shape_mesh(shape, p, h_try)
+        else:
+            v, t = _gmsh_surface_mesh(shape, p, h_try)
+        d = v[t[:, [0, 1, 2]]] - v[t[:, [1, 2, 0]]]
+        max_edge = float(np.sqrt(np.einsum("ijk,ijk->ij", d, d)).max())
+        if best is None or max_edge < best[0]:
+            best = (max_edge, v, t)
+        if max_edge <= MAX_EDGE_FACTOR * h:
+            break
+        h_try *= max(0.5, 0.95 * MAX_EDGE_FACTOR * h / max_edge)
+    _, v, t = best
     t = orient_outward(v, t).astype(np.int32)
     if shape == "plate":
         nz = triangle_normals(v, t)[:, 2]

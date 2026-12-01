@@ -169,3 +169,22 @@ def test_repeated_and_threaded_generation(tmp_path):
     for i in range(3):
         v, t = load_mesh(str(tmp_path / f"c{i}.msh"))
         assert mesh_stats(v, t)["closed"]
+
+
+@pytest.mark.parametrize("shape", list(H))
+@pytest.mark.parametrize("frac", [0.5, 0.25, 0.1])
+def test_max_edge_close_to_requested(shape, frac):
+    """The longest edge stays within 1.3x the requested edge length, also for coarse meshes."""
+    size = {"sphere": 1.0, "plate": 1.0, "cube": 1.0, "cylinder": 1.0,
+            "ogive": 0.254, "double_ogive": 0.254, "almond": 0.252, "cone_sphere": 0.53}[shape]
+    h = frac * size
+    v, t = build_surface_mesh(shape, {}, h)
+    assert mesh_stats(v, t)["max_edge_m"] <= 1.3 * h
+
+
+def test_max_edge_reported_backend_case():
+    h = 0.125
+    v, t = build_surface_mesh("sphere", {"radius": 0.3}, h)
+    assert mesh_stats(v, t)["max_edge_m"] <= 1.3 * h
+    v, t = build_surface_mesh("sphere", {"radius": 0.5}, 0.05)
+    assert mesh_stats(v, t)["max_edge_m"] <= 1.3 * 0.05
