@@ -1,0 +1,258 @@
+/**
+ * Types mirroring docs/contracts/rest_api.md and docs/contracts/solver_cli.md.
+ * Angles are degrees, lengths meters, frequencies Hz, RCS in m^2 / dBsm.
+ */
+
+export type GeometrySource = 'generated' | 'uploaded';
+
+export interface Geometry {
+  id: string;
+  name: string;
+  source: GeometrySource;
+  created_at: string;
+  n_vertices: number;
+  n_triangles: number;
+  n_edges: number;
+  closed: boolean;
+  bbox_min: [number, number, number];
+  bbox_max: [number, number, number];
+  max_edge_m: number;
+  mean_edge_m: number;
+  params: Record<string, unknown> & { shape?: string };
+}
+
+export interface ShapeParamDef {
+  name: string;
+  label: string;
+  unit?: string;
+  default: number;
+  min?: number;
+  max?: number;
+}
+
+export interface ShapeDef {
+  shape: string;
+  label: string;
+  params: ShapeParamDef[];
+}
+
+export type MeshSpec =
+  | { edge_length_m: number }
+  | { frequency_hz: number; elements_per_wavelength: number };
+
+export interface GenerateGeometryRequest {
+  shape: string;
+  params: Record<string, number>;
+  mesh: MeshSpec;
+  name?: string;
+}
+
+export interface MeshData {
+  vertices: Float32Array;
+  triangles: Uint32Array;
+}
+
+export interface MeshJson {
+  vertices: number[];
+  triangles: number[];
+}
+
+export interface Estimate {
+  wavelength_m: number;
+  max_edge_wavelengths: number;
+  n_unknowns: number;
+  recommended_method: 'mom' | 'mlfma';
+  estimated_memory_bytes: number;
+  mesh_ok: boolean;
+  warnings: string[];
+}
+
+/* ---------------------------------------------------------------- job config */
+
+export type AngleSpec = number | number[] | { start: number; stop: number; step: number };
+
+export type FormulationType = 'auto' | 'EFIE' | 'MFIE' | 'CFIE';
+export type MethodType = 'auto' | 'mom' | 'mlfma';
+export type SolverType = 'gmres' | 'fgmres' | 'bicgstab' | 'direct';
+export type PreconditionerType = 'auto' | 'none' | 'block_jacobi' | 'ilu0' | 'sai';
+export type ExcitationMode = 'monostatic' | 'bistatic';
+export type Polarization = 'theta' | 'phi';
+export type SaveCurrents = 'none' | 'first' | 'all';
+
+export interface JobConfig {
+  frequency_hz: number;
+  formulation: { type: FormulationType; alpha: number };
+  method: MethodType;
+  mlfma: { digits: number; leaf_box_wavelengths: number; near_field_precision?: 'single' | 'double' };
+  solver: {
+    type: SolverType;
+    restart: number;
+    tol: number;
+    max_iter: number;
+    preconditioner: PreconditionerType;
+  };
+  excitation: {
+    mode: ExcitationMode;
+    theta_deg: AngleSpec;
+    phi_deg: AngleSpec;
+    polarizations: Polarization[];
+  };
+  observation?: {
+    theta_deg: AngleSpec;
+    phi_deg: AngleSpec;
+  };
+  outputs: { save_currents: SaveCurrents; save_coefficients: boolean };
+}
+
+/* -------------------------------------------------------------- solver events */
+
+export type SolverStage = 'mesh' | 'fill' | 'precondition' | 'solve' | 'farfield' | 'write';
+
+export interface MeshEvent {
+  event: 'mesh';
+  n_vertices: number;
+  n_triangles: number;
+  n_unknowns: number;
+  closed: boolean;
+  max_edge_wavelengths: number;
+  bbox_min: [number, number, number];
+  bbox_max: [number, number, number];
+}
+
+export interface SetupEvent {
+  event: 'setup';
+  method: 'mom' | 'mlfma';
+  formulation: 'EFIE' | 'MFIE' | 'CFIE';
+  levels?: number;
+  memory_bytes: number;
+}
+
+export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export type SolverEvent =
+  | { event: 'start'; version: string; threads: number }
+  | MeshEvent
+  | SetupEvent
+  | { event: 'stage'; stage: Exclude<SolverStage, 'mesh'>; message?: string }
+  | { event: 'progress'; stage: SolverStage; fraction: number }
+  | { event: 'iteration'; excitation: number; n_excitations: number; iteration: number; residual: number }
+  | {
+      event: 'excitation_done';
+      excitation: number;
+      n_excitations: number;
+      iterations: number;
+      residual: number;
+      seconds: number;
+    }
+  | { event: 'done'; output: string; seconds: number; peak_memory_bytes: number }
+  | { event: 'error'; message: string }
+  | { event: 'status'; status: JobStatus };
+
+/* ---------------------------------------------------------------------- jobs */
+
+export interface JobProgress {
+  stage?: SolverStage;
+  fraction?: number;
+  excitation?: number;
+  n_excitations?: number;
+  iteration?: number;
+  residual?: number;
+}
+
+export interface Job {
+  id: string;
+  geometry_id: string;
+  name: string;
+  status: JobStatus;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  config: JobConfig;
+  progress: JobProgress | null;
+  mesh_info: MeshEvent | null;
+  setup_info: SetupEvent | null;
+  error: string | null;
+  summary: { seconds: number; peak_memory_bytes: number } | null;
+}
+
+export interface CreateJobRequest {
+  geometry_id: string;
+  name?: string;
+  config: Partial<JobConfig> & { frequency_hz: number };
+}
+
+/* ------------------------------------------------------------------- results */
+
+export type RcsPol = 'theta' | 'phi';
+
+export interface RcsMonostatic {
+  mode: 'monostatic';
+  frequency_hz: number;
+  tx: RcsPol;
+  rx: RcsPol;
+  theta_deg: number[];
+  phi_deg: number[];
+  sigma_m2: number[];
+  sigma_dbsm: number[];
+}
+
+export interface RcsBistatic {
+  mode: 'bistatic';
+  incidence: { theta_deg: number; phi_deg: number };
+  tx: RcsPol;
+  rx: RcsPol;
+  theta_deg: number[];
+  phi_deg: number[];
+  sigma_m2: number[];
+  sigma_dbsm: number[];
+}
+
+export type RcsResponse = RcsMonostatic | RcsBistatic;
+
+export interface CurrentsResponse {
+  excitation: number;
+  available: number[];
+  magnitude: number[];
+  min: number;
+  max: number;
+  real?: number[];
+  imag?: number[];
+}
+
+export interface ConvergenceExcitation {
+  index: number;
+  theta_deg: number;
+  phi_deg: number;
+  polarization: Polarization;
+  iterations: number;
+  residuals: number[];
+}
+
+export interface ConvergenceResponse {
+  excitations: ConvergenceExcitation[];
+}
+
+export interface MieMonostatic {
+  sigma_m2: number;
+  sigma_dbsm: number;
+}
+
+export interface MieBistatic {
+  theta_deg: number[];
+  sigma_theta_theta_dbsm: number[];
+  sigma_phi_phi_dbsm: number[];
+}
+
+/* -------------------------------------------------------------------- system */
+
+export interface Health {
+  status: 'ok' | string;
+  version: string;
+  solver: 'real' | 'mock';
+}
+
+export interface SystemInfo {
+  cpu_count: number;
+  memory_total_bytes: number;
+  memory_available_bytes: number;
+}

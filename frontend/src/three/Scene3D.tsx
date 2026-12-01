@@ -1,0 +1,93 @@
+import { useEffect, useMemo, type ReactNode } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { GizmoHelper, GizmoViewport, OrbitControls } from '@react-three/drei';
+import * as THREE from 'three';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { useUi } from '../store/ui';
+import type { Bounds } from './meshUtils';
+
+const BG = { dark: '#0a1018', light: '#e3e9f2' } as const;
+
+/** Directional light that follows the camera so the model is always lit from the viewer's side. */
+function HeadLight() {
+  const light = useMemo(() => new THREE.DirectionalLight('#ffffff', 1.6), []);
+  const { camera, scene } = useThree();
+  useEffect(() => {
+    scene.add(light);
+    scene.add(light.target);
+    return () => {
+      scene.remove(light);
+      scene.remove(light.target);
+    };
+  }, [scene, light]);
+  useFrame(() => {
+    light.position.copy(camera.position);
+  });
+  return null;
+}
+
+function FitCamera({ bounds, resetToken }: { bounds: Bounds; resetToken: number }) {
+  const { camera, controls, invalidate } = useThree();
+  useEffect(() => {
+    const cam = camera as THREE.PerspectiveCamera;
+    const fov = (cam.fov * Math.PI) / 180;
+    const dist = (bounds.radius / Math.sin(fov / 2)) * 1.15;
+    const dir = new THREE.Vector3(1.15, -1.6, 0.85).normalize();
+    const c = new THREE.Vector3(...bounds.center);
+    cam.position.copy(c).addScaledVector(dir, dist);
+    cam.near = Math.max(bounds.radius * 0.01, 1e-4);
+    cam.far = bounds.radius * 200;
+    cam.up.set(0, 0, 1);
+    cam.lookAt(c);
+    cam.updateProjectionMatrix();
+    const ctl = controls as unknown as OrbitControlsImpl | null;
+    if (ctl) {
+      ctl.target.copy(c);
+      ctl.update();
+    }
+    invalidate();
+  }, [bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius, resetToken, camera, controls, invalidate]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+export function Scene3D(props: {
+  bounds: Bounds;
+  children?: ReactNode;
+  resetToken?: number;
+  showGizmo?: boolean;
+  height?: number | string;
+  overlay?: ReactNode;
+}) {
+  const theme = useUi((s) => s.theme);
+  const { bounds } = props;
+  return (
+    <div className="viewport" style={{ height: props.height ?? 520 }}>
+      <Canvas
+        frameloop="demand"
+        dpr={[1, 2]}
+        gl={{ antialias: true, preserveDrawingBuffer: true }}
+        camera={{ fov: 38, up: [0, 0, 1], position: [3, -4, 2.5], near: 0.01, far: 1000 }}
+      >
+        <color attach="background" args={[BG[theme]]} />
+        <ambientLight intensity={0.55} />
+        <hemisphereLight args={['#ffffff', '#445066', 0.45]} />
+        <HeadLight />
+        <FitCamera bounds={bounds} resetToken={props.resetToken ?? 0} />
+        <OrbitControls makeDefault enableDamping={false} />
+        {props.children}
+        {props.showGizmo !== false && (
+          <GizmoHelper alignment="bottom-right" margin={[62, 62]}>
+            <GizmoViewport
+              axisColors={['#ff5d6c', '#4cd97b', '#4aa3ff']}
+              labelColor="#ffffff"
+              labels={['x', 'y', 'z']}
+              hideNegativeAxes
+              disabled
+            />
+          </GizmoHelper>
+        )}
+      </Canvas>
+      {props.overlay}
+    </div>
+  );
+}

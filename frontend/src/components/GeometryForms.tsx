@@ -1,0 +1,144 @@
+import { useEffect, useMemo, useState } from 'react';
+import { tr } from '../i18n/tr';
+import { useGenerateGeometry, useShapes, useUploadGeometry } from '../api/hooks';
+import type { Geometry, MeshSpec } from '../api/types';
+import { Field, FreqInput, Loading, NumInput, Toggle } from './ui';
+
+export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
+  const shapes = useShapes();
+  const gen = useGenerateGeometry();
+  const [shape, setShape] = useState<string>('');
+  const [params, setParams] = useState<Record<string, number>>({});
+  const [meshMode, setMeshMode] = useState<'edge' | 'freq'>('edge');
+  const [edge, setEdge] = useState(0.1);
+  const [freq, setFreq] = useState(3e8);
+  const [epw, setEpw] = useState(10);
+  const [name, setName] = useState('');
+
+  const def = useMemo(() => shapes.data?.find((s) => s.shape === shape), [shapes.data, shape]);
+
+  useEffect(() => {
+    if (shapes.data && !shape && shapes.data.length) setShape(shapes.data[0].shape);
+  }, [shapes.data, shape]);
+
+  useEffect(() => {
+    if (def) setParams(Object.fromEntries(def.params.map((p) => [p.name, p.default])));
+  }, [def]);
+
+  if (shapes.isLoading) return <Loading />;
+  if (!def) return null;
+
+  const valid =
+    def.params.every((p) => params[p.name] > (p.min ?? 0) - 1e-12 && params[p.name] > 0) &&
+    (meshMode === 'edge' ? edge > 0 : freq > 0 && epw > 0);
+
+  const submit = () => {
+    const mesh: MeshSpec = meshMode === 'edge' ? { edge_length_m: edge } : { frequency_hz: freq, elements_per_wavelength: epw };
+    gen.mutate(
+      { shape: def.shape, params, mesh, name: name.trim() || undefined },
+      { onSuccess: (g) => onCreated(g) },
+    );
+  };
+
+  return (
+    <form
+      className="fieldset"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) submit();
+      }}
+    >
+      <Field label={tr.geometry.shape}>
+        <select value={shape} onChange={(e) => setShape(e.target.value)} aria-label={tr.geometry.shape}>
+          {shapes.data!.map((s) => (
+            <option key={s.shape} value={s.shape}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="grid-2">
+        {def.params.map((p) => (
+          <Field key={p.name} label={`${p.label}${p.unit ? ` (${p.unit})` : ''}`}>
+            <NumInput
+              aria-label={p.label}
+              value={params[p.name] ?? p.default}
+              min={p.min}
+              max={p.max}
+              step={0.1}
+              onChange={(v) => setParams((s) => ({ ...s, [p.name]: v }))}
+            />
+          </Field>
+        ))}
+      </div>
+      <Field label={tr.geometry.meshSize}>
+        <Toggle
+          value={meshMode}
+          onChange={setMeshMode}
+          options={[
+            { value: 'edge', label: tr.geometry.byEdge },
+            { value: 'freq', label: tr.geometry.byFreq },
+          ]}
+        />
+      </Field>
+      {meshMode === 'edge' ? (
+        <Field label={`${tr.geometry.edgeLength} (m)`}>
+          <NumInput aria-label={tr.geometry.edgeLength} value={edge} onChange={setEdge} step={0.01} />
+        </Field>
+      ) : (
+        <div className="grid-2">
+          <Field label={tr.geometry.frequency}>
+            <FreqInput valueHz={freq} onChange={setFreq} />
+          </Field>
+          <Field label={tr.geometry.epw}>
+            <NumInput aria-label={tr.geometry.epw} value={epw} onChange={setEpw} step={1} />
+          </Field>
+        </div>
+      )}
+      <Field label={tr.geometry.name}>
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <button className="btn primary block" type="submit" disabled={!valid || gen.isPending}>
+        {gen.isPending ? tr.geometry.generating : tr.geometry.generate}
+      </button>
+    </form>
+  );
+}
+
+export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
+  const up = useUploadGeometry();
+  const [file, setFile] = useState<File | null>(null);
+  const [scale, setScale] = useState(1);
+  const [name, setName] = useState('');
+  return (
+    <form
+      className="fieldset"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!file) return;
+        up.mutate({ file, scale, name: name.trim() || undefined }, { onSuccess: (g) => onCreated(g) });
+      }}
+    >
+      <Field label={tr.geometry.file}>
+        <input
+          type="file"
+          accept=".msh,.stl,.obj"
+          aria-label={tr.geometry.file}
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          style={{ fontSize: 12, color: 'var(--text-dim)' }}
+        />
+      </Field>
+      <div className="grid-2">
+        <Field label={tr.geometry.scale}>
+          <NumInput aria-label={tr.geometry.scale} value={scale} onChange={setScale} />
+        </Field>
+        <Field label={tr.geometry.name}>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+      </div>
+      <button className="btn primary block" type="submit" disabled={!file || !(scale > 0) || up.isPending}>
+        {up.isPending ? tr.geometry.uploading : tr.common.upload}
+      </button>
+    </form>
+  );
+}

@@ -1,0 +1,221 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { tr } from '../i18n/tr';
+import type { JobStatus } from '../api/types';
+import { FREQ_UNIT_FACTOR, bestFreqUnit, fromHz, toHz, type FreqUnit } from '../lib/format';
+
+export function Panel(props: {
+  title?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  bodyClass?: string;
+  noBody?: boolean;
+}) {
+  return (
+    <section className={`panel ${props.className ?? ''}`}>
+      {(props.title || props.actions) && (
+        <div className="panel-head">
+          <h2>{props.title}</h2>
+          <span className="spacer" />
+          {props.actions}
+        </div>
+      )}
+      {props.noBody ? props.children : <div className={`panel-body ${props.bodyClass ?? ''}`}>{props.children}</div>}
+    </section>
+  );
+}
+
+export function Spinner() {
+  return <span className="spinner" role="status" aria-label={tr.common.loading} />;
+}
+
+export function Loading({ text = tr.common.loading }: { text?: string }) {
+  return (
+    <div className="loading-box">
+      <Spinner />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="empty">{children}</div>;
+}
+
+export function StatusBadge({ status }: { status: JobStatus }) {
+  return (
+    <span className={`badge ${status}`}>
+      {status === 'running' && <span className="dot" />}
+      {tr.status[status]}
+    </span>
+  );
+}
+
+export function KV({ items }: { items: [ReactNode, ReactNode][] }) {
+  return (
+    <dl className="kv">
+      {items.map(([k, v], i) => (
+        <div key={i} style={{ display: 'contents' }}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function Field(props: { label: ReactNode; children: ReactNode; hint?: ReactNode }) {
+  return (
+    <label className="field">
+      <span className="lbl">{props.label}</span>
+      {props.children}
+      {props.hint && <span className="faint small">{props.hint}</span>}
+    </label>
+  );
+}
+
+/** Numeric input that keeps the raw text while typing and commits valid numbers. */
+export function NumInput(props: {
+  value: number;
+  onChange: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  invalid?: boolean;
+  'aria-label'?: string;
+  disabled?: boolean;
+}) {
+  const [text, setText] = useState(String(props.value));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(String(props.value));
+  }, [props.value, focused]);
+  const parsed = Number(text.replace(',', '.'));
+  const bad = text.trim() === '' || !Number.isFinite(parsed) || props.invalid;
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      className={bad ? 'invalid' : undefined}
+      value={text}
+      aria-label={props['aria-label']}
+      disabled={props.disabled}
+      onFocus={() => setFocused(true)}
+      onBlur={() => {
+        setFocused(false);
+        setText(String(props.value));
+      }}
+      onChange={(e) => {
+        setText(e.target.value);
+        const v = Number(e.target.value.replace(',', '.'));
+        if (e.target.value.trim() !== '' && Number.isFinite(v)) props.onChange(v);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const st = props.step ?? 1;
+          const nv = props.value + (e.key === 'ArrowUp' ? st : -st);
+          const clamped = Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, nv));
+          const rounded = Number(clamped.toPrecision(12));
+          props.onChange(rounded);
+          setText(String(rounded));
+        }
+      }}
+    />
+  );
+}
+
+/** Frequency input with Hz/kHz/MHz/GHz unit selector. Value is always Hz. */
+export function FreqInput(props: { valueHz: number; onChange: (hz: number) => void; label?: string }) {
+  const [unit, setUnit] = useState<FreqUnit>(() => bestFreqUnit(props.valueHz));
+  return (
+    <div className="input-unit">
+      <NumInput
+        aria-label={props.label ?? tr.setup.frequency}
+        value={Number(fromHz(props.valueHz, unit).toPrecision(10))}
+        onChange={(v) => props.onChange(toHz(v, unit))}
+        min={0}
+      />
+      <select aria-label="Birim" value={unit} onChange={(e) => setUnit(e.target.value as FreqUnit)}>
+        {(Object.keys(FREQ_UNIT_FACTOR) as FreqUnit[]).map((u) => (
+          <option key={u} value={u}>
+            {u}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function Toggle<T extends string>(props: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: ReactNode; disabled?: boolean }[];
+}) {
+  return (
+    <div className="toggle" role="group">
+      {props.options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          className={props.value === o.value ? 'on' : ''}
+          disabled={o.disabled}
+          onClick={() => props.onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Tabs<T extends string>(props: {
+  value: T;
+  onChange: (v: T) => void;
+  tabs: { value: T; label: ReactNode }[];
+}) {
+  return (
+    <div className="tabs" role="tablist">
+      {props.tabs.map((t) => (
+        <button
+          key={t.value}
+          role="tab"
+          aria-selected={props.value === t.value}
+          className={props.value === t.value ? 'on' : ''}
+          onClick={() => props.onChange(t.value)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Check(props: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={`check ${props.disabled ? 'disabled' : ''}`}>
+      <input type="checkbox" checked={props.checked} disabled={props.disabled} onChange={(e) => props.onChange(e.target.checked)} />
+      {props.children}
+    </label>
+  );
+}
+
+export function ProgressBar({ fraction, large, ok }: { fraction: number; large?: boolean; ok?: boolean }) {
+  const pct = Math.max(0, Math.min(1, fraction)) * 100;
+  return (
+    <div
+      className={`progress ${large ? 'lg' : ''} ${ok ? 'ok' : ''}`}
+      role="progressbar"
+      aria-valuenow={Math.round(pct)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div style={{ width: `${pct}%` }} />
+    </div>
+  );
+}

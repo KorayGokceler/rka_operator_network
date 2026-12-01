@@ -1,0 +1,412 @@
+#include "rka/geometry/io.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <stdexcept>
+#include <string_view>
+#include <unordered_map>
+
+namespace rka::geometry {
+
+namespace {
+
+std::string slurp(const std::string& path) {
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  if (!f) throw std::runtime_error("cannot open mesh file: " + path);
+  std::fseek(f, 0, SEEK_END);
+  const long sz = std::ftell(f);
+  std::fseek(f, 0, SEEK_SET);
+  std::string s(static_cast<std::size_t>(std::max(0L, sz)), '\0');
+  const std::size_t rd = s.empty() ? 0 : std::fread(s.data(), 1, s.size(), f);
+  std::fclose(f);
+  if (rd != s.size()) throw std::runtime_error("short read on mesh file: " + path);
+  return s;
+}
+
+// Minimal text cursor with fast number parsing.
+struct Cursor {
+  const char* p;
+  const char* end;
+  Cursor(const std::string& s) : p(s.data()), end(s.data() + s.size()) {}
+  bool eof() const { return p >= end; }
+  void skip_ws() { while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p; }
+  void skip_blanks() { while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) ++p; }
+  void skip_line() {
+    const void* nl = p < end ? std::memchr(p, '\n', static_cast<std::size_t>(end - p)) : nullptr;
+    p = nl ? static_cast<const char*>(nl) + 1 : end;
+  }
+  std::string_view word() {
+    skip_ws();
+    const char* s = p;
+    while (p < end && !(*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+    return {s, static_cast<std::size_t>(p - s)};
+  }
+  bool real(double& v) {
+    skip_ws();
+    if (p >= end) return false;
+    const char* q = p;
+    if (*q == '+') ++q;  // from_chars does not accept leading '+'
+    auto r = std::from_chars(q, end, v);
+    if (r.ec != std::errc()) return false;
+    p = r.ptr;
+    return true;
+  }
+  bool integer(std::int64_t& v) {
+    skip_ws();
+    if (p >= end) return false;
+    auto r = std::from_chars(p, end, v);
+    if (r.ec != std::errc()) return false;
+    p = r.ptr;
+    return true;
+  }
+  // Same-line variants (do not cross newlines).
+  bool integer_inline(std::int64_t& v) {
+    skip_blanks();
+    if (p >= end || *p == '\n') return false;
+    auto r = std::from_chars(p, end, v);
+    if (r.ec != std::errc()) return false;
+    p = r.ptr;
+    return true;
+  }
+};
+
+[[noreturn]] void fail(const std::string& what, const std::string& path) {
+  throw std::runtime_error(what + " [" + path + "]");
+}
+
+std::int64_t need_int(Cursor& c, const char* what, const std::string& path) {
+  std::int64_t v;
+  if (!c.integer(v)) fail(std::string("parse error (integer ") + what + ")", path);
+  return v;
+}
+double need_real(Cursor& c, const char* what, const std::string& path) {
+  double v;
+  if (!c.real(v)) fail(std::string("parse error (real ") + what + ")", path);
+  return v;
+}
+
+// node-tag -> index map
+struct TagMap {
+  std::vector<std::int32_t> dense;
+  std::unordered_map<std::int64_t, std::int32_t> sparse;
+  bool use_dense = true;
+  void init(std::int64_t max_tag, std::int64_t n_nodes) {
+    use_dense = max_tag >= 0 && max_tag <= 4 * n_nodes + 1024;
+    if (use_dense) dense.assign(static_cast<std::size_t>(max_tag) + 1, -1);
+  }
+  void set(std::int64_t tag, std::int32_t idx) {
+    if (use_dense) {
+      if (tag < 0 || static_cast<std::size_t>(tag) >= dense.size()) dense.resize(static_cast<std::size_t>(tag) + 1, -1);
+      dense[static_cast<std::size_t>(tag)] = idx;
+    } else sparse[tag] = idx;
+  }
+  std::int32_t get(std::int64_t tag) const {
+    if (use_dense) return (tag >= 0 && static_cast<std::size_t>(tag) < dense.size()) ? dense[static_cast<std::size_t>(tag)] : -1;
+    auto it = sparse.find(tag);
+    return it == sparse.end() ? -1 : it->second;
+  }
+};
+
+}  // namespace
+
+TriangleMesh read_gmsh(const std::string& path) {
+  const std::string text = slurp(path);
+  Cursor c(text);
+  TriangleMesh mesh;
+  TagMap tags;
+  double version = 0;
+  bool have_nodes = false;
+
+  while (!c.eof()) {
+    c.skip_ws();
+    if (c.eof()) break;
+    if (*c.p != '$') { c.skip_line(); continue; }
+    const std::string_view sec = c.word();
+    if (sec == "$MeshFormat") {
+      version = need_real(c, "version", path);
+      std::int64_t ftype = need_int(c, "file-type", path);
+      if (ftype != 0) fail("binary Gmsh files are not supported (save as ASCII)", path);
+      c.skip_line();
+    } else if (sec == "$Nodes") {
+      if (version < 3.0) {
+        const std::int64_t n = need_int(c, "node count", path);
+        mesh.vertices.resize(static_cast<std::size_t>(n));
+        // we do not know max tag up front: use sparse-or-dense lazily
+        tags.use_dense = true;
+        tags.dense.clear();
+        std::vector<std::int64_t> tg(static_cast<std::size_t>(n));
+        std::int64_t mx = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+          tg[static_cast<std::size_t>(i)] = need_int(c, "node tag", path);
+          mx = std::max(mx, tg[static_cast<std::size_t>(i)]);
+          const double x = need_real(c, "x", path), y = need_real(c, "y", path), z = need_real(c, "z", path);
+          mesh.vertices[static_cast<std::size_t>(i)] = Vec3(x, y, z);
+        }
+        tags.init(mx, n);
+        for (std::int64_t i = 0; i < n; ++i) tags.set(tg[static_cast<std::size_t>(i)], static_cast<std::int32_t>(i));
+      } else {
+        const std::int64_t nblocks = need_int(c, "entity blocks", path);
+        const std::int64_t n = need_int(c, "node count", path);
+        need_int(c, "min tag", path);
+        const std::int64_t maxtag = need_int(c, "max tag", path);
+        tags.init(maxtag, n);
+        mesh.vertices.reserve(static_cast<std::size_t>(n));
+        const bool v40 = version < 4.05;
+        std::vector<std::int64_t> btags;
+        for (std::int64_t b = 0; b < nblocks; ++b) {
+          need_int(c, "entity dim", path);
+          need_int(c, "entity tag", path);
+          const std::int64_t par = need_int(c, "parametric", path);
+          const std::int64_t nb = need_int(c, "block nodes", path);
+          if (v40) {
+            for (std::int64_t i = 0; i < nb; ++i) {
+              const std::int64_t tag = need_int(c, "node tag", path);
+              const double x = need_real(c, "x", path), y = need_real(c, "y", path), z = need_real(c, "z", path);
+              if (par) { need_real(c, "u", path); }
+              tags.set(tag, static_cast<std::int32_t>(mesh.vertices.size()));
+              mesh.vertices.emplace_back(x, y, z);
+            }
+          } else {
+            btags.resize(static_cast<std::size_t>(nb));
+            for (std::int64_t i = 0; i < nb; ++i) btags[static_cast<std::size_t>(i)] = need_int(c, "node tag", path);
+            for (std::int64_t i = 0; i < nb; ++i) {
+              const double x = need_real(c, "x", path), y = need_real(c, "y", path), z = need_real(c, "z", path);
+              if (par) { c.skip_line(); }  // parametric coordinates (rare) – consume the rest of the line
+              tags.set(btags[static_cast<std::size_t>(i)], static_cast<std::int32_t>(mesh.vertices.size()));
+              mesh.vertices.emplace_back(x, y, z);
+            }
+          }
+        }
+      }
+      have_nodes = true;
+    } else if (sec == "$Elements") {
+      if (!have_nodes) fail("$Elements before $Nodes", path);
+      if (version < 3.0) {
+        const std::int64_t n = need_int(c, "element count", path);
+        mesh.triangles.reserve(static_cast<std::size_t>(n));
+        c.skip_line();
+        for (std::int64_t i = 0; i < n; ++i) {
+          c.skip_ws();
+          std::int64_t id, type;
+          if (!c.integer_inline(id) || !c.integer_inline(type)) fail("parse error (element header)", path);
+          if (type == 2) {
+            std::int64_t nt, a, b, d;
+            if (!c.integer_inline(nt)) fail("parse error (element tags)", path);
+            for (std::int64_t k = 0; k < nt; ++k) { std::int64_t dummy; c.integer_inline(dummy); }
+            if (!c.integer_inline(a) || !c.integer_inline(b) || !c.integer_inline(d)) fail("parse error (triangle nodes)", path);
+            const std::int32_t ia = tags.get(a), ib = tags.get(b), ic = tags.get(d);
+            if (ia < 0 || ib < 0 || ic < 0) fail("triangle references unknown node", path);
+            mesh.triangles.push_back({ia, ib, ic});
+          }
+          c.skip_line();
+        }
+      } else {
+        const std::int64_t nblocks = need_int(c, "entity blocks", path);
+        const std::int64_t n = need_int(c, "element count", path);
+        need_int(c, "min tag", path);
+        need_int(c, "max tag", path);
+        mesh.triangles.reserve(static_cast<std::size_t>(n));
+        for (std::int64_t b = 0; b < nblocks; ++b) {
+          need_int(c, "entity dim", path);
+          need_int(c, "entity tag", path);
+          const std::int64_t type = need_int(c, "element type", path);
+          const std::int64_t ne = need_int(c, "block elements", path);
+          c.skip_line();
+          for (std::int64_t i = 0; i < ne; ++i) {
+            if (type == 2) {
+              need_int(c, "element tag", path);
+              const std::int64_t a = need_int(c, "n1", path), bb = need_int(c, "n2", path), d = need_int(c, "n3", path);
+              const std::int32_t ia = tags.get(a), ib = tags.get(bb), ic = tags.get(d);
+              if (ia < 0 || ib < 0 || ic < 0) fail("triangle references unknown node", path);
+              mesh.triangles.push_back({ia, ib, ic});
+            }
+            c.skip_line();
+          }
+        }
+      }
+    } else {
+      c.skip_line();
+    }
+  }
+  if (mesh.triangles.empty()) fail("no triangle elements (type 2) found", path);
+  return mesh;
+}
+
+index_t weld_vertices(TriangleMesh& mesh, double tol) {
+  const std::size_t nv = mesh.vertices.size();
+  if (nv == 0) return 0;
+  Vec3 lo, hi;
+  mesh.bounding_box(lo, hi);
+  const double diag = (hi - lo).norm();
+  tol = std::max(tol, diag * 1e-12);
+  // keep cell indices within 21 bits per axis
+  const double cell = std::max(tol, diag / 2.0e6);
+  auto cidx = [&](const Vec3& v, std::int64_t* c3) {
+    for (int k = 0; k < 3; ++k) c3[k] = static_cast<std::int64_t>(std::floor((v[k] - lo[k]) / cell)) + 1;
+  };
+  auto key = [](const std::int64_t* c3) {
+    return (static_cast<std::uint64_t>(c3[0]) << 42) ^ (static_cast<std::uint64_t>(c3[1]) << 21) ^ static_cast<std::uint64_t>(c3[2]);
+  };
+  std::unordered_map<std::uint64_t, std::int32_t> head;  // cell -> first kept vertex
+  head.reserve(nv);
+  std::vector<std::int32_t> next(nv, -1), remap(nv, -1);
+  std::vector<Vec3> out;
+  out.reserve(nv);
+  const double tol2 = tol * tol;
+  auto find_in_cell = [&](std::uint64_t k, const Vec3& v) -> std::int32_t {
+    auto it = head.find(k);
+    if (it == head.end()) return -1;
+    for (std::int32_t j = it->second; j >= 0; j = next[static_cast<std::size_t>(j)])
+      if ((out[static_cast<std::size_t>(j)] - v).squaredNorm() <= tol2) return j;
+    return -1;
+  };
+  for (std::size_t i = 0; i < nv; ++i) {
+    const Vec3& v = mesh.vertices[i];
+    std::int64_t c3[3];
+    cidx(v, c3);
+    std::int32_t found = find_in_cell(key(c3), v);
+    if (found < 0) {
+      for (int dx = -1; dx <= 1 && found < 0; ++dx)
+        for (int dy = -1; dy <= 1 && found < 0; ++dy)
+          for (int dz = -1; dz <= 1 && found < 0; ++dz) {
+            if (!dx && !dy && !dz) continue;
+            const std::int64_t n3[3] = {c3[0] + dx, c3[1] + dy, c3[2] + dz};
+            if (n3[0] < 0 || n3[1] < 0 || n3[2] < 0) continue;
+            found = find_in_cell(key(n3), v);
+          }
+    }
+    if (found >= 0) {
+      remap[i] = found;
+    } else {
+      const std::int32_t id = static_cast<std::int32_t>(out.size());
+      out.push_back(v);
+      auto [it, ins] = head.emplace(key(c3), id);
+      if (!ins) { next[static_cast<std::size_t>(id)] = it->second; it->second = id; }
+      remap[i] = id;
+    }
+  }
+  const index_t merged = static_cast<index_t>(nv) - static_cast<index_t>(out.size());
+  mesh.vertices.swap(out);
+  for (Tri& t : mesh.triangles)
+    for (int k = 0; k < 3; ++k) t[static_cast<std::size_t>(k)] = remap[static_cast<std::size_t>(t[static_cast<std::size_t>(k)])];
+  return merged;
+}
+
+TriangleMesh read_stl(const std::string& path, double weld_tol_rel) {
+  const std::string text = slurp(path);
+  TriangleMesh mesh;
+  bool binary = false;
+  if (text.size() >= 84) {
+    std::uint32_t nt;
+    std::memcpy(&nt, text.data() + 80, 4);
+    if (84 + 50ull * nt == text.size()) binary = true;
+  }
+  if (!binary && text.compare(0, 5, "solid") != 0) fail("not an STL file", path);
+  if (binary) {
+    std::uint32_t nt;
+    std::memcpy(&nt, text.data() + 80, 4);
+    mesh.vertices.resize(3ull * nt);
+    mesh.triangles.resize(nt);
+    const char* p = text.data() + 84;
+    for (std::uint32_t i = 0; i < nt; ++i, p += 50)
+      for (int k = 0; k < 3; ++k) {
+        float v[3];
+        std::memcpy(v, p + 12 + 12 * k, 12);
+        mesh.vertices[3ull * i + static_cast<std::size_t>(k)] = Vec3(v[0], v[1], v[2]);
+        mesh.triangles[i][static_cast<std::size_t>(k)] = static_cast<std::int32_t>(3ull * i + static_cast<std::size_t>(k));
+      }
+  } else {
+    Cursor c(text);
+    std::vector<Vec3> pts;
+    while (!c.eof()) {
+      const std::string_view w = c.word();
+      if (w.empty()) break;
+      if (w == "vertex") {
+        const double x = need_real(c, "x", path), y = need_real(c, "y", path), z = need_real(c, "z", path);
+        pts.emplace_back(x, y, z);
+      }
+    }
+    if (pts.size() % 3 != 0) fail("ASCII STL: vertex count not a multiple of 3", path);
+    mesh.vertices = std::move(pts);
+    mesh.triangles.resize(mesh.vertices.size() / 3);
+    for (std::size_t i = 0; i < mesh.triangles.size(); ++i)
+      mesh.triangles[i] = {static_cast<std::int32_t>(3 * i), static_cast<std::int32_t>(3 * i + 1), static_cast<std::int32_t>(3 * i + 2)};
+  }
+  if (mesh.triangles.empty()) fail("STL contains no triangles", path);
+  Vec3 lo, hi;
+  mesh.bounding_box(lo, hi);
+  weld_vertices(mesh, weld_tol_rel * (hi - lo).norm());
+  return mesh;
+}
+
+TriangleMesh read_obj(const std::string& path) {
+  const std::string text = slurp(path);
+  Cursor c(text);
+  TriangleMesh mesh;
+  std::vector<std::int32_t> poly;
+  while (!c.eof()) {
+    c.skip_blanks();
+    if (c.eof()) break;
+    const char ch = *c.p;
+    if (ch == 'v' && c.p + 1 < c.end && (c.p[1] == ' ' || c.p[1] == '\t')) {
+      ++c.p;
+      const double x = need_real(c, "x", path), y = need_real(c, "y", path), z = need_real(c, "z", path);
+      mesh.vertices.emplace_back(x, y, z);
+      c.skip_line();
+    } else if (ch == 'f' && c.p + 1 < c.end && (c.p[1] == ' ' || c.p[1] == '\t')) {
+      ++c.p;
+      poly.clear();
+      for (;;) {
+        c.skip_blanks();
+        if (c.eof() || *c.p == '\n') break;
+        std::int64_t idx;
+        auto r = std::from_chars(c.p, c.end, idx);
+        if (r.ec != std::errc()) fail("parse error (face index)", path);
+        c.p = r.ptr;
+        while (c.p < c.end && *c.p != ' ' && *c.p != '\t' && *c.p != '\n' && *c.p != '\r') ++c.p;  // skip /vt/vn
+        const std::int64_t nv = static_cast<std::int64_t>(mesh.vertices.size());
+        const std::int64_t id = idx > 0 ? idx - 1 : nv + idx;
+        if (id < 0 || id >= nv) fail("OBJ face index out of range", path);
+        poly.push_back(static_cast<std::int32_t>(id));
+      }
+      for (std::size_t k = 1; k + 1 < poly.size(); ++k) mesh.triangles.push_back({poly[0], poly[k], poly[k + 1]});
+      c.skip_line();
+    } else {
+      c.skip_line();
+    }
+  }
+  if (mesh.triangles.empty()) fail("OBJ contains no faces", path);
+  return mesh;
+}
+
+TriangleMesh load_mesh(const std::string& path, double scale) {
+  std::string ext;
+  const auto dot = path.find_last_of('.');
+  if (dot != std::string::npos) ext = path.substr(dot);
+  for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  TriangleMesh m;
+  if (ext == ".msh") m = read_gmsh(path);
+  else if (ext == ".stl") m = read_stl(path);
+  else if (ext == ".obj") m = read_obj(path);
+  else throw std::runtime_error("unsupported mesh extension '" + ext + "' (use .msh, .stl, .obj)");
+  m.scale(scale);
+  m.remove_degenerate_triangles();
+  m.remove_unused_vertices();
+  m.compute_geometry();
+  return m;
+}
+
+void write_obj(const std::string& path, const TriangleMesh& mesh) {
+  std::FILE* f = std::fopen(path.c_str(), "w");
+  if (!f) throw std::runtime_error("cannot write " + path);
+  for (const Vec3& v : mesh.vertices) std::fprintf(f, "v %.17g %.17g %.17g\n", v[0], v[1], v[2]);
+  for (const Tri& t : mesh.triangles) std::fprintf(f, "f %d %d %d\n", t[0] + 1, t[1] + 1, t[2] + 1);
+  std::fclose(f);
+}
+
+}  // namespace rka::geometry
