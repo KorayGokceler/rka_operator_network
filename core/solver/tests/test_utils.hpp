@@ -119,7 +119,7 @@ struct DenseNearProblem {
 };
 // hyper > 0 adds an EFIE-like "hypersingular" term  - hyper * Lg G Lg  (Lg = kNN graph Laplacian),
 // which makes the system indefinite and ill-conditioned with a local (near-field) character.
-inline DenseNearProblem make_dense_near(int N, double ka, double rc_over_h, double hyper = 0.0, unsigned seed = 7) {
+inline DenseNearProblem make_dense_near(int N, double ka, double rc_over_h, double hyper = 0.0, double box_factor = 1.0, unsigned seed = 7) {
   std::mt19937 g(seed);
   std::normal_distribution<double> nd;
   const double a = 1.0, k = ka / a;
@@ -176,7 +176,7 @@ inline DenseNearProblem make_dense_near(int N, double ka, double rc_over_h, doub
   pr.near.resize(N, N);
   pr.near.setFromTriplets(t.begin(), t.end());
   // boxes
-  const double bs = 2.0 * rc / 2.0;  // box size ~ rc
+  const double bs = box_factor * rc;  // box edge length
   pr.box.resize(N);
   std::map<std::tuple<int, int, int>, int> ids;
   for (int i = 0; i < N; ++i) {

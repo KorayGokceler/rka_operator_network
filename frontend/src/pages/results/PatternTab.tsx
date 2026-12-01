@@ -1,0 +1,129 @@
+import { useMemo, useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { tr } from '../../i18n/tr';
+import { rcsQueryOptions, useMesh } from '../../api/hooks';
+import type { Polarization } from '../../api/types';
+import { Check, Field, Loading, Panel } from '../../components/ui';
+import { Colorbar } from '../../components/Colorbar';
+import { Scene3D } from '../../three/Scene3D';
+import { SolidMesh } from '../../three/MeshObjects';
+import { RcsLobe, type LobeGrid } from '../../three/RcsLobe';
+import { boundsFrom, computeBounds } from '../../three/meshUtils';
+import type { ColormapName } from '../../lib/colormap';
+import { expandAngleSpec } from '../../lib/angles';
+import { COMBOS, comboKey, uniqueSorted } from '../../lib/rcsSeries';
+import { polPairLabel } from '../../lib/rcs';
+import { formatNumber } from '../../lib/format';
+import type { TabProps } from './common';
+
+export function PatternTab({ job, geometry }: TabProps) {
+  const cfg = job.config;
+  const mono = cfg.excitation.mode === 'monostatic';
+  const txPols = cfg.excitation.polarizations;
+  const [pol, setPol] = useState<string>(comboKey(txPols[0] ?? 'theta', txPols[0] ?? 'theta'));
+  const [rangeDb, setRangeDb] = useState(40);
+  const [scale, setScale] = useState(1.2);
+  const [showMesh, setShowMesh] = useState(true);
+  const [cmap] = useState<ColormapName>('jet');
+  const mesh = useMesh(job.geometry_id);
+
+  const phis = useMemo(() => uniqueSorted(expandAngleSpec(cfg.excitation.phi_deg)), [cfg]);
+  const thetas = useMemo(() => expandAngleSpec(cfg.excitation.theta_deg), [cfg]);
+  const [rx, tx] = pol.split('_') as [Polarization, Polarization];
+
+  const queries = useQueries({
+    queries: mono
+      ? phis.slice(0, 120).map((p) => rcsQueryOptions(job.id, { tx, rx, excitation_phi_deg: p }))
+      : [],
+  });
+  const loading = queries.some((q) => q.isLoading);
+
+  const grid: LobeGrid | null = useMemo(() => {
+    if (!mono || queries.length === 0 || queries.some((q) => !q.data)) return null;
+    const db: number[][] = queries.map((q) => q.data!.sigma_dbsm);
+    return { theta: queries[0].data!.theta_deg, phi: phis.slice(0, queries.length), db };
+  }, [mono, queries, phis]);
+
+  const maxDb = useMemo(() => (grid ? Math.max(...grid.db.flat().filter((v) => v > -399)) : 0), [grid]);
+  const floorDb = maxDb - rangeDb;
+
+  const bounds = useMemo(
+    () => (mesh.data ? computeBounds(mesh.data.vertices) : geometry ? boundsFrom(geometry.bbox_min, geometry.bbox_max) : boundsFrom([-1, -1, -1], [1, 1, 1])),
+    [mesh.data, geometry],
+  );
+  const lobeScale = bounds.radius * scale * 1.3;
+  const fit = useMemo(() => {
+    const R = bounds.radius + lobeScale;
+    return boundsFrom(
+      [bounds.center[0] - R, bounds.center[1] - R, bounds.center[2] - R],
+      [bounds.center[0] + R, bounds.center[1] + R, bounds.center[2] + R],
+    );
+  }, [bounds, lobeScale]);
+
+  if (!mono) {
+    return (
+      <Panel>
+        <div className="empty">{tr.results.pattern.monoOnly}</div>
+      </Panel>
+    );
+  }
+
+  return (
+    <div className="grid-results" style={{ gridTemplateColumns: '280px minmax(0, 1fr)' }}>
+      <Panel title={tr.results.tabs.pattern}>
+        <div className="stack" style={{ gap: 14 }}>
+          <Field label={tr.results.pattern.pol}>
+            <div className="chips">
+              {COMBOS.map((c) => {
+                const k = comboKey(c.rx, c.tx);
+                return (
+                  <button key={k} className={`chip ${pol === k ? 'on' : ''}`} disabled={!txPols.includes(c.tx)} onClick={() => setPol(k)} aria-pressed={pol === k}>
+                    σ {polPairLabel(c.rx, c.tx)}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label={`${tr.results.pattern.floor}: ${formatNumber(floorDb, 4)} (${rangeDb} dB)`}>
+            <input type="range" min={10} max={80} step={5} value={rangeDb} onChange={(e) => setRangeDb(Number(e.target.value))} aria-label={tr.results.pattern.floor} />
+          </Field>
+          <Field label={`${tr.results.pattern.scale}: ${scale.toFixed(1)}×`}>
+            <input type="range" min={0.4} max={3} step={0.1} value={scale} onChange={(e) => setScale(Number(e.target.value))} aria-label={tr.results.pattern.scale} />
+          </Field>
+          <Check checked={showMesh} onChange={setShowMesh}>
+            {tr.results.pattern.showMesh}
+          </Check>
+          <dl className="kv small">
+            <dt>{tr.results.pattern.max}</dt>
+            <dd className="mono">{grid ? `${maxDb.toFixed(1)} dBsm` : '—'}</dd>
+            <dt>{tr.results.pattern.phiCut}</dt>
+            <dd className="mono">{phis.length} ({phis.length > 1 ? tr.results.pattern.surface : tr.results.pattern.cut})</dd>
+            <dt>θ</dt>
+            <dd className="mono">{thetas.length}</dd>
+          </dl>
+        </div>
+      </Panel>
+      <Scene3D
+        bounds={fit}
+        height={600}
+        overlay={
+          <>
+            {(loading || mesh.isLoading) && (
+              <div className="overlay-tl" style={{ top: '45%', left: '40%' }}>
+                <Loading text={tr.results.pattern.loading} />
+              </div>
+            )}
+            {grid && (
+              <div className="overlay-bl">
+                <Colorbar colormap={cmap} lo={floorDb} hi={maxDb} title={tr.results.pattern.colorbar} digits={3} />
+              </div>
+            )}
+          </>
+        }
+      >
+        {mesh.data && showMesh && <SolidMesh mesh={mesh.data} color="#9aa6b8" opacity={0.9} />}
+        {grid && <RcsLobe grid={grid} floorDb={floorDb} maxDb={maxDb} radiusScale={lobeScale} center={bounds.center} colormap={cmap} />}
+      </Scene3D>
+    </div>
+  );
+}
