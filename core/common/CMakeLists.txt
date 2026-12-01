@@ -1,0 +1,8 @@
+add_library(rka_common INTERFACE)
+add_library(rka::common ALIAS rka_common)
+target_include_directories(rka_common INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(rka_common INTERFACE Eigen3::Eigen)
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(rka_common INTERFACE OpenMP::OpenMP_CXX)
+endif()
+target_compile_features(rka_common INTERFACE cxx_std_20)

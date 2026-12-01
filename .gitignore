@@ -1,0 +1,14 @@
+build/
+build-*/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+*.egg-info/
+.venv/
+backend/data/
+*.h5
+!validation/reference/**/*.h5
+.vscode/
+.idea/
