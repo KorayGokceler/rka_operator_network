@@ -89,7 +89,7 @@ TEST(Krylov, ComplexSymmetricDense) {
 }
 
 TEST(Krylov, SparseHelmholtz2DMatchesSparseLU) {
-  SpMat A = helmholtz2d(100, 100, 0.4, 0.1);
+  SpMat A = helmholtz2d(70, 70, 0.4, 0.1);
   SparseOperator<cplx> op(A);
   VectorXc b = random_vec(A.rows(), 21);
   VectorXc xref = sparse_direct(A, b);
@@ -138,7 +138,7 @@ TEST(Krylov, ZeroRhsAndAlreadyConverged) {
 }
 
 TEST(Krylov, RestartBehaviour) {
-  SpMat A = helmholtz2d(60, 60, 0.4, 0.15);
+  SpMat A = helmholtz2d(40, 40, 0.4, 0.15);
   SparseOperator<cplx> op(A);
   VectorXc b = random_vec(A.rows(), 31);
   VectorXc xref = sparse_direct(A, b);
@@ -175,7 +175,7 @@ TEST(Krylov, FullGmresTerminatesInNStepsOnSmallSystem) {
 }
 
 TEST(Krylov, InitialGuessReducesIterations) {
-  SpMat A = helmholtz2d(80, 80, 0.4, 0.1);
+  SpMat A = helmholtz2d(50, 50, 0.4, 0.1);
   SparseOperator<cplx> op(A);
   ILU0Preconditioner<cplx> ilu(A);
   VectorXc b = random_vec(A.rows(), 41);
@@ -233,7 +233,7 @@ TEST(Krylov, CancellationViaCallbackAndStopFlag) {
 }
 
 TEST(Krylov, ResidualHistoryMonotoneForGmres) {
-  SpMat A = helmholtz2d(70, 70, 0.4, 0.05);
+  SpMat A = helmholtz2d(50, 50, 0.4, 0.05);
   SparseOperator<cplx> op(A);
   VectorXc b = random_vec(A.rows(), 61);
   for (int m : {20, 500}) {

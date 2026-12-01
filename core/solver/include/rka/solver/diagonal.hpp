@@ -33,6 +33,7 @@ public:
     for (index_t i = 0; i < n; ++i) z[i] = cmul(inv_[i], r[i]);
   }
   index_t num_zero_diagonal() const { return zeros_; }
+  std::size_t memory_bytes() const { return std::size_t(inv_.size()) * sizeof(cplx); }
 
 private:
   void init(const VectorXc& d) {

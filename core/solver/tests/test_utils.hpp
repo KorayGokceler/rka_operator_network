@@ -189,4 +189,34 @@ inline DenseNearProblem make_dense_near(int N, double ka, double rc_over_h, doub
   return pr;
 }
 
+// Dense matrix = banded "near" part (|i-j| <= w, ill-conditioned, indefinite) + smooth,
+// slowly decaying far part (like MLFMA: sparse near-field + dense far-field). The returned
+// sparse matrix is the near part only.
+struct BandedFarProblem {
+  rka::MatrixXc Z;
+  SpMat near;
+};
+inline BandedFarProblem make_banded_far(int N, int w = 8, double eps = 0.05, double dg = 1.0, unsigned seed = 5) {
+  std::mt19937 g(seed);
+  std::normal_distribution<double> nd;
+  BandedFarProblem pr;
+  pr.Z.resize(N, N);
+  std::vector<Eigen::Triplet<rka::cplx>> t;
+  for (int i = 0; i < N; ++i)
+    for (int j = 0; j < N; ++j) {
+      const int d = std::abs(i - j);
+      rka::cplx v;
+      if (d <= w) {
+        v = (d == 0) ? rka::cplx(dg, 0.3 * dg) : rka::cplx(nd(g), nd(g)) / (1.0 + d) * 0.7;
+        t.emplace_back(i, j, v);
+      } else {
+        v = eps * std::exp(rka::cplx(0, -0.2 * d)) / double(d) * std::sqrt(double(N)) / 10.0;
+      }
+      pr.Z(i, j) = v;
+    }
+  pr.near.resize(N, N);
+  pr.near.setFromTriplets(t.begin(), t.end());
+  return pr;
+}
+
 }  // namespace rka::test

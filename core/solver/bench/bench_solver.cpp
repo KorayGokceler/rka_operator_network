@@ -44,12 +44,6 @@ static void run_pre(const char* name, const LinearOperator& A, const VectorXc& b
               P->memory_bytes() / 1e6);
 }
 
-// memory_bytes() helper for the diagonal preconditioner (none provided natively)
-struct DiagWrap : DiagonalPreconditioner {
-  using DiagonalPreconditioner::DiagonalPreconditioner;
-  std::size_t memory_bytes() const { return size() * sizeof(cplx); }
-};
-
 template <class SpM>
 static void bench_case(const char* title, const SpM& A, const BlockPartition& part, const VectorXc& b, double tol,
                        int max_iter, SAIOptions sai_opt = {}) {
@@ -65,7 +59,7 @@ static void bench_case(const char* title, const SpM& A, const BlockPartition& pa
     std::printf("%-22s %9s %11s %8s %9s\n", "none", "-", "-",
                 res.converged ? std::to_string(res.iterations).c_str() : (">" + std::to_string(max_iter)).c_str(), "-");
   }
-  run_pre<DiagWrap>("jacobi", opA, b, o, [&] { return std::make_unique<DiagWrap>(A); });
+  run_pre<DiagonalPreconditioner>("jacobi", opA, b, o, [&] { return std::make_unique<DiagonalPreconditioner>(A); });
   run_pre<BlockJacobiPreconditioner<cplx>>("blockjacobi (double)", opA, b, o,
                                            [&] { return std::make_unique<BlockJacobiPreconditioner<cplx>>(A, part); });
   run_pre<BlockJacobiPreconditioner<cplxf>>("blockjacobi (float)", opA, b, o,
@@ -93,7 +87,7 @@ static SpMat stencil3d(int n, int rad, double k) {
               int a = i + di, b = j + dj, c = l + dl;
               if (a < 0 || b < 0 || c < 0 || a >= n || b >= n || c >= n) continue;
               double r = std::sqrt(double(di * di + dj * dj + dl * dl));
-              cplx v = (r == 0) ? cplx(3.0, -0.5) : std::exp(cplx(0, -k * r)) / (3.0 * r) * 0.5;
+              cplx v = (r == 0) ? cplx(1.2, -0.3) : std::exp(cplx(0, -k * r)) / (3.0 * r) * 0.5;
               t.emplace_back(id(i, j, l), id(a, b, c), v);
             }
   SpMat A(n * n * n, n * n * n);
@@ -137,17 +131,18 @@ int main(int argc, char** argv) {
     bench_case("Near-field-like 3D stencil (r=2)", A, BlockPartition::from_labels(lab), b, 1e-6, 500, so);
   }
   if (!quick) {
-    auto pr = make_dense_near(3000, 8.0, 3.0);
+    auto pr = make_dense_near(3000, 8.0, 4.0, 0.3, 1.5);
     DenseOperator op(pr.Z);
     VectorXc b = random_vec(pr.Z.rows(), 3);
     SolverOptions o;
     o.tol = 1e-6;
     o.restart = 60;
     o.max_iter = 1500;
-    print_header("Dense sphere SLP, near-field preconditioner", pr.Z.rows(), double(pr.near.nonZeros()) / pr.Z.rows());
+    print_header("Dense sphere EFIE-like, near-field preconditioner", pr.Z.rows(), double(pr.near.nonZeros()) / pr.Z.rows());
     VectorXc x;
     auto r0 = gmres(op, b, x, o);
     std::printf("%-22s %9s %11s %8d\n", "none", "-", "-", r0.iterations);
+    run_pre<DiagonalPreconditioner>("jacobi", op, b, o, [&] { return std::make_unique<DiagonalPreconditioner>(pr.near); });
     run_pre<BlockJacobiPreconditioner<cplxf>>("blockjacobi (float)", op, b, o,
                                               [&] { return std::make_unique<BlockJacobiPreconditioner<cplxf>>(pr.near, pr.part); });
     run_pre<ILU0Preconditioner<cplxf>>("ilu0 (float)", op, b, o, [&] { return std::make_unique<ILU0Preconditioner<cplxf>>(pr.near); });
