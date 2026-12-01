@@ -255,16 +255,13 @@ TEST(Matvec, SphereCfieAndMfie) {
   }
 }
 
-TEST(Matvec, ZZLeafSizeStudy) {
+TEST(Matvec, ZZPlateStudy) {
   const auto pm = geometry::prepare_mesh(geometry::plate(4.0, 3.0, 40, 30));
-  const auto pms = sphere_pm(11);
-  for (double lbw : {0.2, 0.25, 0.3, 0.35, 0.4, 0.5}) {
+  for (int digits : {3, 4, 5}) for (double margin : {0.0, 1.0, 3.0}) for (int order : {8, 12}) {
     MlfmaOptions o;
-    o.leaf_box_wavelengths = lbw;
-    o.verbose = std::getenv("V") != nullptr;
-    std::printf("leaf box %.2f lambda\n", lbw);
+    o.digits = digits; o.truncation_margin = margin; o.interp_order = order;
+    std::printf("digits %d margin %.1f order %d\n", digits, margin, order);
     matvec_vs_dense(pm, 2 * PI, mom::Formulation::Auto, o, 0.5, "plate");
-    matvec_vs_dense(pms, 2 * PI, mom::Formulation::EFIE, o, 0.5, "sphere");
   }
 }
 
