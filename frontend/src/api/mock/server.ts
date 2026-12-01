@@ -15,9 +15,11 @@ import type {
   JobProgress,
   MeshEvent,
   RcsResponse,
+  SolverStage,
   ShapeDef,
 } from '../types';
 import { SPEED_OF_LIGHT, toDbsm } from '../../lib/rcs';
+import { overallFraction } from '../../lib/jobProgress';
 import { expandAngleSpec, expandExcitations, incidenceAngles, observationAngles } from '../../lib/angles';
 import { mieBistatic, mieMonostatic } from '../../lib/mie';
 import { generateShape, meshStats, parseObj, parseStl, type RawMesh } from './meshgen';
@@ -152,7 +154,7 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /* ------------------------------------------------------------------ geometry */
 
 function geomInfo(g: Geometry): GeomInfo {
-  return { shape: g.params.shape as string | undefined, params: g.params, bbox_min: g.bbox_min, bbox_max: g.bbox_max };
+  return { shape: g.shape ?? (g.params.shape as string | undefined), params: g.params, bbox_min: g.bbox_min, bbox_max: g.bbox_max };
 }
 
 function addGeometry(
@@ -160,6 +162,7 @@ function addGeometry(
   mesh: RawMesh,
   name: string,
   source: Geometry['source'],
+  shape: string | undefined,
   params: Geometry['params'],
   ageMs = 0,
 ): Geometry {
@@ -171,6 +174,7 @@ function addGeometry(
     created_at: new Date(Date.now() - ageMs).toISOString(),
     ...stats,
     params,
+    shape,
   };
   state.geometries.set(meta.id, { meta, mesh });
   return meta;
@@ -231,8 +235,6 @@ function jobSnapshot(rec: JobRecord, now: number): Job {
   let progress: JobProgress | null = null;
   let error: string | null = null;
   let summary: Job['summary'] = null;
-  let gotProgress = false;
-  let gotIter = false;
   let stage: JobProgress['stage'];
   for (let i = idx; i >= 0; i--) {
     const ev = rec.events[i].ev;
@@ -241,13 +243,10 @@ function jobSnapshot(rec: JobRecord, now: number): Job {
     else if (ev.event === 'error' && !error) error = ev.message;
     else if (ev.event === 'done' && !summary) summary = { seconds: ev.seconds, peak_memory_bytes: ev.peak_memory_bytes };
     else if (ev.event === 'stage' && !stage) stage = ev.stage;
-    else if (ev.event === 'progress' && !gotProgress) {
-      gotProgress = true;
-      progress = { ...(progress ?? {}), stage: ev.stage, fraction: ev.fraction };
-    } else if (ev.event === 'iteration' && !gotIter) {
-      gotIter = true;
+    else if (ev.event === 'progress' && !progress) {
+      progress = { stage: ev.stage, fraction: ev.fraction };
+    } else if (ev.event === 'iteration' && !progress) {
       progress = {
-        ...(progress ?? {}),
         stage: 'solve',
         excitation: ev.excitation,
         n_excitations: ev.n_excitations,
@@ -258,6 +257,11 @@ function jobSnapshot(rec: JobRecord, now: number): Job {
     }
   }
   if (!progress && stage) progress = { stage, fraction: 0 };
+  if (progress) {
+    // like the real backend: `fraction` is overall progress, `stage_fraction` the one within the stage
+    const stageFraction = progress.fraction ?? 0;
+    progress = { ...progress, stage_fraction: stageFraction, fraction: overallFraction(progress.stage as SolverStage, stageFraction, status) };
+  }
   const startedIso = elapsed >= 0 ? new Date(rec.start_ms).toISOString() : null;
   const finished = status === 'completed' || status === 'failed' || status === 'cancelled';
   return {
@@ -457,9 +461,9 @@ function convergenceFor(state: State, id: string): ConvergenceResponse {
 /* ---------------------------------------------------------------------- seed */
 
 function seed(state: State): void {
-  const sphere = addGeometry(state, generateShape('sphere', { radius: 1 }, 0.1), 'Küre r=1 m', 'generated', { shape: 'sphere', radius: 1 }, 3 * 3600e3);
-  const plate = addGeometry(state, generateShape('plate', { length: 1, width: 1 }, 0.03), 'Plaka 1×1 m', 'generated', { shape: 'plate', length: 1, width: 1 }, 2 * 3600e3);
-  addGeometry(state, generateShape('almond', { radius: 0.4, length: 2.5 }, 0.12), 'Badem 2.5 m', 'generated', { shape: 'almond', radius: 0.4, length: 2.5 }, 3600e3);
+  const sphere = addGeometry(state, generateShape('sphere', { radius: 1 }, 0.1), 'Küre r=1 m', 'generated', 'sphere', { radius: 1 }, 3 * 3600e3);
+  const plate = addGeometry(state, generateShape('plate', { length: 1, width: 1 }, 0.03), 'Plaka 1×1 m', 'generated', 'plate', { length: 1, width: 1 }, 2 * 3600e3);
+  addGeometry(state, generateShape('almond', { radius: 0.4, length: 2.5 }, 0.12), 'Badem 2.5 m', 'generated', 'almond', { radius: 0.4, length: 2.5 }, 3600e3);
 
   const base = (over: Partial<JobConfig>): JobConfig => mergeConfig({ frequency_hz: 3e8, ...over } as CreateJobRequest['config']);
 
@@ -559,7 +563,7 @@ export function createMockTransport(): Transport {
     const label = def.label;
     const first = def.params[0];
     const name = req.name || `${label} ${first.name === 'radius' ? 'r' : first.name}=${params[first.name]} m`;
-    return jsonResponse(addGeometry(state, raw, name, 'generated', { shape: req.shape, ...params, mesh: req.mesh }));
+    return jsonResponse(addGeometry(state, raw, name, 'generated', req.shape, { ...params }));
   });
   on('POST', '/geometries/upload', async (_m, _u, init) => {
     const form = init?.body as FormData;
@@ -576,7 +580,7 @@ export function createMockTransport(): Transport {
     } catch (e) {
       throw new HttpError(422, (e as Error).message);
     }
-    return jsonResponse(addGeometry(state, raw, String(form.get('name') || file.name), 'uploaded', { filename: file.name, scale }));
+    return jsonResponse(addGeometry(state, raw, String(form.get('name') || file.name), 'uploaded', undefined, { filename: file.name, scale }));
   });
   on('GET', '/geometries/([^/]+)/mesh\\.bin', (m) => {
     const { mesh } = getG(m[1]);

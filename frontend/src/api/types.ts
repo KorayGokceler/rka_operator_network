@@ -19,6 +19,11 @@ export interface Geometry {
   max_edge_m: number;
   mean_edge_m: number;
   params: Record<string, unknown> & { shape?: string };
+  /** The real backend additionally reports the shape name (and a few mesh stats) at top level. */
+  shape?: string;
+  min_edge_m?: number;
+  n_boundary_edges?: number;
+  non_manifold_edges?: number;
 }
 
 export interface ShapeParamDef {
@@ -146,13 +151,17 @@ export type SolverEvent =
     }
   | { event: 'done'; output: string; seconds: number; peak_memory_bytes: number }
   | { event: 'error'; message: string }
-  | { event: 'status'; status: JobStatus };
+  | { event: 'status'; status: JobStatus; error?: string };
 
 /* ---------------------------------------------------------------------- jobs */
 
 export interface JobProgress {
-  stage?: SolverStage;
+  /** the backend also reports "queued" before the solver starts and "done" at the end */
+  stage?: SolverStage | 'queued' | 'done';
+  /** OVERALL progress 0..1 (monotonic) as computed by the backend */
   fraction?: number;
+  /** progress inside the current stage (optional) */
+  stage_fraction?: number | null;
   excitation?: number;
   n_excitations?: number;
   iteration?: number;

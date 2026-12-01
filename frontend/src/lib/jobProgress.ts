@@ -11,9 +11,10 @@ const WEIGHTS: Record<SolverStage, number> = {
 };
 
 /** Overall 0..1 progress from the current stage and the fraction within that stage. */
-export function overallFraction(stage: SolverStage | null | undefined, stageFraction: number, status?: JobStatus | null): number {
+export function overallFraction(stage: SolverStage | 'queued' | 'done' | null | undefined, stageFraction: number, status?: JobStatus | null): number {
   if (status === 'completed') return 1;
-  if (!stage) return 0;
+  if (!stage || stage === 'queued') return 0;
+  if (stage === 'done') return 1;
   const idx = STAGES.indexOf(stage);
   if (idx < 0) return 0;
   let acc = 0;
@@ -22,11 +23,13 @@ export function overallFraction(stage: SolverStage | null | undefined, stageFrac
   return Math.min(acc, 0.999);
 }
 
+/** Overall 0..1 progress of a job from its REST snapshot (`progress.fraction` is overall). */
 export function jobFraction(job: Job): number {
   if (job.status === 'completed') return 1;
   const p = job.progress;
   if (!p) return 0;
-  return overallFraction(p.stage, p.fraction ?? 0, job.status);
+  if (typeof p.fraction === 'number') return Math.max(0, Math.min(1, p.fraction));
+  return 0;
 }
 
 export function jobSeconds(job: Job, now = Date.now()): number | null {

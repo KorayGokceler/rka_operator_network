@@ -17,7 +17,7 @@ export function ConvergenceTab({ job }: TabProps) {
   const colors = PLOT_COLORS[theme];
   const tol = job.config.solver.tol;
 
-  const exs = conv.data?.excitations ?? [];
+  const exs = useMemo(() => conv.data?.excitations ?? [], [conv.data]);
 
   const residualPlot = useMemo(() => {
     const data: Data[] = [];
@@ -127,7 +127,7 @@ export function ConvergenceTab({ job }: TabProps) {
             )
           }
         >
-          <PlotlyChart data={iterPlot.data} layout={iterPlot.layout} height={390} testId="conv-iters" />
+          <PlotlyChart data={iterPlot.data} layout={iterPlot.layout} height={360} testId="conv-iters" />
         </Panel>
       </div>
     </div>

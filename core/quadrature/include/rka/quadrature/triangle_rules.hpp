@@ -30,6 +30,16 @@ const TriRule& triangle_rule(int npoints);
 // skipped); for degree > 9 returns a collapsed Gauss-Legendre rule.
 const TriRule& triangle_rule_for_degree(int degree);
 
+// Collapsed Gauss-Legendre rule with m x m points and smooth-step clustering of the nodes towards all
+// three edges and the vertices (x -> x^3 (10 - 15 x + 6 x^2) in both collapsed coordinates). Intended
+// for outer integrals whose integrand has edge/vertex singularities of type p ln p (analytic inner
+// integrals of 1/R); NOT polynomially exact beyond low degree. Cached per m (m <= 64).
+const TriRule& clustered_triangle_rule(int m);
+
+// Rule with `npoints` points: tabulated if available, otherwise a collapsed Gauss-Legendre rule when
+// npoints is a perfect square (4, 9, 25, 36, ... 256); throws std::invalid_argument otherwise.
+const TriRule& triangle_rule_by_count(int npoints);
+
 // Tabulated point counts that triangle_rule() accepts.
 const std::vector<int>& available_point_counts();
 

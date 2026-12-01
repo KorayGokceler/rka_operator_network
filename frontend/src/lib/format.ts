@@ -58,7 +58,9 @@ export function formatDuration(seconds: number | null | undefined): string {
 
 export function formatInt(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—';
-  return n.toLocaleString('tr-TR');
+  const sign = n < 0 ? '-' : '';
+  // narrow no-break space as thousands separator: unambiguous next to decimal points
+  return sign + Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
 }
 
 export function formatNumber(x: number | null | undefined, digits = 3): string {

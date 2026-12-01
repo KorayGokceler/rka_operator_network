@@ -252,7 +252,7 @@ export default function JobSetupPage() {
             </div>
 
             <div className="section-title">{tr.setup.sections.excitation}</div>
-            <Field label={tr.setup.mode}>
+            <Field group label={tr.setup.mode}>
               <Toggle
                 value={form.mode}
                 onChange={(mode) => set({ mode })}
@@ -264,7 +264,7 @@ export default function JobSetupPage() {
             </Field>
             <AngleSpecInput label={tr.setup.theta} value={form.theta} onChange={(theta) => set({ theta })} />
             <AngleSpecInput label={tr.setup.phi} value={form.phi} onChange={(phi) => set({ phi })} />
-            <Field label={tr.setup.pols}>
+            <Field group label={tr.setup.pols}>
               <div className="row" style={{ gap: 18 }}>
                 <Check checked={form.polTheta} onChange={(polTheta) => set({ polTheta })}>
                   {tr.setup.polTheta}
@@ -296,7 +296,7 @@ export default function JobSetupPage() {
                   <option value="all">{tr.setup.saveCurrentsAll}</option>
                 </select>
               </Field>
-              <Field label=" ">
+              <Field group label=" ">
                 <Check checked={form.saveCoefficients} onChange={(saveCoefficients) => set({ saveCoefficients })}>
                   {tr.setup.saveCoeffs}
                 </Check>

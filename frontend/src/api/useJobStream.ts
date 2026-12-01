@@ -7,12 +7,17 @@ import { initialJobStream, reduceJobEvent, type JobStreamState } from '../lib/jo
  * Subscribes to a job's event stream. Events are buffered and folded into state
  * once per animation frame so a long replay does not trigger thousands of renders.
  */
-export function useJobStream(jobId: string | undefined): { state: JobStreamState; connection: StreamConnectionState } {
+export function useJobStream(
+  jobId: string | undefined,
+  shouldReconnect?: () => boolean,
+): { state: JobStreamState; connection: StreamConnectionState } {
   const [state, setState] = useState<JobStreamState>(initialJobStream);
   const [connection, setConnection] = useState<StreamConnectionState>('connecting');
   const buffer = useRef<SolverEvent[]>([]);
   const resetFlag = useRef(false);
   const raf = useRef<number | null>(null);
+  const reconnectRef = useRef(shouldReconnect);
+  reconnectRef.current = shouldReconnect;
 
   useEffect(() => {
     if (!jobId) return;
@@ -35,6 +40,7 @@ export function useJobStream(jobId: string | undefined): { state: JobStreamState
     };
 
     const dispose = openJobStream(jobId, {
+      shouldReconnect: () => reconnectRef.current?.() ?? true,
       onEvent: (ev) => {
         buffer.current.push(ev);
         schedule();

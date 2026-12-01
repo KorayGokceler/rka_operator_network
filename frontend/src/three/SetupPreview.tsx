@@ -43,13 +43,7 @@ export function SetupPreview(props: {
 }) {
   const { bounds, incidence } = props;
   const R = bounds.radius;
-  const fit = useMemo(
-    () => boundsFrom(
-      [bounds.center[0] - R * 2.4, bounds.center[1] - R * 2.4, bounds.center[2] - R * 2.4],
-      [bounds.center[0] + R * 2.4, bounds.center[1] + R * 2.4, bounds.center[2] + R * 2.4],
-    ),
-    [bounds, R],
-  );
+  const fit = useMemo(() => ({ ...boundsFrom(bounds.min, bounds.max), radius: R * 2.3 }), [bounds, R]);
   const dist = R * 2.1;
   const c = bounds.center;
 

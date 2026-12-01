@@ -18,6 +18,11 @@
 //   V1  = int (r'-r)/R dS'            = sum_i u_i [ l^+R^+ - l^-R^- + R0^2 L ]/2  - d n I0
 //   K0  = int (r-r')/R^3 dS'          = sum_i u_i L_i + n * Omega
 //   Omega = int d/R^3 dS' (signed solid angle) = sign(d) sum_i beta_i   (taken 0 for |d| ~ 0: principal value)
+//   IR  = int R dS'                   = [ sum_i p_i J_i + d^2 I0 ] / 3,   J_i = [l^+R^+ - l^-R^- + R0^2 L]/2
+//   VR  = int (r'-r) R dS'            = sum_i u_i E_i / 3 - d n IR,
+//         E_i = [l R^3/4 + 3 R0^2 l R/8 + 3 R0^4 ln(l+R)/8] from l^- to l^+
+//   (IR, VR follow from div(rho R) and grad(R^3/3) identities on the plane; they allow the first
+//    non-smooth term of exp(-jkR)/R, namely -k^2 R/2, to be removed analytically as well.)
 //
 // K0 is -grad_r I0. For r in the plane of S' and inside it, K0 is the Cauchy principal value
 // (normal component zero); K0 diverges logarithmically if r lies exactly on an edge of S' (a large
@@ -42,26 +47,31 @@ struct TriangleFrame {
 };
 
 struct StaticIntegrals {
-  double I0 = 0;      // int 1/R dS'
-  Vec3 V1 = Vec3::Zero();  // int (r'-r)/R dS'   (only if requested)
-  Vec3 K0 = Vec3::Zero();  // int (r-r')/R^3 dS' (only if requested)
-  double omega = 0;   // signed solid angle (only if requested)
+  double I0 = 0;           // int 1/R dS'
+  Vec3 V1 = Vec3::Zero();  // int (r'-r)/R dS'    (flag kVector)
+  Vec3 K0 = Vec3::Zero();  // int (r-r')/R^3 dS'  (flag kGradient)
+  double omega = 0;        // signed solid angle  (flag kGradient)
+  double IR = 0;           // int R dS'           (flag kRTerm)
+  Vec3 VR = Vec3::Zero();  // int (r'-r) R dS'    (flag kRTerm)
 };
 
-// Analytic static integrals. `want_vector` selects V1, `want_gradient` selects K0 and omega.
-void static_integrals(const TriangleFrame& f, const Vec3& r, bool want_vector, bool want_gradient, StaticIntegrals& out);
+enum StaticFlags : unsigned { kVector = 1u, kGradient = 2u, kRTerm = 4u };
 
-// Remainder kernel of the scalar Green's function: Gr(R) = (exp(-jkR) - 1)/(4 pi R)
-// (smooth, finite at R = 0 where it equals -jk/(4 pi)).
+// Analytic static integrals; I0 is always computed, the rest according to `flags`.
+void static_integrals(const TriangleFrame& f, const Vec3& r, unsigned flags, StaticIntegrals& out);
+
+// Remainder of the scalar Green's function after removing 1/(4 pi R) AND the first non-smooth term
+// -k^2 R/(8 pi):   Gr(R) = (exp(-jkR) - 1 + (kR)^2/2)/(4 pi R)   (finite at R = 0: -jk/(4 pi)).
 cplx green_remainder(double k, double R);
 
-// Remainder of the gradient kernel: gr(R) = [(1 + jkR) exp(-jkR) - 1] / (4 pi R^3)
-// such that grad' G = (r - r') [ 1/(4 pi R^3) + gr(R) ];  gr is O(k^2/R) -> (r-r') gr(R) is bounded.
+// Remainder of the gradient kernel after removing the static part and the k^2 term:
+//   gr(R) = [(1 + jkR) exp(-jkR) - 1 - (kR)^2/2] / (4 pi R^3),
+// so that grad' G = (r - r') [ 1/(4 pi R^3) + k^2/(8 pi R) + gr(R) ];  (r-r') gr(R) is O(k^3 R^1).
 cplx gradient_green_remainder(double k, double R);
 
 // Singularity-extraction inner integrals for the EFIE (outer point r, source triangle S'):
 //   Is = int_{S'} G(r,r') dS',   Iv = int_{S'} r' G(r,r') dS'
-// 1/(4 pi R) is integrated analytically, the remainder with `rule` (barycentric rule on S').
+// 1/(4 pi R) and -k^2 R/(8 pi) are integrated analytically, the smooth remainder with `rule`.
 void green_integrals_extracted(const TriangleFrame& f, double k, const Vec3& r, const TriRule& rule, cplx& Is, CVec3& Iv);
 
 // Same quantities by plain quadrature (valid only for r well separated from S').

@@ -71,7 +71,7 @@ export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
           </Field>
         ))}
       </div>
-      <Field label={tr.geometry.meshSize}>
+      <Field group label={tr.geometry.meshSize}>
         <Toggle
           value={meshMode}
           onChange={setMeshMode}

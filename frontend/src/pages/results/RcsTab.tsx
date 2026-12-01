@@ -83,7 +83,7 @@ export function RcsTab(props: TabProps) {
   const xLabel = axis === 'phi' ? tr.results.rcs.axisAngle.replace('(°)', 'φ (°)') : mono ? tr.results.rcs.axisIncAngle : tr.results.rcs.axisObsAngle;
 
   /* ---- Mie reference ---- */
-  const xs = series[0]?.x ?? [];
+  const xs = useMemo(() => series[0]?.x ?? [], [series]);
   const refEnabled = refOn && radius > 0 && xs.length > 0 && axis === 'theta';
   const obsTheta = useMemo(() => (cfg.observation ? expandAngleSpec(cfg.observation.theta_deg) : []), [cfg]);
   const mie = useQuery({
@@ -168,7 +168,8 @@ export function RcsTab(props: TabProps) {
           bgcolor: 'rgba(0,0,0,0)',
           radialaxis: { range: [lo, hi], gridcolor: colors.grid, linecolor: colors.grid, tickfont: { color: colors.dim, size: 10 }, ticksuffix: ' dB' },
           angularaxis: { direction: 'clockwise', rotation: 90, gridcolor: colors.grid, linecolor: colors.grid, tickfont: { color: colors.dim, size: 10 } },
-          sector: maxAng <= 180.001 ? [0, 180] : [0, 360],
+          // plotly sectors are absolute (counter-clockwise from 3 o'clock): [-90, 90] is the right half-disc
+          sector: maxAng <= 180.001 ? [-90, 90] : [0, 360],
         },
         margin: { l: 40, r: 40, t: 20, b: 50 },
       } as Partial<Layout>;
@@ -186,9 +187,11 @@ export function RcsTab(props: TabProps) {
       name: `${tr.results.rcs.reference.diff} ${d.label}`,
       line: { color: colors.series[d.color % colors.series.length], width: 1.6 },
     }));
+    const all = diffs.flatMap((d) => d.stats.diff.filter((v) => Number.isFinite(v)));
+    const lim = Math.max(0.5, ...all.map((v) => Math.abs(v)) , 0) * 1.15;
     const layout: Partial<Layout> = {
       xaxis: { title: { text: xLabel } },
-      yaxis: { title: { text: tr.results.rcs.reference.diffAxis }, zeroline: true },
+      yaxis: { title: { text: tr.results.rcs.reference.diffAxis }, zeroline: true, range: [-lim, lim] },
       margin: { l: 62, r: 18, t: 10, b: 44 },
       showlegend: false,
     };
@@ -211,7 +214,7 @@ export function RcsTab(props: TabProps) {
     <div className="stack">
       <Panel>
         <div className="row wrap" style={{ gap: 18, alignItems: 'flex-end' }}>
-          <Field label={tr.results.rcs.polarization}>
+          <Field group label={tr.results.rcs.polarization}>
             <div className="chips" data-testid="pol-chips">
               {COMBOS.map((c) => {
                 const k = comboKey(c.rx, c.tx);
@@ -226,7 +229,7 @@ export function RcsTab(props: TabProps) {
               })}
             </div>
           </Field>
-          <Field label={tr.results.rcs.view}>
+          <Field group label={tr.results.rcs.view}>
             <Toggle value={view} onChange={setView} options={[{ value: 'cartesian', label: tr.results.rcs.cartesian }, { value: 'polar', label: tr.results.rcs.polar }]} />
           </Field>
           {mono && phis.length > 1 && expandAngleSpec(cfg.excitation.theta_deg).length > 1 && (

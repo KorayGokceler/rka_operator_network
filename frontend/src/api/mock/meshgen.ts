@@ -261,7 +261,7 @@ export function generateShape(shape: string, p: Record<string, number>, edge: nu
       const rho = (R * R + L * L) / (2 * R);
       const prof = sampleCurve((s) => {
         const x = L * s;
-        return [x - L / 2, Math.max(0, Math.sqrt(Math.max(rho * rho - x * x, 0)) + R - rho)];
+        return [x - L / 2, Math.max(0, Math.sqrt(Math.max(rho * rho - (L - x) * (L - x), 0)) + R - rho)];
       });
       return revolve([...prof, [L / 2, 0]], edge);
     }
@@ -272,7 +272,7 @@ export function generateShape(shape: string, p: Record<string, number>, edge: nu
       const rho = (R * R + half * half) / (2 * R);
       const prof = sampleCurve((s) => {
         const x = half * s;
-        return [x - half, Math.max(0, Math.sqrt(Math.max(rho * rho - x * x, 0)) + R - rho)];
+        return [x - half, Math.max(0, Math.sqrt(Math.max(rho * rho - (half - x) * (half - x), 0)) + R - rho)];
       });
       const mirrored = prof
         .slice(0, -1)

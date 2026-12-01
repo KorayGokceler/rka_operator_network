@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { tr } from '../i18n/tr';
@@ -26,8 +26,10 @@ export default function JobDetailPage() {
   const jobQ = useJob(id);
   const geoms = useGeometries();
   const del = useDeleteJob();
-  const { state, connection } = useJobStream(id);
   const job = jobQ.data;
+  const jobStatusRef = useRef<JobStatus | undefined>(undefined);
+  jobStatusRef.current = job?.status;
+  const { state, connection } = useJobStream(id, () => !TERMINAL.includes(jobStatusRef.current as JobStatus));
 
   const status: JobStatus | undefined = state.status ?? job?.status;
   const running = status === 'running' || status === 'queued';
@@ -42,8 +44,9 @@ export default function JobDetailPage() {
   }, [state.status, id, qc]);
 
   const nExc = state.nExcitations ?? job?.progress?.n_excitations ?? (job ? countExcitations(job.config.excitation) : 0);
-  const stage = state.stage ?? job?.progress?.stage ?? null;
-  const stageFrac = state.stage ? state.stageFraction : (job?.progress?.fraction ?? 0);
+  const restStage = job?.progress?.stage;
+  const stage = state.stage ?? (restStage && restStage !== 'queued' && restStage !== 'done' ? restStage : null);
+  const stageFrac = state.stage ? state.stageFraction : (job?.progress?.stage_fraction ?? 0);
   const excitation = state.excitation ?? job?.progress?.excitation ?? null;
   const mesh = state.mesh ?? job?.mesh_info ?? null;
   const setup = state.setup ?? job?.setup_info ?? null;
@@ -90,7 +93,11 @@ export default function JobDetailPage() {
 
   const geometryName = geoms.data?.find((g) => g.id === job.geometry_id)?.name ?? job.geometry_id;
   const doneSet = new Set(state.doneStages);
-  const overall = overallFraction(stage, stage === 'solve' && nExc ? ((excitation ?? 0) + (state.history.length ? 0.5 : 0)) / nExc : stageFrac, status);
+  const overall = state.stage
+    ? overallFraction(stage, stage === 'solve' && nExc ? ((excitation ?? 0) + (state.history.length ? 0.5 : 0)) / nExc : stageFrac, status)
+    : status === 'completed'
+      ? 1
+      : (job.progress?.fraction ?? 0);
   const excFraction = nExc && excitation !== null ? (state.completed.length ? state.completed.length : excitation) / nExc : 0;
 
   return (

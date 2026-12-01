@@ -56,10 +56,10 @@ export function CurrentsTab({ job, geometry }: TabProps) {
               <NumInput aria-label={tr.results.currents.excitation} value={exc} onChange={(v) => setExc(Math.max(0, Math.round(v)))} />
             )}
           </Field>
-          <Field label={tr.results.currents.colormap}>
+          <Field group label={tr.results.currents.colormap}>
             <Toggle value={cmap} onChange={setCmap} options={[{ value: 'jet', label: 'Jet' }, { value: 'viridis', label: 'Viridis' }]} />
           </Field>
-          <Field label={tr.results.currents.scale}>
+          <Field group label={tr.results.currents.scale}>
             <Toggle value={mode} onChange={setMode} options={[{ value: 'linear', label: tr.results.currents.linear }, { value: 'db', label: tr.results.currents.db }]} />
           </Field>
           {mode === 'db' && (

@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 
 namespace rka::quad {
 
@@ -148,6 +149,15 @@ const TriRule& triangle_rule(int npoints) {
   return it->second;
 }
 
+const TriRule& triangle_rule_by_count(int npoints) {
+  const auto& t = table();
+  auto it = t.find(npoints);
+  if (it != t.end()) return it->second;
+  const int m = static_cast<int>(std::lround(std::sqrt(static_cast<double>(npoints))));
+  if (m * m == npoints && m >= 2 && m <= 16) return gauss_legendre_triangle(m);
+  throw std::invalid_argument("triangle_rule_by_count: unsupported point count " + std::to_string(npoints));
+}
+
 const std::vector<int>& available_point_counts() {
   static const std::vector<int> v = {1, 3, 6, 7, 12, 13, 16, 19};
   return v;
@@ -214,6 +224,35 @@ const TriRule& gauss_legendre_triangle(int m) {
       const double l1 = u, l2 = v * (1.0 - u), l0 = 1.0 - l1 - l2;
       r->bary.push_back({l0, l1, l2});
       r->w.push_back(2.0 * wu * wv * (1.0 - u));  // Jacobian (1-u), normalised so that sum w = 1
+    }
+  const TriRule& ref = *r;
+  cache.emplace(m, std::move(r));
+  return ref;
+}
+
+const TriRule& clustered_triangle_rule(int m) {
+  if (m < 1 || m > 64) throw std::invalid_argument("clustered_triangle_rule: m must be in [1,64]");
+  static std::mutex mtx;
+  static std::map<int, std::unique_ptr<TriRule>> cache;
+  std::lock_guard<std::mutex> lock(mtx);
+  auto it = cache.find(m);
+  if (it != cache.end()) return *it->second;
+  std::vector<double> x, w;
+  gauss_legendre(m, x, w);
+  std::vector<double> t(static_cast<std::size_t>(m)), wt(static_cast<std::size_t>(m));
+  for (int i = 0; i < m; ++i) {
+    const double s = 0.5 * (x[static_cast<std::size_t>(i)] + 1.0);
+    t[static_cast<std::size_t>(i)] = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
+    wt[static_cast<std::size_t>(i)] = 0.5 * w[static_cast<std::size_t>(i)] * 30.0 * s * s * (1.0 - s) * (1.0 - s);
+  }
+  auto r = std::make_unique<TriRule>();
+  r->degree = 0;  // not polynomially exact
+  for (int i = 0; i < m; ++i)
+    for (int j = 0; j < m; ++j) {
+      const double u = t[static_cast<std::size_t>(i)], v = t[static_cast<std::size_t>(j)];
+      const double l1 = u, l2 = v * (1.0 - u), l0 = 1.0 - l1 - l2;
+      r->bary.push_back({l0, l1, l2});
+      r->w.push_back(2.0 * wt[static_cast<std::size_t>(i)] * wt[static_cast<std::size_t>(j)] * (1.0 - u));
     }
   const TriRule& ref = *r;
   cache.emplace(m, std::move(r));

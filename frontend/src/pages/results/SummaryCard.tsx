@@ -1,10 +1,14 @@
 import { tr } from '../../i18n/tr';
-import { urls } from '../../api/client';
+import { fetchResultFile, urls } from '../../api/client';
+import { downloadBlob } from '../../lib/format';
+import { toastError } from '../../store/ui';
 import type { Job } from '../../api/types';
 import { KV, Panel } from '../../components/ui';
 import { formatBytes, formatDuration, formatFrequency, formatInt, formatLength } from '../../lib/format';
 import { wavelength } from '../../lib/rcs';
 import { countExcitations } from '../../lib/angles';
+
+const isMock = import.meta.env.VITE_MOCK === '1' || import.meta.env.VITE_MOCK === 'true';
 
 export function SummaryCard({ job }: { job: Job }) {
   const s = tr.results.summary;
@@ -26,7 +30,20 @@ export function SummaryCard({ job }: { job: Job }) {
             [s.peakMemory, formatBytes(job.summary?.peak_memory_bytes)],
           ]}
         />
-        <a className="btn primary block" href={urls.download(job.id)} download data-testid="download-h5">
+        <a
+          className="btn primary block"
+          href={urls.download(job.id)}
+          download
+          data-testid="download-h5"
+          onClick={
+            isMock
+              ? (e) => {
+                  e.preventDefault();
+                  fetchResultFile(job.id).then((b) => downloadBlob(b, `${job.id}.h5`), toastError);
+                }
+              : undefined
+          }
+        >
           ⬇ {s.download}
         </a>
       </div>

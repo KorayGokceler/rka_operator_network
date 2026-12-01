@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { tr } from '../i18n/tr';
 import { useDeleteGeometry, useGeometries } from '../api/hooks';
@@ -54,7 +54,7 @@ export default function GeometryPage() {
   const [addTab, setAddTab] = useState<'create' | 'upload'>('create');
 
   const selectedId = params.id ?? geometryId;
-  const list = geoms.data ?? [];
+  const list = useMemo(() => geoms.data ?? [], [geoms.data]);
   const selected = list.find((g) => g.id === selectedId) ?? null;
 
   // default selection: first geometry

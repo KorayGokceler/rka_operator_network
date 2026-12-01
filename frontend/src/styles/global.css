@@ -266,6 +266,11 @@ a:hover {
   gap: 10px;
 }
 
+@media (max-width: 1000px) {
+  .hide-narrow {
+    display: none !important;
+  }
+}
 @media (max-width: 1250px) {
   .grid-geometry {
     grid-template-columns: 300px minmax(0, 1fr);
@@ -342,7 +347,8 @@ a:hover {
 }
 
 /* ------------------------------------------------------------------- forms */
-label.field {
+label.field,
+div.field {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -350,7 +356,8 @@ label.field {
   color: var(--text-dim);
   min-width: 0;
 }
-label.field > span.lbl {
+label.field > span.lbl,
+div.field > span.lbl {
   font-weight: 500;
 }
 input[type='text'],

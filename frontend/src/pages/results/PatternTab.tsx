@@ -52,13 +52,7 @@ export function PatternTab({ job, geometry }: TabProps) {
     [mesh.data, geometry],
   );
   const lobeScale = bounds.radius * scale * 1.3;
-  const fit = useMemo(() => {
-    const R = bounds.radius + lobeScale;
-    return boundsFrom(
-      [bounds.center[0] - R, bounds.center[1] - R, bounds.center[2] - R],
-      [bounds.center[0] + R, bounds.center[1] + R, bounds.center[2] + R],
-    );
-  }, [bounds, lobeScale]);
+  const fit = useMemo(() => ({ ...bounds, radius: Math.max(bounds.radius, lobeScale) * 1.05 }), [bounds, lobeScale]);
 
   if (!mono) {
     return (
@@ -72,7 +66,7 @@ export function PatternTab({ job, geometry }: TabProps) {
     <div className="grid-results" style={{ gridTemplateColumns: '280px minmax(0, 1fr)' }}>
       <Panel title={tr.results.tabs.pattern}>
         <div className="stack" style={{ gap: 14 }}>
-          <Field label={tr.results.pattern.pol}>
+          <Field group label={tr.results.pattern.pol}>
             <div className="chips">
               {COMBOS.map((c) => {
                 const k = comboKey(c.rx, c.tx);

@@ -64,13 +64,21 @@ export function KV({ items }: { items: [ReactNode, ReactNode][] }) {
   );
 }
 
-export function Field(props: { label: ReactNode; children: ReactNode; hint?: ReactNode }) {
-  return (
-    <label className="field">
+/** Labelled form row. Use `group` for composite controls (toggles, chip rows) so the label does not wrap buttons. */
+export function Field(props: { label: ReactNode; children: ReactNode; hint?: ReactNode; group?: boolean }) {
+  const inner = (
+    <>
       <span className="lbl">{props.label}</span>
       {props.children}
       {props.hint && <span className="faint small">{props.hint}</span>}
-    </label>
+    </>
+  );
+  return props.group ? (
+    <div className="field" role="group">
+      {inner}
+    </div>
+  ) : (
+    <label className="field">{inner}</label>
   );
 }
 

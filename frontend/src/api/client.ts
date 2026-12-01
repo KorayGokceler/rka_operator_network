@@ -190,6 +190,12 @@ export async function deleteJob(id: string): Promise<void> {
   await request(`/jobs/${enc(id)}`, { method: 'DELETE' });
 }
 
+/** Fetches the HDF5 result through the active transport (used where a plain link cannot reach the API, i.e. mock mode). */
+export async function fetchResultFile(jobId: string): Promise<Blob> {
+  const res = await request(`/jobs/${enc(jobId)}/results/download`);
+  return res.blob();
+}
+
 /* ------------------------------------------------------------------ results */
 
 export interface RcsQuery {
@@ -240,6 +246,8 @@ export const getMieBistatic = (
 export type StreamConnectionState = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
 export interface JobStreamHandlers {
+  /** consulted before reconnecting after an unexpected close; return false to stop */
+  shouldReconnect?: () => boolean;
   onEvent: (ev: SolverEvent) => void;
   /** called at the start of every (re)connection, because the backend replays all events */
   onReset: () => void;
@@ -289,10 +297,12 @@ export function openJobStream(jobId: string, h: JobStreamHandlers): () => void {
     sock.onerror = () => {
       /* onclose follows */
     };
-    sock.onclose = () => {
+    sock.onclose = (ev) => {
       if (disposed) return;
       socket = null;
-      if (terminal) {
+      // 1000 = server finished the stream normally; 4404 = unknown job
+      const code = (ev as { code?: number } | undefined)?.code;
+      if (terminal || code === 1000 || code === 4404 || h.shouldReconnect?.() === false) {
         h.onState('closed');
         return;
       }
