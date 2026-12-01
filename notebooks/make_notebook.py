@@ -13,16 +13,16 @@ PEC hedefler için 3B tam dalga **RCS (Radar Kesit Alanı)** çözücüsü: RWG 
 (EFIE / MFIE / CFIE) + **MLFMA**, FastAPI backend ve web arayüzü.
 
 **Nasıl kullanılır:** Hücreleri yukarıdan aşağıya sırayla çalıştırın (`Çalışma zamanı → Tümünü çalıştır`
-de olur). İlk kurulum + derleme ücretsiz Colab'da ~5–10 dk sürer.
+de olur). İlk kurulum + derleme ücretsiz Colab'da ~4–6 dk sürer.
 
 | Bölüm | Ne yapar | Süre (2 vCPU) |
 |---|---|---|
-| 1–4 | Ayarlar, repo, bağımlılıklar, C++ derleme | 5–10 dk |
-| 5 | Küçük küre, yoğun MoM → Mie ile karşılaştırma | < 10 s |
-| 6 | Büyük küre, **MLFMA** → Mie ile karşılaştırma | ~1 dk |
-| 7 | **Web arayüzü** (Colab proxy bağlantısı) | ~2 dk (ilk sefer) |
-| 8 | (İsteğe bağlı) herkese açık tünel — cloudflared | < 1 dk |
-| 9 | **1 milyon bilinmeyen** MLFMA kabul testi | ~5–10 dk, ≥ 10 GB RAM |
+| 1–5 | Ayarlar, repo, bağımlılıklar, C++ derleme, yardımcılar | 4–6 dk |
+| 6 | Küçük küre (N ≈ 1 bin), yoğun MoM → Mie ile karşılaştırma | < 5 s |
+| 7 | Büyük küre (N ≈ 43 bin), **MLFMA** → Mie ile karşılaştırma | ~15 s |
+| 8 | **Web arayüzü** (Colab proxy bağlantısı) | ~2 dk (ilk sefer) |
+| 9 | (İsteğe bağlı) herkese açık tünel — cloudflared | < 1 dk |
+| 10 | **1 milyon bilinmeyen** MLFMA kabul testi | ~5–10 dk, ≥ 10 GB RAM |
 
 > İpucu: daha hızlı derleme ve 1M testi için `Çalışma zamanı → Çalışma zamanı türünü değiştir`'den
 > yüksek RAM / daha çok çekirdekli bir CPU çalışma zamanı seçebilirsiniz. GPU gerekmez.
@@ -94,7 +94,7 @@ print("rka_py hazır")
 md("""## 4. C++ çözücüyü derle
 
 `rka_solve` (komut satırı çözücü, backend bunu çalıştırır) ve `rka_mlfma_bench_scaling` (1M testi)
-derlenir. 2 vCPU'da ~5–8 dk sürer.""")
+derlenir. 2 vCPU'da ~2–4 dk sürer.""")
 code(r'''
 t0 = time.time()
 sh(f"cmake -S {ROOT} -B {BUILD} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=ON > /dev/null", quiet=True)
