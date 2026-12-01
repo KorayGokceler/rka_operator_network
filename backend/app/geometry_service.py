@@ -20,7 +20,8 @@ PUBLIC_KEYS = (
     "bbox_min", "bbox_max", "max_edge_m", "mean_edge_m", "params",
     "min_edge_m", "n_boundary_edges", "non_manifold_edges", "scale", "shape", "edge_length_m", "filename",
 )
-UPLOAD_EXTS = (".msh", ".stl", ".obj")
+STEP_EXTS = (".step", ".stp")
+UPLOAD_EXTS = (".msh", ".stl", ".obj", *STEP_EXTS)
 
 
 def now_iso() -> str:

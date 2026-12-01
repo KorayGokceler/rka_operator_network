@@ -18,7 +18,7 @@ Geometry object:
 ```
 - `GET /api/geometries` → `[Geometry]`
 - `POST /api/geometries/upload` (multipart: `file`, optional `scale`, `name`) → `Geometry`
-  Accepts .msh / .stl / .obj (surface triangles only).
+  Accepts .msh / .stl / .obj surface meshes and .step / .stp CAD surfaces or solids. For STEP, supply a positive `edge_length_m` form field. File units are converted to meters automatically (scale = 1). Jobs use the generated triangle mesh.
 - `POST /api/geometries/generate`
   ```json
   {"shape":"sphere|plate|cube|cylinder|ogive|double_ogive|almond|cone_sphere",

@@ -384,3 +384,36 @@ def test_serves_frontend_dist(tmp_path):
 def test_cors_headers(client):
     r = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
     assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_step_upload(client, tmp_path):
+    import gmsh
+
+    source = tmp_path / "block.STP"
+    gmsh.initialize([], readConfigFiles=False)
+    try:
+        gmsh.model.occ.addBox(0, 0, 0, 20, 30, 40)
+        gmsh.model.occ.synchronize()
+        gmsh.write(str(source.with_suffix(".step")))
+    finally:
+        gmsh.finalize()
+    files = {"file": (source.name, source.with_suffix(".step").read_bytes())}
+    assert client.post("/api/geometries/upload", files=files).status_code == 422
+    r = client.post("/api/geometries/upload", files=files, data={"edge_length_m": "0.005"})
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert g["closed"] and g["edge_length_m"] == 0.005
+    assert g["bbox_max"] == pytest.approx([0.02, 0.03, 0.04])
+    preview = client.get(f"/api/geometries/{g['id']}/mesh").json()
+    assert len(preview["triangles"]) == 3 * g["n_triangles"]
+    job = client.post("/api/jobs", json={"geometry_id": g["id"], "config": MONO_CFG}).json()
+    result = wait_for(client, job["id"])
+    assert result["status"] == "completed", result
+    assert result["mesh_info"]["bbox_max"] == pytest.approx(g["bbox_max"])
+
+
+def test_invalid_step(client):
+    r = client.post("/api/geometries/upload", files={"file": ("bad.step", b"invalid")},
+                    data={"edge_length_m": "0.01"})
+    assert r.status_code == 422, r.text
+    assert client.get("/api/geometries").json() == []

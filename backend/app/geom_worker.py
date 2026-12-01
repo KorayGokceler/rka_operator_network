@@ -45,6 +45,28 @@ def main() -> int:
             geo.generate(req["shape"], req["params"], edge, req["out_path"])
             v, t = geo.load_mesh(req["out_path"])
             res = _finish(v, t, req["cache_path"], {"edge_length_m": edge})
+        elif req["op"] == "step":
+            import gmsh
+
+            gmsh.initialize([], readConfigFiles=False)
+            try:
+                gmsh.option.setNumber("General.Terminal", 0)
+                gmsh.option.setString("Geometry.OCCTargetUnit", "M")
+                gmsh.model.occ.importShapes(req["path"], highestDimOnly=False)
+                gmsh.model.occ.synchronize()
+                faces = [tag for _, tag in gmsh.model.getEntities(2)]
+                if not faces:
+                    raise ValueError("STEP dosyasında ağ oluşturulabilecek yüzey yok")
+                gmsh.model.addPhysicalGroup(2, faces)
+                gmsh.option.setNumber("Mesh.MeshSizeMax", req["edge_length_m"])
+                gmsh.model.mesh.generate(2)
+                gmsh.write(req["out_path"])
+            finally:
+                gmsh.finalize()
+            v, t = geo.load_mesh(req["out_path"])
+            t = geo.orient_outward(v, t)
+            geo.write_msh(req["out_path"], v, t)
+            res = _finish(v, t, req["cache_path"], {})
         elif req["op"] == "inspect":
             v, t = geo.load_mesh(req["path"], float(req.get("scale", 1.0)))
             res = _finish(v, t, req["cache_path"], {})
