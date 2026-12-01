@@ -4,7 +4,7 @@ import { HashRouter } from 'react-router-dom';
 import { QueryCache, QueryClient, QueryClientProvider, MutationCache } from '@tanstack/react-query';
 import './styles/global.css';
 import { App } from './App';
-import { toastError } from './store/ui';
+import { toastError, useUi } from './store/ui';
 import { setTransport } from './api/client';
 
 const queryClient = new QueryClient({
@@ -18,6 +18,7 @@ const queryClient = new QueryClient({
 });
 
 async function bootstrap() {
+  document.documentElement.dataset.theme = useUi.getState().theme;
   if (import.meta.env.VITE_MOCK === '1' || import.meta.env.VITE_MOCK === 'true') {
     const { createMockTransport } = await import('./api/mock/server');
     setTransport(createMockTransport());
@@ -25,7 +26,7 @@ async function bootstrap() {
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
-        <HashRouter>
+        <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <App />
         </HashRouter>
       </QueryClientProvider>

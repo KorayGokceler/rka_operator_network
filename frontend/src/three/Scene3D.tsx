@@ -57,6 +57,8 @@ export function Scene3D(props: {
   showGizmo?: boolean;
   height?: number | string;
   overlay?: ReactNode;
+  /** 'low' disables antialiasing and caps the pixel ratio (very large meshes on weak GPUs) */
+  quality?: 'high' | 'low';
 }) {
   const theme = useUi((s) => s.theme);
   const { bounds } = props;
@@ -64,8 +66,8 @@ export function Scene3D(props: {
     <div className="viewport" style={{ height: props.height ?? 520 }}>
       <Canvas
         frameloop="demand"
-        dpr={[1, 2]}
-        gl={{ antialias: true, preserveDrawingBuffer: true }}
+        dpr={props.quality === 'low' ? 1 : [1, 2]}
+        gl={{ antialias: props.quality !== 'low', preserveDrawingBuffer: true }}
         camera={{ fov: 38, up: [0, 0, 1], position: [3, -4, 2.5], near: 0.01, far: 1000 }}
       >
         <color attach="background" args={[BG[theme]]} />

@@ -47,6 +47,7 @@ rka_solve --config job.json --output result.h5 [--threads N]
 Angle specs: a number, a list of numbers, or `{start, stop, step}` (inclusive stop, tolerant to
 floating point). The incidence set is the **Cartesian product** θ-list × φ-list with θ varying
 fastest: `i_angle = i_phi * n_theta + i_theta`.
+The bistatic observation set uses the same rule: `i_obs = i_phi * n_theta + i_theta`.
 
 ## stdout events (JSON Lines)
 

@@ -23,6 +23,8 @@ export function useJobStream(
     if (!jobId) return;
     buffer.current = [];
     resetFlag.current = true;
+    setState(initialJobStream);
+    setConnection('connecting');
 
     const flush = () => {
       raf.current = null;
@@ -39,21 +41,26 @@ export function useJobStream(
       }
     };
 
-    const dispose = openJobStream(jobId, {
-      shouldReconnect: () => reconnectRef.current?.() ?? true,
-      onEvent: (ev) => {
-        buffer.current.push(ev);
-        schedule();
-      },
-      onReset: () => {
-        buffer.current = [];
-        resetFlag.current = true;
-        schedule();
-      },
-      onState: setConnection,
-    });
+    let dispose: (() => void) | null = null;
+    // defer so React StrictMode's immediate unmount/remount does not open (and abort) a socket
+    const starter = setTimeout(() => {
+      dispose = openJobStream(jobId, {
+        shouldReconnect: () => reconnectRef.current?.() ?? true,
+        onEvent: (ev) => {
+          buffer.current.push(ev);
+          schedule();
+        },
+        onReset: () => {
+          buffer.current = [];
+          resetFlag.current = true;
+          schedule();
+        },
+        onState: setConnection,
+      });
+    }, 0);
     return () => {
-      dispose();
+      clearTimeout(starter);
+      dispose?.();
       if (raf.current !== null) {
         if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf.current);
         raf.current = null;

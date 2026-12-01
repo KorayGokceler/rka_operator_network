@@ -49,6 +49,7 @@ export function GeometryViewer({ geometry, height = 560 }: { geometry: Geometry;
         bounds={bounds}
         resetToken={reset}
         height={height}
+        quality={geometry.n_triangles > 500_000 ? 'low' : 'high'}
         overlay={
           <>
             <div className="overlay-tl">

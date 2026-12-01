@@ -42,11 +42,15 @@ Job object:
 ```json
 {"id":"j_cd34","geometry_id":"g_ab12","name":"...","status":"queued|running|completed|failed|cancelled",
  "created_at":"..","started_at":"..","finished_at":"..","config":{...job.json without mesh...},
- "progress":{"stage":"solve","fraction":0.3,"excitation":3,"n_excitations":362,
+ "progress":{"stage":"solve","fraction":0.3,"stage_fraction":0.25,"excitation":3,"n_excitations":362,
              "iteration":17,"residual":2e-3},
  "mesh_info":{...last "mesh" event...},"setup_info":{...last "setup" event...},
  "error":null,"summary":{"seconds":12.3,"peak_memory_bytes":..}}
 ```
+- `progress.fraction` is the **overall** job progress in [0,1] (monotone non-decreasing:
+  fill 0–0.10, precondition –0.15, solve –0.95 by completed excitations, farfield –0.98, write –1.0);
+  `progress.stage_fraction` is progress within the current stage. `progress.stage` is a solver stage
+  or `"queued"` / `"done"`.
 - `POST /api/jobs` body `{"geometry_id":"g_ab12","name":"opt","config":{...}}` → `Job`
   (`config` = job.json from docs/contracts/solver_cli.md minus `mesh`; missing fields get defaults)
 - `GET /api/jobs` → `[Job]` (newest first)
@@ -70,6 +74,7 @@ Job object:
   ```
 - `GET /api/jobs/{id}/results/rcs/all` → all polarization combinations in one response:
   `{"mode":..,"theta_deg":[..],"phi_deg":[..],"series":{"theta_theta":{"sigma_dbsm":[..]},...}}`
+  Series keys are `<rx>_<tx>` (σ_pq, p = receive, q = transmit), e.g. `phi_theta` = θ-transmit, φ-receive.
 - `GET /api/jobs/{id}/results/currents?excitation=0` →
   `{"excitation":0,"available":[0],"magnitude":[|J| per triangle],"min":..,"max":..,
     "real":[3*Nt] (optional, only if ?vectors=true),"imag":[3*Nt]}`
