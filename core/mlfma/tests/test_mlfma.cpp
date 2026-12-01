@@ -43,14 +43,14 @@ double rel_err(const VectorXc& a, const VectorXc& ref) { return (a - ref).norm()
 TEST(Translation, AdditionTheorem) {
   // G(D + d) = (-jk/16pi^2) sum_quad e^{-jk khat.d} T_L(khat.Dhat) for well separated D, d
   const double k = 2 * PI;
-  std::mt19937 gen(3);
-  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  // deterministic well separated configurations (D = centre offset, d = offset of the points inside the two boxes)
+  const double Dv[6][3] = {{2.1, 0.7, -0.4}, {2.0, 0.0, 0.0}, {2.3, 1.9, 0.2}, {2.0, 2.0, 2.0}, {-2.6, 0.5, 1.1}, {0.3, -2.2, 0.9}};
+  const double dv[6][3] = {{0.3, -0.2, 0.25}, {0.4, 0.4, 0.4}, {-0.3, 0.3, -0.2}, {0.2, -0.3, 0.1}, {0.1, 0.35, -0.3}, {-0.4, 0.2, 0.3}};
   for (int trial = 0; trial < 6; ++trial) {
-    const double edge = 0.5 * (1 + trial);  // wavelengths-ish box sizes
+    const double edge = 0.5 * (1 + trial);  // box edge [wavelengths]
     const double diag = std::sqrt(3.0) * edge;
-    Vec3 D(2.2 * edge * (1 + 0.2 * u(gen)), 2.0 * edge * u(gen), 1.5 * edge * u(gen));
-    Vec3 d(u(gen), u(gen), u(gen));
-    d *= 0.5 * diag / d.norm() * std::abs(u(gen));  // |d| < diag
+    const Vec3 D = edge * Vec3(Dv[trial][0], Dv[trial][1], Dv[trial][2]);
+    const Vec3 d = edge * Vec3(dv[trial][0], dv[trial][1], dv[trial][2]);  // |d| <= diag
     for (int digits : {3, 5, 8}) {
       const int L = truncation_number(k, diag, digits);
       SphereGrid g(L);
@@ -60,7 +60,7 @@ TEST(Translation, AdditionTheorem) {
       for (int i = 0; i < g.nth; ++i)
         for (int j = 0; j < g.nph; ++j) {
           const std::size_t s = static_cast<std::size_t>(i * g.nph + j);
-          const double kd = g.f.kx[s] * d[0] + g.f.ky[s] * d[1] + g.f.kz[s] * d[2];
+          const double kd = g.d.kx[s] * d[0] + g.d.ky[s] * d[1] + g.d.kz[s] * d[2];
           sum += g.ring_omega(i) * std::exp(cplx(0, -k * kd)) * cplx(re[s], im[s]);
         }
       const cplx G = cplx(0, -k) / (16.0 * PI * PI) * sum;
