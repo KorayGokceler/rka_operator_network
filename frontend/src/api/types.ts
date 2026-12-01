@@ -78,7 +78,7 @@ export type AngleSpec = number | number[] | { start: number; stop: number; step:
 
 export type FormulationType = 'auto' | 'EFIE' | 'MFIE' | 'CFIE';
 export type MethodType = 'auto' | 'mom' | 'mlfma';
-export type SolverType = 'gmres' | 'fgmres' | 'bicgstab' | 'direct';
+export type SolverType = 'auto' | 'gmres' | 'fgmres' | 'bicgstab' | 'direct';
 export type PreconditionerType = 'auto' | 'none' | 'block_jacobi' | 'ilu0' | 'sai';
 export type ExcitationMode = 'monostatic' | 'bistatic';
 export type Polarization = 'theta' | 'phi';

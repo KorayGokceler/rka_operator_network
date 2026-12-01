@@ -26,7 +26,9 @@ rka_solve --config job.json --output result.h5 [--threads N]
   "method": "auto",                                  // auto | mom | mlfma  (auto: mom if N <= 15000)
   "mlfma": { "digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single" },
   "solver": {
-    "type": "gmres",                 // gmres | fgmres | bicgstab | direct (direct only with mom)
+    "type": "auto",                  // auto | gmres | fgmres | bicgstab | direct (direct only with mom)
+                                     // auto: mom -> direct (LU, all excitations reuse one factorization);
+                                     //       mlfma -> gmres
     "restart": 50, "tol": 1e-3, "max_iter": 1000,
     "preconditioner": "auto"         // auto | none | block_jacobi | ilu0 | sai
   },

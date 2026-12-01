@@ -57,7 +57,7 @@ class MlfmaCfg(_Strict):
 
 
 class SolverCfg(_Strict):
-    type: Literal["gmres", "fgmres", "bicgstab", "direct"] = "gmres"
+    type: Literal["auto", "gmres", "fgmres", "bicgstab", "direct"] = "auto"
     restart: int = Field(50, ge=1, le=10_000)
     tol: float = Field(1e-3, gt=0.0, lt=1.0)
     max_iter: int = Field(1000, ge=1, le=1_000_000)

@@ -211,6 +211,7 @@ export default function JobSetupPage() {
                   value={form.solverType}
                   onChange={(e) => set({ solverType: e.target.value as JobForm['solverType'] })}
                 >
+                  <option value="auto">{tr.common.auto}</option>
                   <option value="gmres">GMRES</option>
                   <option value="fgmres">FGMRES</option>
                   <option value="bicgstab">BiCGStab</option>

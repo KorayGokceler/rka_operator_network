@@ -78,7 +78,7 @@ export function defaultJobForm(geometryId: string | null, frequencyHz = 3e8): Jo
     method: 'auto',
     mlfmaDigits: 3,
     leafBox: 0.25,
-    solverType: 'gmres',
+    solverType: 'auto',
     restart: 50,
     tol: 1e-3,
     maxIter: 1000,

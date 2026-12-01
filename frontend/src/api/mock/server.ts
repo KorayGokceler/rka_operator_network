@@ -108,7 +108,7 @@ export const DEFAULT_CONFIG: JobConfig = {
   formulation: { type: 'auto', alpha: 0.5 },
   method: 'auto',
   mlfma: { digits: 3, leaf_box_wavelengths: 0.25, near_field_precision: 'single' },
-  solver: { type: 'gmres', restart: 50, tol: 1e-3, max_iter: 1000, preconditioner: 'auto' },
+  solver: { type: 'auto', restart: 50, tol: 1e-3, max_iter: 1000, preconditioner: 'auto' },
   excitation: { mode: 'monostatic', theta_deg: { start: 0, stop: 180, step: 1 }, phi_deg: 0, polarizations: ['theta', 'phi'] },
   observation: { theta_deg: { start: 0, stop: 180, step: 1 }, phi_deg: 0 },
   outputs: { save_currents: 'first', save_coefficients: false },
