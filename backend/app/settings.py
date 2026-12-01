@@ -1,0 +1,82 @@
+"""Runtime settings (environment driven)."""
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from . import REPO_ROOT
+
+log = logging.getLogger("rka.settings")
+
+MOCK_SOLVER = REPO_ROOT / "backend" / "mock_solver.py"
+SOLVER_CANDIDATES = ("build/*/apps/rka_solve/rka_solve", "build/apps/rka_solve/rka_solve")
+
+
+def find_solver() -> Optional[Path]:
+    """Locate the real rka_solve binary: RKA_SOLVER_PATH, else build/**; None -> mock."""
+    env = os.environ.get("RKA_SOLVER_PATH")
+    if env:
+        p = Path(env).expanduser()
+        if p.is_file() and os.access(p, os.X_OK):
+            return p.resolve()
+        log.warning("RKA_SOLVER_PATH=%s çalıştırılabilir bir dosya değil; mock çözücü kullanılacak", env)
+        return None
+    for pattern in SOLVER_CANDIDATES:
+        for p in sorted(REPO_ROOT.glob(pattern)):
+            if p.is_file() and os.access(p, os.X_OK):
+                return p.resolve()
+    return None
+
+
+@dataclass
+class Settings:
+    data_dir: Path = field(default_factory=lambda: REPO_ROOT / "backend" / "data")
+    solver_path: Optional[Path] = None          # None -> mock solver
+    max_jobs: int = 1
+    threads: int = 0                            # 0 -> cpu_count // max_jobs
+    kill_timeout_s: float = 5.0                 # SIGTERM -> SIGKILL grace period
+    cors_origins: list[str] = field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
+    frontend_dist: Optional[Path] = None
+    max_upload_bytes: int = 500 * 1024 * 1024
+    gen_timeout_s: float = 600.0
+    version: str = "0.1.0"
+
+    @property
+    def solver_kind(self) -> str:
+        return "real" if self.solver_path else "mock"
+
+    @property
+    def solver_threads(self) -> int:
+        if self.threads > 0:
+            return self.threads
+        return max(1, (os.cpu_count() or 1) // max(1, self.max_jobs))
+
+    def solver_command(self) -> list[str]:
+        if self.solver_path:
+            return [str(self.solver_path)]
+        import sys
+        return [sys.executable, str(MOCK_SOLVER)]
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        env = os.environ
+        dist = REPO_ROOT / "frontend" / "dist"
+        if env.get("RKA_FRONTEND_DIST"):
+            dist = Path(env["RKA_FRONTEND_DIST"])
+        cors = env.get("RKA_CORS_ORIGINS")
+        s = cls(
+            data_dir=Path(env.get("RKA_DATA_DIR", REPO_ROOT / "backend" / "data")),
+            solver_path=find_solver(),
+            max_jobs=max(1, int(env.get("RKA_MAX_JOBS", "1"))),
+            threads=int(env.get("RKA_THREADS", "0")),
+            kill_timeout_s=float(env.get("RKA_KILL_TIMEOUT", "5")),
+            frontend_dist=dist if dist.is_dir() else None,
+            max_upload_bytes=int(float(env.get("RKA_MAX_UPLOAD_MB", "500")) * 1024 * 1024),
+            gen_timeout_s=float(env.get("RKA_GEN_TIMEOUT", "600")),
+        )
+        if cors:
+            s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]
+        return s

@@ -1,0 +1,87 @@
+# RKA backend (FastAPI)
+
+REST + WebSocket API (`docs/contracts/rest_api.md`) in front of the `rka_solve` CLI
+(`docs/contracts/solver_cli.md`). Until the real C++ solver exists, `backend/mock_solver.py`
+implements the same contract (Mie series for spheres, physical-optics-like data otherwise).
+
+## Run
+
+From the repository root (Python 3.10+; `pip install -r backend/requirements.txt` and
+`pip install -e python`, or the code falls back to `PYTHONPATH=python`):
+
+```bash
+backend/run.sh                     # uvicorn backend.app.main:app on 0.0.0.0:8000
+python -m backend                  # same (RKA_HOST / RKA_PORT / RKA_RELOAD=1)
+uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
+```
+
+* **Dev**: run the backend on :8000 and `npm run dev` in `frontend/` (Vite on :5173 proxies `/api`,
+  including WebSocket, to :8000). CORS for `http://localhost:5173` is enabled as well.
+* **Prod**: `cd frontend && npm run build`; if `frontend/dist/` exists the backend serves it at `/`
+  (SPA fallback to `index.html`, `/api/*` is never shadowed) — one server, one port.
+* Interactive API docs: `http://localhost:8000/docs`.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RKA_DATA_DIR` | `backend/data` | storage root (geometries, jobs) |
+| `RKA_SOLVER_PATH` | auto | real `rka_solve` binary; else `build/*/apps/rka_solve/rka_solve`, `build/apps/rka_solve/rka_solve`, else the mock. `/api/health` reports `solver: real|mock` |
+| `RKA_MAX_JOBS` | `1` | concurrently running jobs |
+| `RKA_THREADS` | cpu_count / max_jobs | `--threads` passed to the solver |
+| `RKA_KILL_TIMEOUT` | `5` | seconds between SIGTERM and SIGKILL on cancellation |
+| `RKA_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | comma separated |
+| `RKA_FRONTEND_DIST` | `frontend/dist` | built SPA directory |
+| `RKA_MAX_UPLOAD_MB` | `500` | upload limit |
+| `RKA_GEN_TIMEOUT` | `600` | geometry generation/inspection time limit (s) |
+| `RKA_HOST`, `RKA_PORT`, `RKA_RELOAD` | `0.0.0.0`, `8000`, `0` | used by `python -m backend` / `run.sh` |
+| `RKA_MOCK_SPEED` | `1` | mock solver speed factor (`0` = no delays; 1 ≈ 0.004 s per iteration) |
+| `RKA_MOCK_FAIL` | – | `mesh` or `solve`: make the mock solver fail |
+
+## Architecture
+
+```
+backend/
+  mock_solver.py          mock rka_solve (CLI + JSON Lines + result.h5), SIGTERM aware
+  app/
+    main.py               app factory, CORS, 422 formatting (detail is a string), SPA serving, lifespan
+    settings.py           env settings, solver discovery
+    models.py             pydantic mirror of job.json (defaults filled, extra keys rejected)
+    storage.py            JSON-file persistence + in-memory index
+    jobs.py               JobManager: asyncio queue, subprocess supervision, events, cancel, recovery
+    geometry_service.py   shape validation, geometry worker call, mesh JSON / mesh.bin encoding
+    geom_worker.py        subprocess that runs gmsh generation / mesh inspection (isolated global state)
+    routers/              system, geometries, jobs (+WS), results, reference
+  tests/                  pytest + TestClient against the mock solver
+python/rka_py/io/         ResultFile reader, write_result writer, angle-spec helpers
+```
+
+Storage (`RKA_DATA_DIR`):
+
+```
+geometries/<g_id>/{mesh.msh | original.<ext>, mesh_cache.npz, meta.json}
+jobs/<j_id>/{job.json, events.jsonl, result.h5, solver.log, meta.json}
+```
+
+`job.json` is what the solver reads (`mesh.file` is the absolute geometry path, `mesh.scale` the
+upload scale); `meta.json` is the job object returned by the API; `events.jsonl` holds every solver
+event plus `{"event":"status",...}` records and is replayed to WebSocket clients that connect late.
+
+Job lifecycle: `POST /api/jobs` validates the config against the geometry (e.g. MFIE/CFIE need a
+closed mesh), writes `job.json`, queues the job. A worker task starts the solver with
+`asyncio.create_subprocess_exec`, reads stdout line by line (every event is stored, applied to
+`progress` and broadcast), drains stderr into `solver.log`, and decides the outcome from the exit
+code and `result.h5` (failure messages include the solver's `error` event or the stderr tail).
+Cancellation sends SIGTERM, then SIGKILL after `RKA_KILL_TIMEOUT`. On startup, jobs left `running`
+become `failed` ("sunucu yeniden başlatıldı") and `queued` jobs are re-queued.
+
+`progress.fraction` is the overall fraction: fill 0–0.10, precondition 0.10–0.15, solve 0.15–0.95
+(by completed excitations), farfield 0.95–0.98, write 0.98–1; never decreases; 1.0 when completed.
+`progress.stage_fraction` carries the solver's per-stage fraction.
+
+## Tests
+
+```bash
+python -m pytest backend/tests python/tests -q
+python -m pytest backend/tests python/tests -q -k "not analytic and not geometry"
+```
