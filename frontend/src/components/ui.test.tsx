@@ -28,8 +28,40 @@ describe('FreqInput', () => {
     expect(screen.getByLabelText('Frekans')).toHaveValue('300');
     expect(screen.getByLabelText('Birim')).toHaveValue('MHz');
     await user.selectOptions(screen.getByLabelText('Birim'), 'GHz');
+    // the number is kept and re-interpreted in the new unit: 300 MHz -> 300 GHz
+    expect(onChange).toHaveBeenLastCalledWith(300e9);
     fireEvent.change(screen.getByLabelText('Frekans'), { target: { value: '1.5' } });
     expect(onChange).toHaveBeenLastCalledWith(1.5e9);
+  });
+
+  function Harness({ initial }: { initial: number }) {
+    const [hz, setHz] = useState(initial);
+    return (
+      <>
+        <FreqInput valueHz={hz} onChange={setHz} />
+        <output data-testid="hz">{hz}</output>
+      </>
+    );
+  }
+
+  it('re-interprets the typed number when the unit changes (1 MHz -> 1 GHz)', async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={1e6} />);
+    expect(screen.getByLabelText('Frekans')).toHaveValue('1');
+    await user.selectOptions(screen.getByLabelText('Birim'), 'GHz');
+    expect(screen.getByLabelText('Frekans')).toHaveValue('1');
+    expect(screen.getByLabelText('Birim')).toHaveValue('GHz');
+    expect(screen.getByTestId('hz')).toHaveTextContent('1000000000');
+    await user.selectOptions(screen.getByLabelText('Birim'), 'Hz');
+    expect(screen.getByLabelText('Frekans')).toHaveValue('1');
+    expect(screen.getByTestId('hz')).toHaveTextContent(/^1$/);
+  });
+
+  it('picks the best unit again when the value changes from outside', () => {
+    const { rerender } = render(<FreqInput valueHz={3e8} onChange={() => {}} />);
+    rerender(<FreqInput valueHz={1e9} onChange={() => {}} />);
+    expect(screen.getByLabelText('Birim')).toHaveValue('GHz');
+    expect(screen.getByLabelText('Frekans')).toHaveValue('1');
   });
 });
 

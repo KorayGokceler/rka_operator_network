@@ -69,8 +69,21 @@ export function toastError(e: unknown): void {
 interface PrefsState {
   geometryId: string | null;
   frequencyHz: number;
+  /** frequency each geometry was generated for / last analysed at (client-side; the backend does not store it) */
+  geometryFreqs: Record<string, number>;
   setGeometryId: (id: string | null) => void;
   setFrequencyHz: (f: number) => void;
+  setGeometryFreq: (id: string, hz: number) => void;
+}
+
+function loadFreqMap(): Record<string, number> {
+  try {
+    const o = JSON.parse(safeGet('rka.geometryFreqs') ?? '{}') as unknown;
+    if (!o || typeof o !== 'object') return {};
+    return Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === 'number' && v > 0));
+  } catch {
+    return {};
+  }
 }
 
 function loadNumber(key: string, d: number): number {
@@ -78,9 +91,10 @@ function loadNumber(key: string, d: number): number {
   return Number.isFinite(v) && v > 0 ? v : d;
 }
 
-export const usePrefs = create<PrefsState>((set) => ({
+export const usePrefs = create<PrefsState>((set, get) => ({
   geometryId: safeGet('rka.geometryId'),
   frequencyHz: loadNumber('rka.frequencyHz', 3e8),
+  geometryFreqs: loadFreqMap(),
   setGeometryId: (geometryId) => {
     safeSet('rka.geometryId', geometryId ?? '');
     set({ geometryId });
@@ -89,4 +103,16 @@ export const usePrefs = create<PrefsState>((set) => ({
     safeSet('rka.frequencyHz', String(frequencyHz));
     set({ frequencyHz });
   },
+  setGeometryFreq: (id, hz) => {
+    if (!(hz > 0)) return;
+    const geometryFreqs = { ...get().geometryFreqs, [id]: hz };
+    safeSet('rka.geometryFreqs', JSON.stringify(geometryFreqs));
+    safeSet('rka.frequencyHz', String(hz));
+    set({ geometryFreqs, frequencyHz: hz });
+  },
 }));
+
+/** Frequency to use for a geometry: its generation/last-used frequency, else the last global one. */
+export function geometryFrequency(s: Pick<PrefsState, 'geometryFreqs' | 'frequencyHz'>, id: string | null | undefined): number {
+  return (id ? s.geometryFreqs[id] : undefined) ?? s.frequencyHz;
+}

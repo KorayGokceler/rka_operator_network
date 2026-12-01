@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { tr } from '../i18n/tr';
 import type { JobStatus } from '../api/types';
 import { FREQ_UNIT_FACTOR, bestFreqUnit, fromHz, toHz, type FreqUnit } from '../lib/format';
@@ -133,18 +133,40 @@ export function NumInput(props: {
   );
 }
 
-/** Frequency input with Hz/kHz/MHz/GHz unit selector. Value is always Hz. */
+/**
+ * Frequency input with Hz/kHz/MHz/GHz unit selector. Value is always Hz.
+ * Changing the unit re-interprets the typed number ("1" + MHz -> GHz = 1 GHz); it does not convert it.
+ */
 export function FreqInput(props: { valueHz: number; onChange: (hz: number) => void; label?: string }) {
   const [unit, setUnit] = useState<FreqUnit>(() => bestFreqUnit(props.valueHz));
+  const emitted = useRef<number | null>(null);
+  // an externally changed value (other geometry, reset) picks the best unit again; own edits keep the unit
+  useEffect(() => {
+    if (emitted.current !== props.valueHz && props.valueHz > 0) setUnit(bestFreqUnit(props.valueHz));
+    emitted.current = null;
+  }, [props.valueHz]);
+  const emit = (hz: number) => {
+    emitted.current = hz;
+    props.onChange(hz);
+  };
+  const shown = Number(fromHz(props.valueHz, unit).toPrecision(10));
   return (
     <div className="input-unit">
       <NumInput
         aria-label={props.label ?? tr.setup.frequency}
-        value={Number(fromHz(props.valueHz, unit).toPrecision(10))}
-        onChange={(v) => props.onChange(toHz(v, unit))}
+        value={shown}
+        onChange={(v) => emit(toHz(v, unit))}
         min={0}
       />
-      <select aria-label="Birim" value={unit} onChange={(e) => setUnit(e.target.value as FreqUnit)}>
+      <select
+        aria-label="Birim"
+        value={unit}
+        onChange={(e) => {
+          const next = e.target.value as FreqUnit;
+          setUnit(next);
+          emit(toHz(shown, next));
+        }}
+      >
         {(Object.keys(FREQ_UNIT_FACTOR) as FreqUnit[]).map((u) => (
           <option key={u} value={u}>
             {u}

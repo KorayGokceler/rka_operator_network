@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { tr } from '../i18n/tr';
 import { useDeleteGeometry, useGeometries } from '../api/hooks';
 import type { Geometry } from '../api/types';
-import { usePrefs, useUi } from '../store/ui';
+import { geometryFrequency, usePrefs, useUi } from '../store/ui';
 import { Empty, KV, Loading, Panel, Tabs } from '../components/ui';
 import { GeometryViewer } from '../components/GeometryViewer';
 import { EstimatePanel } from '../components/EstimatePanel';
@@ -49,7 +49,8 @@ export default function GeometryPage() {
   const navigate = useNavigate();
   const geoms = useGeometries();
   const del = useDeleteGeometry();
-  const { geometryId, setGeometryId, frequencyHz, setFrequencyHz } = usePrefs();
+  const prefs = usePrefs();
+  const { geometryId, setGeometryId, setGeometryFreq } = prefs;
   const pushToast = useUi((s) => s.pushToast);
   const [addTab, setAddTab] = useState<'create' | 'upload'>('create');
 
@@ -147,7 +148,11 @@ export default function GeometryPage() {
           {selected && (
             <>
               <StatsPanel g={selected} />
-              <EstimatePanel geometryId={selected.id} frequencyHz={frequencyHz} onFrequency={setFrequencyHz} />
+              <EstimatePanel
+                geometryId={selected.id}
+                frequencyHz={geometryFrequency(prefs, selected.id)}
+                onFrequency={(hz) => setGeometryFreq(selected.id, hz)}
+              />
               <button className="btn primary" onClick={() => navigate('/analiz')}>
                 {tr.geometry.useInJob} →
               </button>

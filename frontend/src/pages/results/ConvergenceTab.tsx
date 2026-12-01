@@ -6,6 +6,8 @@ import { Field, Loading, Panel, Toggle } from '../../components/ui';
 import { PLOT_COLORS, PlotlyChart } from '../../charts/PlotlyChart';
 import { useUi } from '../../store/ui';
 import { pickAxis, uniqueSorted } from '../../lib/rcsSeries';
+import { finalResidual, isDirectSolver, residualLogRange } from '../../lib/convergence';
+import { formatNumber } from '../../lib/format';
 import { polPairLabel } from '../../lib/rcs';
 import type { TabProps } from './common';
 
@@ -90,6 +92,49 @@ export function ConvergenceTab({ job }: TabProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exs, theme]);
 
+  const direct = useMemo(() => isDirectSolver(job, exs), [job, exs]);
+
+  // direct (LU) solver: one sampled residual per excitation -> scatter of residual vs incidence angle
+  const directPlot = useMemo(() => {
+    const axis = pickAxis(exs.map((e) => e.theta_deg), exs.map((e) => e.phi_deg));
+    const key = (e: (typeof exs)[number]) => (axis === 'phi' ? e.phi_deg : e.theta_deg);
+    const data: Data[] = [];
+    for (const pol of ['theta', 'phi'] as const) {
+      const pts = exs.filter((e) => e.polarization === pol && finalResidual(e) !== null);
+      if (!pts.length) continue;
+      data.push({
+        x: pts.map(key),
+        y: pts.map((e) => finalResidual(e) as number),
+        type: 'scatter',
+        mode: 'markers',
+        name: polPairLabel(pol, pol),
+        marker: { size: 8, color: pol === 'theta' ? colors.series[0] : colors.series[1], symbol: pol === 'theta' ? 'circle' : 'diamond' },
+        customdata: pts.map((e) => [e.index, e.phi_deg, e.theta_deg]),
+        hovertemplate: `#%{customdata[0]} θ=%{customdata[2]}° φ=%{customdata[1]}°: %{y:.2e}<extra>${polPairLabel(pol, pol)}</extra>`,
+      });
+    }
+    const layout: Partial<Layout> = {
+      xaxis: { title: { text: axis === 'phi' ? tr.results.convergence.axisPhi : tr.results.convergence.axisAngle } },
+      yaxis: {
+        title: { text: tr.results.convergence.axisFinalRes },
+        type: 'log',
+        exponentformat: 'power',
+        automargin: true,
+        range: residualLogRange(exs.map((e) => finalResidual(e) ?? NaN))?.slice(),
+      },
+      showlegend: true,
+      legend: { orientation: 'h', y: -0.25 },
+    };
+    return { data, layout };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exs, theme]);
+
+  const directStats = useMemo(() => {
+    const rs = exs.map(finalResidual).filter((r): r is number => r !== null);
+    if (!rs.length) return null;
+    return { max: Math.max(...rs), mean: rs.reduce((a, b) => a + b, 0) / rs.length };
+  }, [exs]);
+
   const stats = useMemo(() => {
     if (!exs.length) return null;
     const its = exs.map((e) => e.iterations);
@@ -98,6 +143,37 @@ export function ConvergenceTab({ job }: TabProps) {
 
   if (conv.isLoading) return <Loading text={tr.results.convergence.loading} />;
   if (!conv.data) return null;
+
+  if (direct) {
+    return (
+      <div className="stack" data-testid="conv-direct">
+        <div className="alert" role="note" data-testid="conv-direct-note" style={{ alignItems: 'center' }}>
+          <span>ℹ</span>
+          <span>
+            <strong>{tr.results.convergence.directNote}</strong>
+            <br />
+            <span className="muted">{tr.results.convergence.directHint}</span>
+          </span>
+        </div>
+        <Panel
+          title={tr.results.convergence.directResiduals}
+          actions={
+            directStats && (
+              <span className="small muted mono">
+                {tr.results.convergence.maxRes}: {formatNumber(directStats.max, 2)} · {tr.results.convergence.meanRes}: {formatNumber(directStats.mean, 2)}
+              </span>
+            )
+          }
+        >
+          {directPlot.data.length === 0 ? (
+            <div className="empty">—</div>
+          ) : (
+            <PlotlyChart data={directPlot.data} layout={directPlot.layout} height={360} testId="conv-direct-residuals" />
+          )}
+        </Panel>
+      </div>
+    );
+  }
 
   return (
     <div className="stack">

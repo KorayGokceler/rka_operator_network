@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { tr } from '../i18n/tr';
 import { useGenerateGeometry, useShapes, useUploadGeometry } from '../api/hooks';
 import type { Geometry, MeshSpec } from '../api/types';
+import { usePrefs } from '../store/ui';
 import { Field, FreqInput, Loading, NumInput, Toggle } from './ui';
 
 export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
   const shapes = useShapes();
   const gen = useGenerateGeometry();
+  const setGeometryFreq = usePrefs((s) => s.setGeometryFreq);
   const [shape, setShape] = useState<string>('');
   const [params, setParams] = useState<Record<string, number>>({});
   const [meshMode, setMeshMode] = useState<'edge' | 'freq'>('edge');
@@ -36,7 +38,13 @@ export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
     const mesh: MeshSpec = meshMode === 'edge' ? { edge_length_m: edge } : { frequency_hz: freq, elements_per_wavelength: epw };
     gen.mutate(
       { shape: def.shape, params, mesh, name: name.trim() || undefined },
-      { onSuccess: (g) => onCreated(g) },
+      {
+        onSuccess: (g) => {
+          // the backend does not store the generation frequency: remember it so the estimate / job form default to it
+          if (meshMode === 'freq') setGeometryFreq(g.id, freq);
+          onCreated(g);
+        },
+      },
     );
   };
 

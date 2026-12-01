@@ -12,7 +12,9 @@ import { PLOT_COLORS } from '../charts/PlotlyChart';
 import { useUi } from '../store/ui';
 import { useNow } from '../components/useNow';
 import { formatBytes, formatDuration, formatFrequency, formatInt, formatNumber } from '../lib/format';
-import { countExcitations } from '../lib/angles';
+import { countExcitations, expandExcitations } from '../lib/angles';
+import { isDirectSolver, residualLogRange } from '../lib/convergence';
+import { pickAxis } from '../lib/rcsSeries';
 import type { Data, Layout } from 'plotly.js';
 import type { JobStatus } from '../api/types';
 
@@ -87,6 +89,48 @@ export default function JobDetailPage() {
     };
     return { data, layout };
   }, [state.history, theme, job?.config.solver.tol]);
+
+  const direct =
+    !!job &&
+    state.history.length <= 1 &&
+    isDirectSolver(job, state.completed.map((r) => ({ iterations: r.iterations, residuals: [r.residual] })), setup);
+
+  // direct (LU) solver: no iteration events; plot the residual of each finished excitation vs. incidence angle
+  const directChart = useMemo(() => {
+    if (!job || !direct) return null;
+    const c = PLOT_COLORS[theme];
+    const excs = expandExcitations(job.config.excitation);
+    const axis = pickAxis(excs.map((e) => e.theta_deg), excs.map((e) => e.phi_deg));
+    const data: Data[] = [];
+    for (const pol of ['theta', 'phi'] as const) {
+      const pts = state.completed
+        .map((r) => ({ r, e: excs[r.excitation] }))
+        .filter((p) => p.e && p.e.polarization === pol && p.r.residual > 0);
+      if (!pts.length) continue;
+      data.push({
+        x: pts.map((p) => (axis === 'phi' ? p.e.phi_deg : p.e.theta_deg)),
+        y: pts.map((p) => p.r.residual),
+        type: 'scatter',
+        mode: 'markers',
+        name: pol === 'theta' ? 'θ' : 'φ',
+        marker: { size: 8, color: pol === 'theta' ? c.series[0] : c.series[1], symbol: pol === 'theta' ? 'circle' : 'diamond' },
+        hovertemplate: `${pol === 'theta' ? 'θ' : 'φ'} pol.: %{y:.2e}<extra></extra>`,
+      });
+    }
+    const layout: Partial<Layout> = {
+      xaxis: { title: { text: axis === 'phi' ? 'Gelme açısı φ (°)' : 'Gelme açısı θ (°)' } },
+      yaxis: {
+        title: { text: tr.jobs.directAxisRes },
+        type: 'log',
+        exponentformat: 'power',
+        automargin: true,
+        range: residualLogRange(state.completed.map((r) => r.residual))?.slice(),
+      },
+      showlegend: true,
+      legend: { orientation: 'h', y: -0.25 },
+    };
+    return { data, layout };
+  }, [job, direct, state.completed, theme]);
 
   if (jobQ.isLoading) return <Loading />;
   if (!job) return <Empty>{tr.jobs.notFound}</Empty>;
@@ -202,8 +246,27 @@ export default function JobDetailPage() {
         </Panel>
 
         <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', alignItems: 'start' }}>
-          <Panel title={tr.jobs.liveResidual}>
-            {state.history.length === 0 ? (
+          <Panel title={direct ? tr.jobs.directLiveTitle : tr.jobs.liveResidual}>
+            {direct ? (
+              <div className="stack" style={{ gap: 10 }} data-testid="live-direct">
+                <div className="alert" role="note" style={{ alignItems: 'center' }}>
+                  <span>ℹ</span>
+                  <strong>{tr.jobs.directNote}</strong>
+                </div>
+                <div className="small muted" data-testid="live-direct-status">
+                  {status === 'completed' || state.result
+                    ? `${tr.jobs.directDone}: ${formatInt(nExc)} / ${formatInt(nExc)}`
+                    : state.completed.length > 0
+                      ? `${tr.jobs.directSolving}: ${formatInt(state.completed.length)} / ${formatInt(nExc)}`
+                      : running
+                        ? tr.jobs.directPrep
+                        : '—'}
+                </div>
+                {directChart && directChart.data.length > 0 && (
+                  <PlotlyChart data={directChart.data} layout={directChart.layout} height={260} testId="live-direct-residuals" />
+                )}
+              </div>
+            ) : state.history.length === 0 ? (
               <div className="empty" style={{ minHeight: 300 }}>
                 {running ? tr.jobs.waitingSolve : '—'}
               </div>

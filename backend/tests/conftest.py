@@ -27,10 +27,30 @@ def make_settings(tmp_path: Path, **kw: Any) -> Settings:
     return Settings(**base)
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers", "real_solver: runs the real rka_solve binary (opt-in: `pytest -m real_solver`)")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """real_solver tests only run when selected with `-m real_solver`; default runs are mock-only."""
+    if "real_solver" in (config.getoption("-m") or ""):
+        return
+    skip = pytest.mark.skip(reason="opt-in: run with `-m real_solver`")
+    for item in items:
+        if "real_solver" in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture(autouse=True)
-def _fast_mock(monkeypatch: pytest.MonkeyPatch) -> None:
+def _fast_mock(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     monkeypatch.setenv("RKA_MOCK_SPEED", "50")
     monkeypatch.delenv("RKA_MOCK_FAIL", raising=False)
+    if "real_solver" not in request.keywords:
+        # Settings.from_env() must never auto-discover build/**/rka_solve in the mock-based suite
+        # (an invalid path makes find_solver() return None -> mock). Tests that build Settings
+        # explicitly use make_settings(solver_path=None) as well.
+        monkeypatch.setenv("RKA_SOLVER_PATH", "/nonexistent/rka_solve")
 
 
 @pytest.fixture
@@ -54,6 +74,12 @@ def wait_for(client: TestClient, job_id: str, statuses: tuple[str, ...] = TERMIN
         if time.time() - t0 > timeout:
             raise AssertionError(f"timeout waiting for {statuses}; last job state: {job}")
         time.sleep(0.05)
+
+
+def find_real_solver() -> Path | None:
+    """The real rka_solve binary (RKA_SOLVER_PATH or build/**), or None."""
+    from backend.app.settings import find_solver
+    return find_solver()
 
 
 @pytest.fixture

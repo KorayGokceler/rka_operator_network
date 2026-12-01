@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { tr } from '../i18n/tr';
 import { useCreateJob, useGeometries, useMesh } from '../api/hooks';
-import { usePrefs, useUi } from '../store/ui';
+import { geometryFrequency, usePrefs, useUi } from '../store/ui';
 import { Check, Empty, Field, FreqInput, KV, Loading, NumInput, Panel, Toggle } from '../components/ui';
 import { AngleSpecInput } from '../components/AngleSpecInput';
 import { EstimateBody } from '../components/EstimatePanel';
@@ -25,10 +25,14 @@ export default function JobSetupPage() {
   const [search] = useSearchParams();
   const geoms = useGeometries();
   const create = useCreateJob();
-  const { geometryId, setGeometryId, frequencyHz, setFrequencyHz } = usePrefs();
+  const prefs = usePrefs();
+  const { geometryId, setGeometryId, setFrequencyHz } = prefs;
   const pushToast = useUi((s) => s.pushToast);
 
-  const [form, setForm] = useState<JobForm>(() => defaultJobForm(search.get('geometry') ?? geometryId, frequencyHz));
+  const [form, setForm] = useState<JobForm>(() => {
+    const gid = search.get('geometry') ?? geometryId;
+    return defaultJobForm(gid, geometryFrequency(prefs, gid));
+  });
   const set = (patch: Partial<JobForm>) => setForm((f) => ({ ...f, ...patch }));
   const [previewIdx, setPreviewIdx] = useState(0);
   const [previewPol, setPreviewPol] = useState<Polarization>('theta');
@@ -37,7 +41,8 @@ export default function JobSetupPage() {
   useEffect(() => {
     if (!geoms.data?.length) return;
     if (!form.geometryId || !geoms.data.some((g) => g.id === form.geometryId)) {
-      setForm((f) => ({ ...f, geometryId: geoms.data![0].id }));
+      const gid = geoms.data[0].id;
+      setForm((f) => ({ ...f, geometryId: gid, frequencyHz: geometryFrequency(usePrefs.getState(), gid) }));
     }
   }, [geoms.data, form.geometryId]);
 
@@ -123,7 +128,8 @@ export default function JobSetupPage() {
                   aria-label={tr.setup.geometry}
                   value={form.geometryId ?? ''}
                   onChange={(e) => {
-                    set({ geometryId: e.target.value });
+                    // default frequency = the one this geometry was generated for (still editable)
+                    set({ geometryId: e.target.value, frequencyHz: geometryFrequency(prefs, e.target.value) });
                     setGeometryId(e.target.value);
                   }}
                 >
