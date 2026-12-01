@@ -67,5 +67,9 @@ The bistatic observation set uses the same rule: `i_obs = i_phi * n_theta + i_th
 ```
 
 `iteration` events may be throttled (at most ~10 per second).
+Events may carry extra fields (e.g. `detail` on `progress`); consumers must ignore unknown fields.
+For MLFMA the `setup` event is emitted after the operator is built (levels / memory are known only then).
+With the direct (LU) solver each excitation reports `iterations: 1` and a residual estimated from
+sampled rows of the original matrix.
 An "excitation" is one (incidence angle, polarization) pair:
 `excitation = i_angle * n_pol + i_pol`.
