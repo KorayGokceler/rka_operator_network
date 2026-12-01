@@ -28,10 +28,10 @@ Formulation parse_formulation(const std::string& s);
 // Point counts: tabulated rule sizes 1, 3, 6, 7, 12, 13, 16, 19 or perfect squares 4..256
 // (collapsed Gauss-Legendre rules).
 struct AssemblyOptions {
-  int singular_outer_m = 6;    // same triangle / edge-sharing pairs: edge-clustered m x m outer rule
+  int singular_outer_m = 8;    // same triangle / edge-sharing pairs: edge-clustered m x m outer rule
                                // (quad::clustered_triangle_rule; the analytic inner integral of 1/R has
                                // p ln p edge behaviour that slows down ordinary Gauss rules). 0 = use near_outer_points.
-  int vertex_outer_points = 12;  // vertex-only sharing pairs: outer rule
+  int vertex_outer_points = 16;  // vertex-only sharing pairs: outer rule
   int near_outer_points = 7;   // rule on the test triangle for near (non-touching) pairs
   int near_inner_points = 7;   // rule for the smooth remainder on the source triangle (singular/near)
   int mid_points = 6;

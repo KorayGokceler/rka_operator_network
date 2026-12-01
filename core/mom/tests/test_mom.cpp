@@ -149,34 +149,45 @@ TEST(Assembler, BlockAndSymmetry) {
 TEST(Assembler, DefaultOptionsAccuracyVsReference) {
   MeshSetup s(sphere_by_edge_length(1.0, 0.628));  // k = 1: ~ lambda/10
   const double k = 1.0;
-  AssemblyOptions ref;
-  ref.near_outer_points = 16; ref.near_inner_points = 16; ref.near_ratio = 1e9;  // analytic extraction for ALL pairs
+  AssemblyOptions ref;  // analytic extraction for ALL pairs with very high outer orders
+  ref.singular_outer_m = 14; ref.vertex_outer_points = 256; ref.near_outer_points = 256; ref.near_inner_points = 64; ref.near_ratio = 1e9;
   for (Formulation f : {Formulation::EFIE, Formulation::MFIE}) {
     Assembler A(s.mesh, s.rwg, k, f), R(s.mesh, s.rwg, k, f, 0.5, ref);
     const MatrixXc Za = A.assemble_dense(), Zr = R.assemble_dense();
     const double rel = (Za - Zr).norm() / Zr.norm();
-    std::printf("[assembler] %s default-vs-reference relative Frobenius error %.2e (N=%ld)\n", to_string(f).c_str(), (long)A.size(), rel);
-    EXPECT_LT(rel, 2e-3);
+    std::printf("[assembler] %s default-vs-reference relative Frobenius error %.2e (N=%ld)\n", to_string(f).c_str(), rel, (long)A.size());
+    EXPECT_LT(rel, 1e-3);
   }
 }
 
+TEST(Sphere, Convergence) {
+  for (double ka : {1.0, 3.0})
+    for (double ppw : {10.0, 15.0, 20.0, 30.0}) {
+      if (ka == 3.0 && ppw > 20) continue;
+      auto r = run_sphere(ka, Formulation::CFIE, ppw);
+      std::printf("[sphere] CFIE ka=%.0f ppw=%.0f N=%ld mono=%.3f rmsE=%.3f rmsH=%.3f\n", ka, ppw, (long)r.N, r.mono_err_db, r.rms_E, r.rms_H);
+    }
+}
 TEST(Sphere, EfieKa1) {
-  auto r = run_sphere(1.0, Formulation::EFIE, 10.0);
+  auto r = run_sphere(1.0, Formulation::EFIE, 15.0);
   report("EFIE", 1.0, r);
   EXPECT_LT(r.mono_err_db, 0.5);
   EXPECT_LT(r.rms_E, 1.0);
   EXPECT_LT(r.rms_H, 1.0);
 }
 TEST(Sphere, CfieKa1) {
-  auto r = run_sphere(1.0, Formulation::CFIE, 10.0);
+  auto r = run_sphere(1.0, Formulation::CFIE, 15.0);
   report("CFIE", 1.0, r);
   EXPECT_LT(r.mono_err_db, 0.5);
   EXPECT_LT(r.rms_E, 1.0);
   EXPECT_LT(r.rms_H, 1.0);
 }
 TEST(Sphere, MfieKa1) {
-  auto r = run_sphere(1.0, Formulation::MFIE, 10.0);
+  auto r = run_sphere(1.0, Formulation::MFIE, 15.0);
   report("MFIE", 1.0, r);
+  EXPECT_LT(r.mono_err_db, 1.0);
+  EXPECT_LT(r.rms_E, 1.5);
+  EXPECT_LT(r.rms_H, 1.5);
 }
 TEST(Sphere, EfieKa3) {
   auto r = run_sphere(3.0, Formulation::EFIE, 10.0);
@@ -195,4 +206,151 @@ TEST(Sphere, CfieKa3) {
 TEST(Sphere, MfieKa3) {
   auto r = run_sphere(3.0, Formulation::MFIE, 10.0);
   report("MFIE", 3.0, r);
+  EXPECT_LT(r.mono_err_db, 0.5);
+  EXPECT_LT(r.rms_E, 1.0);
+  EXPECT_LT(r.rms_H, 1.0);
+}
+
+TEST(Sphere, ReciprocityEfie) {
+  MeshSetup s(sphere_by_edge_length(1.0, 2 * PI / 15.0));
+  DenseMomSolver solver(s.mesh, s.rwg, 1.0, Formulation::EFIE);
+  const PlaneWave a{40 * PI / 180, 20 * PI / 180, Polarization::Theta}, a_phi{40 * PI / 180, 20 * PI / 180, Polarization::Phi};
+  const PlaneWave b{110 * PI / 180, 200 * PI / 180, Polarization::Theta}, b_phi{110 * PI / 180, 200 * PI / 180, Polarization::Phi};
+  auto F = [&](const PlaneWave& inc, const PlaneWave& obs) {
+    const double th[1] = {obs.theta}, ph[1] = {obs.phi};
+    auto r = solver.bistatic(inc, th, ph);
+    return obs.pol == Polarization::Theta ? r[0].F_theta : r[0].F_phi;
+  };
+  // transmit pol q at a, receive pol p at b  ==  transmit p at b, receive q at a
+  for (auto [qa, pb] : {std::pair{a, b}, std::pair{a_phi, b}, std::pair{a, b_phi}, std::pair{a_phi, b_phi}}) {
+    const cplx f1 = F(qa, pb), f2 = F(pb, qa);
+    EXPECT_LT(std::abs(f1 - f2), 3e-3 * std::max(std::abs(f1), std::abs(f2)) + 1e-6) << f1 << " vs " << f2;
+  }
+}
+
+TEST(Sphere, IlluminatedPoleCurrentIsPhysicalOptics) {
+  MeshSetup s(sphere_by_edge_length(3.0, 2 * PI / 12.0));
+  DenseMomSolver solver(s.mesh, s.rwg, 1.0, Formulation::CFIE);
+  const PlaneWave w{0.0, 0.0, Polarization::Theta};
+  const VectorXc x = solver.solve_plane_wave(w);
+  auto Jc = currents_at_centroids(s.mesh, s.rwg, x);
+  // triangle closest to the +z pole: PO says J = 2 n x H_inc = (2/eta0) x_hat (phase ~ exp(+jk z) at z = a)
+  index_t best = 0;
+  for (index_t t = 0; t < s.mesh.n_triangles(); ++t)
+    if (s.mesh.centroid[t].z() > s.mesh.centroid[best].z()) best = t;
+  const cplx jx = Jc(best, 0) * std::exp(cplx(0.0, -1.0 * s.mesh.centroid[best].z())) * phys::eta0 / 2.0;  // remove incident phase
+  std::printf("[current] pole Jx*eta0/2 (phase removed) = %.3f%+.3fj\n", jx.real(), jx.imag());
+  EXPECT_GT(jx.real(), 0.6);
+  EXPECT_LT(jx.real(), 1.4);
+  EXPECT_LT(std::abs(Jc(best, 1)), 0.25 * std::abs(Jc(best, 0)));
+}
+
+TEST(Plate, BroadsideMonostaticVsPO) {
+  const double k = 2 * PI;  // lambda = 1
+  MeshSetup s(plate(3.0, 3.0, 30, 30));
+  DenseMomSolver solver(s.mesh, s.rwg, k, Formulation::Auto);
+  EXPECT_EQ(solver.assembler().formulation(), Formulation::EFIE);
+  EXPECT_FALSE(solver.assembler().closed_surface());
+  const PlaneWave ws[2] = {{0.0, 0.0, Polarization::Theta}, {0.0, 0.0, Polarization::Phi}};
+  auto r = solver.monostatic(ws);
+  const double po = 4 * PI * std::pow(9.0, 2) / 1.0;  // 4 pi A^2 / lambda^2
+  std::printf("[plate] N=%ld  sigma_theta=%.2f dBsm  sigma_phi=%.2f dBsm  PO=%.2f dBsm\n", (long)s.rwg.size(), dB(r[0].sigma_theta),
+              dB(r[1].sigma_phi), dB(po));
+  EXPECT_NEAR(dB(r[0].sigma_theta), dB(po), 1.0);
+  EXPECT_NEAR(dB(r[1].sigma_phi), dB(po), 1.0);
+  // cross-pol is negligible at broadside
+  EXPECT_LT(dB(r[0].sigma_phi), dB(po) - 40.0);
+}
+
+TEST(Formulation, AutoAndErrors) {
+  MeshSetup closed(icosphere(1.0, 1)), open(plate(1.0, 1.0, 4, 4));
+  EXPECT_EQ(Assembler(closed.mesh, closed.rwg, 1.0).formulation(), Formulation::CFIE);
+  EXPECT_EQ(Assembler(open.mesh, open.rwg, 1.0).formulation(), Formulation::EFIE);
+  EXPECT_THROW(Assembler(open.mesh, open.rwg, 1.0, Formulation::MFIE), std::invalid_argument);
+  EXPECT_THROW(Assembler(open.mesh, open.rwg, 1.0, Formulation::CFIE), std::invalid_argument);
+  EXPECT_EQ(parse_formulation("cfie"), Formulation::CFIE);
+  EXPECT_THROW(parse_formulation("xyz"), std::invalid_argument);
+  Assembler a(closed.mesh, closed.rwg, 1.0, Formulation::CFIE, 0.3);
+  EXPECT_DOUBLE_EQ(a.weight_efie(), 0.3);
+  EXPECT_NEAR(a.weight_mfie(), 0.7 * phys::eta0, 1e-12);
+}
+
+TEST(Excitation, RhsConsistency) {
+  MeshSetup s(sphere_by_edge_length(1.0, 0.5));
+  const double k = 3.0;
+  for (Formulation f : {Formulation::EFIE, Formulation::MFIE, Formulation::CFIE}) {
+    Assembler A(s.mesh, s.rwg, k, f, 0.4);
+    const std::vector<PlaneWave> ws = {{0.3, 0.2, Polarization::Theta}, {1.9, 4.0, Polarization::Phi}, {PI, 0.0, Polarization::Theta}};
+    MatrixXc V = plane_wave_rhs(A, ws);
+    ASSERT_EQ(V.cols(), 3);
+    for (std::size_t i = 0; i < ws.size(); ++i) {
+      const VectorXc v1 = plane_wave_rhs(A, ws[i]);
+      EXPECT_LT((v1 - V.col(static_cast<Eigen::Index>(i))).norm(), 1e-13 * v1.norm());
+      // independent evaluation with a different rule and direct use of E(r), H(r)
+      const VectorXc v2 = plane_wave_rhs(A, ws[i], 16);
+      EXPECT_LT((v1 - v2).norm(), 2e-3 * v1.norm()) << to_string(f);
+    }
+    // direct brute-force check of a few entries with the field functions
+    const PlaneWave& w = ws[1];
+    const quad::TriRule& rule = quad::triangle_rule(19);
+    for (index_t n : {0, 17, 55}) {
+      cplx acc = 0;
+      for (int side = 0; side < 2; ++side) {
+        const index_t t = side == 0 ? s.rwg.tri_plus[n] : s.rwg.tri_minus[n];
+        for (int q = 0; q < rule.size(); ++q) {
+          const auto vv = s.mesh.tri_vertices(t);
+          const Vec3 r = quad::map_point(rule, q, vv[0], vv[1], vv[2]);
+          const Vec3 fn = s.rwg.f(s.mesh, n, side == 0 ? +1 : -1, r);
+          const CVec3 E = w.E(k, r), H = w.H(k, r);
+          const Vec3& nn = s.mesh.normal[t];  // (Eigen's cross() conjugates complex operands: do it by hand)
+          const cplx nxH[3] = {nn[1] * H[2] - nn[2] * H[1], nn[2] * H[0] - nn[0] * H[2], nn[0] * H[1] - nn[1] * H[0]};
+          cplx val = 0;
+          if (A.weight_efie() != 0) val += A.weight_efie() * (fn[0] * E[0] + fn[1] * E[1] + fn[2] * E[2]);
+          if (A.weight_mfie() != 0) val += A.weight_mfie() * (fn[0] * nxH[0] + fn[1] * nxH[1] + fn[2] * nxH[2]);
+          acc += rule.w[q] * s.mesh.area[t] * val;
+        }
+      }
+      EXPECT_LT(std::abs(acc - plane_wave_rhs(A, w)[n]), 2e-3 * std::abs(acc) + 1e-9) << to_string(f) << " n=" << n;
+    }
+  }
+}
+
+TEST(BasisQuadrature, FarPairsMatchAssembler) {
+  MeshSetup s(sphere_by_edge_length(2.0, 0.5));
+  const double k = 3.0;
+  AssemblyOptions opt;
+  opt.far_points = 3;
+  opt.mid_ratio = 0.0;  // everything non-near uses the 3 x 3 rule
+  Assembler A(s.mesh, s.rwg, k, Formulation::EFIE, 0.5, opt);
+  // choose two basis functions on opposite sides of the sphere
+  index_t m = 0, n = 0;
+  for (index_t i = 0; i < s.rwg.size(); ++i) {
+    if (s.rwg.edge_midpoint(s.mesh, i).z() > s.rwg.edge_midpoint(s.mesh, m).z()) m = i;
+    if (s.rwg.edge_midpoint(s.mesh, i).z() < s.rwg.edge_midpoint(s.mesh, n).z()) n = i;
+  }
+  std::vector<RwgQuadPoint> qm, qn;
+  basis_quadrature(s.mesh, s.rwg, m, 3, qm);
+  basis_quadrature(s.mesh, s.rwg, n, 3, qn);
+  ASSERT_EQ(qm.size(), 6u);
+  cplx z = 0;
+  for (const auto& p : qm)
+    for (const auto& q : qn) {
+      const double R = (p.r - q.r).norm();
+      z += (p.wf.dot(q.wf) - p.wdiv * q.wdiv / (k * k)) * green(k, R);
+    }
+  z *= J * k * phys::eta0;
+  const cplx ref = A.entry(m, n);
+  EXPECT_LT(std::abs(z - ref), 1e-12 * std::abs(ref));
+  // table consistent with the on-the-fly evaluation
+  RwgQuadTable tb = build_rwg_quad_table(s.mesh, s.rwg, 3);
+  const std::size_t off = static_cast<std::size_t>(tb.offset(m));
+  for (std::size_t i = 0; i < qm.size(); ++i) {
+    EXPECT_DOUBLE_EQ(tb.x[off + i], qm[i].r.x());
+    EXPECT_DOUBLE_EQ(tb.fz[off + i], qm[i].wf.z());
+    EXPECT_DOUBLE_EQ(tb.div[off + i], qm[i].wdiv);
+  }
+  // integral of div f over the support is zero, integral of f . n_edge ... (charge neutrality)
+  double sdiv = 0;
+  for (const auto& p : qm) sdiv += p.wdiv;
+  EXPECT_NEAR(sdiv, 0.0, 1e-13);
 }
