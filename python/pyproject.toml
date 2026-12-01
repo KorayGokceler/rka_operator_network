@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rka_py"
+version = "0.1.0"
+description = "RKA PEC RCS solver: Python reference solutions, geometry generation and I/O"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "h5py"]
+
+[project.optional-dependencies]
+geometry = ["gmsh"]
+plots = ["matplotlib"]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rka_py", "rka_py.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
