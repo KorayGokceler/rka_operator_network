@@ -14,6 +14,7 @@
 #include "rka/mlfma/sampling.hpp"
 #include "rka/mlfma/translation.hpp"
 #include "rka/mom/assembler.hpp"
+#include "rka/mom/excitation.hpp"
 
 using namespace rka;
 using namespace rka::mlfma;
@@ -174,8 +175,28 @@ TEST(Octree, StructureAndLists) {
 }
 
 namespace {
+// smooth, physical-like coefficient vector (plane wave phase times the edge orientation) or random
+VectorXc test_vector(const geometry::PreparedMesh& pm, double k, bool smooth) {
+  const index_t N = pm.rwg.size();
+  if (!smooth) return random_vector(N);
+  if (std::getenv("RHSVEC")) {  // physical-like: plane wave excitation vector (slightly rotated incidence)
+    mom::AssemblyOptions ao;
+    mom::Assembler as(pm.mesh, pm.rwg, k, mom::Formulation::EFIE, 0.5, ao);
+    return mom::plane_wave_rhs(as, mom::PlaneWave{0.4, 0.3, mom::Polarization::Theta});
+  }
+  VectorXc x(N);
+  for (index_t n = 0; n < N; ++n) {
+    const Vec3 mid = pm.rwg.edge_midpoint(pm.mesh, n);
+    Vec3 d = pm.mesh.vertices[static_cast<std::size_t>(pm.rwg.vert_minus[static_cast<std::size_t>(n)])] -
+             pm.mesh.vertices[static_cast<std::size_t>(pm.rwg.vert_plus[static_cast<std::size_t>(n)])];
+    d.normalize();
+    x[n] = std::exp(cplx(0, -k * mid[2])) * (d[0] + 0.3 * d[1]) * pm.rwg.length[static_cast<std::size_t>(n)];
+  }
+  return x;
+}
+
 struct MatvecResult {
-  double err = 0, setup = 0, apply = 0;
+  double err = 0, err_smooth = 0, setup = 0, apply = 0;
   std::size_t mem = 0;
   int levels = 0;
   index_t N = 0;
@@ -188,42 +209,147 @@ MatvecResult matvec_vs_dense(const geometry::PreparedMesh& pm, double k, mom::Fo
   r.setup = now() - t0;
   r.N = op.size();
   const MatrixXc Z = op.assembler().assemble_dense();
-  const VectorXc x = random_vector(op.size());
   VectorXc y(op.size());
-  t0 = now();
-  op.apply(x, y);
-  r.apply = now() - t0;
-  const VectorXc yref = Z * x;
-  r.err = rel_err(y, yref);
+  for (int smooth = 0; smooth < 2; ++smooth) {
+    const VectorXc x = test_vector(pm, k, smooth != 0);
+    t0 = now();
+    op.apply(x, y);
+    r.apply = now() - t0;
+    const double e = rel_err(y, VectorXc(Z * x));
+    (smooth ? r.err_smooth : r.err) = e;
+  }
   r.mem = op.memory_bytes();
   r.levels = op.levels();
-  VectorXc yn, yf;
-  op.apply_near(x, yn);
-  op.apply_far(x, yf);
-  // far part only: reference = dense matrix without the near-field structure
-  {
-    const auto* A = op.near_field_single();
-    VectorXc zn = VectorXc::Zero(op.size());
-    for (index_t i = 0; i < op.size(); ++i)
-      for (Eigen::SparseMatrix<cplxf, Eigen::RowMajor>::InnerIterator it(*A, i); it; ++it) zn[i] += Z(i, it.col()) * x[it.col()];
-    const VectorXc yfref = yref - zn;
-    std::printf("[matvec]   far-only rel.err = %.3e (|far|/|total| = %.3f), contribution to total = %.3e\n", rel_err(yf, yfref), yfref.norm() / yref.norm(),
-                (yf - yfref).norm() / yref.norm());
-  }
-  std::printf("[matvec] %s N=%ld form=%s digits=%d interp=%d levels=%d: rel.err=%.3e  setup=%.2fs apply=%.3fs  (near-only err %.2e)\n", tag, (long)r.N,
-              mom::to_string(op.formulation()).c_str(), opt.digits, opt.interp_order, r.levels, r.err, r.setup, r.apply, rel_err(yn, yref));
+  std::printf("[matvec] %-8s N=%ld %-4s digits=%d levels=%d: rel.err random=%.2e smooth=%.2e | setup=%.2fs apply=%.3fs | %.0f bytes/unknown\n", tag, (long)r.N,
+              mom::to_string(op.formulation()).c_str(), opt.digits, r.levels, r.err, r.err_smooth, r.setup, r.apply, static_cast<double>(r.mem) / static_cast<double>(r.N));
   return r;
 }
 }  // namespace
 
 TEST(Matvec, SphereEfie) {
-  const auto pm = sphere_pm(11);
+  const auto pm = sphere_pm(11);  // N = 3630, ka = 6.6
   const double k = 2 * PI;
+  double prev = 1;
   for (int digits : {3, 4, 5}) {
     MlfmaOptions o;
     o.digits = digits;
-    const auto r = matvec_vs_dense(pm, k, mom::Formulation::EFIE, o);
-    if (digits == 3) { EXPECT_LT(r.err, 1e-3); }
-    if (digits == 4) { EXPECT_LT(r.err, 5e-4); }
+    const auto r = matvec_vs_dense(pm, k, mom::Formulation::EFIE, o, 0.5, "sphere");
+    EXPECT_LT(r.err, digits == 3 ? 1e-3 : 5e-4);
+    EXPECT_LT(r.err_smooth, digits == 3 ? 1e-3 : 5e-4);
+    if (digits > 3) { EXPECT_LT(r.err_smooth, prev * 1.05); }
+    prev = r.err_smooth;
   }
+}
+
+TEST(Matvec, SphereCfieAndMfie) {
+  const auto pm = sphere_pm(11);
+  const double k = 2 * PI;
+  for (auto f : {mom::Formulation::CFIE, mom::Formulation::MFIE}) {
+    for (int digits : {3, 5}) {
+      MlfmaOptions o;
+      o.digits = digits;
+      const auto r = matvec_vs_dense(pm, k, f, o, 0.5, "sphere");
+      EXPECT_LT(r.err, digits == 3 ? 1e-3 : 5e-4);
+      EXPECT_LT(r.err_smooth, digits == 3 ? 1e-3 : 5e-4);
+    }
+  }
+}
+
+TEST(Matvec, ZZLeafSizeStudy) {
+  const auto pm = geometry::prepare_mesh(geometry::plate(4.0, 3.0, 40, 30));
+  const auto pms = sphere_pm(11);
+  for (double lbw : {0.2, 0.25, 0.3, 0.35, 0.4, 0.5}) {
+    MlfmaOptions o;
+    o.leaf_box_wavelengths = lbw;
+    o.verbose = std::getenv("V") != nullptr;
+    std::printf("leaf box %.2f lambda\n", lbw);
+    matvec_vs_dense(pm, 2 * PI, mom::Formulation::Auto, o, 0.5, "plate");
+    matvec_vs_dense(pms, 2 * PI, mom::Formulation::EFIE, o, 0.5, "sphere");
+  }
+}
+
+TEST(Matvec, CfieLargerSphereSmooth) {
+  const auto pm = sphere_pm(17);  // N = 8670, ka = 10.2, 5 levels
+  MlfmaOptions o;
+  const auto r = matvec_vs_dense(pm, 2 * PI, mom::Formulation::CFIE, o, 0.5, "sphere");
+  EXPECT_LT(r.err, 1e-3);
+  EXPECT_LT(r.err_smooth, 1e-3);
+}
+
+TEST(Matvec, OpenPlateEfie) {
+  // 4 x 3 lambda plate, ~lambda/10 mesh (open surface -> EFIE)
+  const auto pm = geometry::prepare_mesh(geometry::plate(4.0, 3.0, 40, 30));
+  MlfmaOptions o;
+  const auto r = matvec_vs_dense(pm, 2 * PI, mom::Formulation::Auto, o, 0.5, "plate");
+  EXPECT_LT(r.err, 1e-3);
+  EXPECT_LT(r.err_smooth, 1e-3);
+  MlfmaOperator op(pm, 2 * PI, mom::Formulation::Auto, 0.5, o);
+  EXPECT_EQ(op.formulation(), mom::Formulation::EFIE);
+}
+
+TEST(Matvec, DoubleNearFieldAndInterface) {
+  const auto pm = sphere_pm(8);  // N = 1920
+  MlfmaOptions o;
+  o.near_field_single = false;
+  MlfmaOperator op(pm, 2 * PI, mom::Formulation::CFIE, 0.5, o);
+  EXPECT_EQ(op.near_field_single(), nullptr);
+  ASSERT_NE(op.near_field_double(), nullptr);
+  EXPECT_EQ(op.size(), pm.rwg.size());
+  EXPECT_EQ(op.leaf_box_of_unknown().size(), static_cast<std::size_t>(op.size()));
+  EXPECT_GT(op.memory_bytes(), 0u);
+  EXPECT_GT(op.setup_seconds(), 0.0);
+  const MatrixXc Z = op.assembler().assemble_dense();
+  // near-field entries equal the dense entries (double precision storage)
+  const auto* A = op.near_field_double();
+  double maxd = 0;
+  for (index_t i = 0; i < op.size(); i += 7)
+    for (Eigen::SparseMatrix<cplx, Eigen::RowMajor>::InnerIterator it(*A, i); it; ++it) maxd = std::max(maxd, std::abs(it.value() - Z(i, it.col())) / std::abs(Z(i, it.col())));
+  EXPECT_LT(maxd, 1e-12);
+  const VectorXc x = random_vector(op.size());
+  VectorXc y1, y2;
+  op.apply(x, y1);
+  op.apply(x, y2);
+  EXPECT_EQ((y1 - y2).norm(), 0.0);  // deterministic
+  EXPECT_LT(rel_err(y1, VectorXc(Z * x)), 1e-3);
+}
+
+TEST(FarKernel, ColumnsVsDenseFarEntries) {
+  // far entries of unit-vector columns: MLFMA (high digits) vs dense matrix, EFIE / MFIE / CFIE
+  const auto pm = sphere_pm(9);  // N = 2430
+  const double k = 2 * PI;
+  for (auto f : {mom::Formulation::EFIE, mom::Formulation::MFIE, mom::Formulation::CFIE}) {
+    MlfmaOptions o;
+    o.digits = 5;
+    MlfmaOperator op(pm, k, f, 0.5, o);
+    const MatrixXc Z = op.assembler().assemble_dense();
+    const auto* A = op.near_field_single();
+    double worst = 0;
+    for (index_t n : {index_t(0), index_t(777), index_t(1500), index_t(2400)}) {
+      VectorXc e = VectorXc::Zero(op.size());
+      e[n] = 1.0;
+      VectorXc yf;
+      op.apply_far(e, yf);
+      VectorXc ref = Z.col(n);
+      for (index_t i = 0; i < op.size(); ++i)
+        for (Eigen::SparseMatrix<cplxf, Eigen::RowMajor>::InnerIterator it(*A, i); it; ++it)
+          if (it.col() == n) ref[i] = 0;  // remove near-field rows of column n
+      worst = std::max(worst, rel_err(yf, ref));
+      // the far part must vanish where the near field lives
+      for (index_t i = 0; i < op.size(); ++i)
+        for (Eigen::SparseMatrix<cplxf, Eigen::RowMajor>::InnerIterator it(*A, i); it; ++it)
+          if (it.col() == n) { EXPECT_LT(std::abs(yf[i]), 0.2 * ref.norm() / std::sqrt(static_cast<double>(op.size()))) << "row " << i; break; }
+    }
+    std::printf("[far kernel] %s: worst column rel.err (far entries) = %.2e\n", mom::to_string(op.formulation()).c_str(), worst);
+    EXPECT_LT(worst, 5e-3);
+  }
+}
+
+TEST(Mlfma, TinyObjectAllNear) {
+  const auto pm = geometry::prepare_mesh(geometry::geodesic_sphere(0.08, 3));  // 0.16 lambda diameter
+  MlfmaOperator op(pm, 2 * PI, mom::Formulation::CFIE, 0.5);
+  const MatrixXc Z = op.assembler().assemble_dense();
+  const VectorXc x = random_vector(op.size());
+  VectorXc y;
+  op.apply(x, y);
+  EXPECT_LT(rel_err(y, VectorXc(Z * x)), 2e-6);  // single precision near field
 }

@@ -23,6 +23,7 @@ endif()
 
 add_executable(rka_mlfma_bench_scaling bench/bench_scaling.cpp)
 target_link_libraries(rka_mlfma_bench_scaling PRIVATE rka::mlfma)
+target_include_directories(rka_mlfma_bench_scaling PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mom/tests)
 add_executable(rka_mlfma_bench_rcs bench/bench_rcs.cpp)
 target_link_libraries(rka_mlfma_bench_rcs PRIVATE rka::mlfma)
 target_include_directories(rka_mlfma_bench_rcs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mom/tests)

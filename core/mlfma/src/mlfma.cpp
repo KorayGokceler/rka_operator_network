@@ -100,7 +100,8 @@ public:
     asmb = std::make_unique<mom::Assembler>(pm.mesh, pm.rwg, k, form, alpha, ao);
     const index_t N = asmb->size();
     if (N == 0) throw std::invalid_argument("MlfmaOperator: no unknowns");
-    if (opt.interp_order < 2 || opt.interp_order > 10 || (opt.interp_order & 1)) throw std::invalid_argument("MlfmaOptions::interp_order must be even in [2,10]");
+    if (opt.interp_order == 0) opt.interp_order = opt.digits <= 3 ? 8 : (opt.digits == 4 ? 10 : (opt.digits == 5 ? 12 : 14));
+    if (opt.interp_order < 2 || opt.interp_order > 16 || (opt.interp_order & 1)) throw std::invalid_argument("MlfmaOptions::interp_order must be even in [2,16]");
     const double lambda = 2.0 * PI / k;
     const double leaf_edge = opt.leaf_box_wavelengths * lambda;
     ce = asmb->weight_efie() * phys::eta0;
@@ -153,7 +154,7 @@ public:
       std::vector<int> Ls(static_cast<std::size_t>(lleaf) + 1, 0);
       for (int l = lleaf; l >= ltop; --l) {
         const double d = std::sqrt(3.0) * tree.lev[static_cast<std::size_t>(l)].edge + dleaf_extra;
-        int L = truncation_number(k, d, opt.digits);
+        int L = truncation_number(k, d, opt.digits, std::max(4, opt.interp_order / 2));
         if (l < lleaf) L = std::max(L, Ls[static_cast<std::size_t>(l) + 1] + 2);
         Ls[static_cast<std::size_t>(l)] = L;
       }

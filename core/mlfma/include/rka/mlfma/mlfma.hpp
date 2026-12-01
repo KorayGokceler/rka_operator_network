@@ -30,7 +30,7 @@ struct MlfmaOptions {
   mom::AssemblyOptions assembly{};      // quadrature for near-field entries / RHS
 
   // --- extensions (not part of the contract; defaults give ~1e-3 matvec accuracy for digits = 3)
-  int interp_order = 6;                 // local Lagrange stencil size (even) of aggregation / disaggregation
+  int interp_order = 0;                 // local Lagrange stencil size (even) of aggregation / disaggregation; 0 = auto (8 for digits <= 3, 10 / 12 / 14 for 4 / 5 / >= 6)
   int pattern_points = 0;               // quadrature points per triangle of the leaf patterns (0 = assembly.far_points)
   double truncation_margin = 1.0;       // multiplies the support-protrusion correction of the box diameter used for L
   // Arithmetic / storage precision of the patterns and translation tables, per level. Auto: single precision unless the
