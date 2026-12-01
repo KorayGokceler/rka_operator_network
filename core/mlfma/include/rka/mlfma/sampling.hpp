@@ -46,7 +46,8 @@ struct SphereGrid {
 // Local Lagrange interpolation from a child grid to a parent grid (theta first, then phi), with the
 // pole continuation f(-theta, phi) = -f(theta, phi + pi) for the (theta, phi) vector components.
 struct InterpTables {
-  int p = 0;  // stencil size per direction (even)
+  int p = 0;   // theta stencil size (even)
+  int pp = 0;  // phi stencil size (even)
   int nthc = 0, mc = 0, nthp = 0, mp = 0;
   std::vector<std::int32_t> th_src;  // [nthp * p] child ring
   std::vector<std::uint8_t> th_flip; // [nthp * p] 1: read column (j + mc/2) mod mc
@@ -61,7 +62,7 @@ struct InterpTables {
   std::size_t bytes() const;
 };
 
-InterpTables make_interp_tables(const SphereGrid& child, const SphereGrid& parent, int p);
+InterpTables make_interp_tables(const SphereGrid& child, const SphereGrid& parent, int p_theta, int p_phi = 0);
 
 template <class R>
 struct ScratchBuf {

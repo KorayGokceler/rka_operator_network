@@ -41,7 +41,7 @@ struct PrecondHolder {
 };
 
 // name: none | bj | ilu0 | ilu0dd | sai | jacobi
-inline PrecondHolder make_precond(const std::string& name, const rka::mlfma::MlfmaOperator& op, int sai_nnz = 30) {
+inline PrecondHolder make_precond(const std::string& name, const rka::mlfma::MlfmaOperator& op, int sai_nnz = 30, double ilu_shift = 0.0) {
   using namespace rka;
   using namespace rka::solver;
   PrecondHolder h;
@@ -57,6 +57,7 @@ inline PrecondHolder make_precond(const std::string& name, const rka::mlfma::Mlf
     } else if (name == "ilu0" || name == "ilu0dd") {
       ILU0Options o;
       o.num_parts = name == "ilu0dd" ? 0 : 1;
+      o.diag_shift = rka::cplx(0.0, ilu_shift);
       auto q = std::make_unique<ILU0Preconditioner<cplxf>>(M, o);
       h.setup_s = q->setup_seconds(); h.bytes = q->memory_bytes(); h.p = std::move(q);
     } else if (name == "sai") {

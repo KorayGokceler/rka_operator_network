@@ -86,7 +86,7 @@ int main(int argc, char** argv) {
   const VectorXc b = mom::plane_wave_rhs(op.assembler(), pw);
   std::printf("rhs: %.2fs\n", now() - t0);
   std::string pc = precond;
-  if (pc == "auto") pc = (op.formulation() == mom::Formulation::EFIE) ? "ilu0dd" : "bj";
+  if (pc == "auto") pc = "sai";
   t0 = now();
   PrecondHolder ph = make_precond(pc, op);
   std::printf("precond %s: setup %.2fs  memory %.1f MB   RSS peak %.2f GB\n", pc.c_str(), now() - t0, ph.bytes / 1048576.0, peak_rss_gb());

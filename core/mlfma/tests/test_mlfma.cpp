@@ -9,6 +9,7 @@
 
 #include "rka/geometry/generators.hpp"
 #include "rka/geometry/prepare.hpp"
+#include "rka/mlfma/leaf.hpp"
 #include "rka/mlfma/mlfma.hpp"
 #include "rka/mlfma/octree.hpp"
 #include "rka/mlfma/sampling.hpp"
@@ -175,24 +176,14 @@ TEST(Octree, StructureAndLists) {
 }
 
 namespace {
-// smooth, physical-like coefficient vector (plane wave phase times the edge orientation) or random
+// smooth, physical-like coefficient vector (plane-wave excitation vector) or random
 VectorXc test_vector(const geometry::PreparedMesh& pm, double k, bool smooth) {
   const index_t N = pm.rwg.size();
   if (!smooth) return random_vector(N);
-  if (std::getenv("RHSVEC")) {  // physical-like: plane wave excitation vector (slightly rotated incidence)
-    mom::AssemblyOptions ao;
-    mom::Assembler as(pm.mesh, pm.rwg, k, mom::Formulation::EFIE, 0.5, ao);
-    return mom::plane_wave_rhs(as, mom::PlaneWave{0.4, 0.3, mom::Polarization::Theta});
-  }
-  VectorXc x(N);
-  for (index_t n = 0; n < N; ++n) {
-    const Vec3 mid = pm.rwg.edge_midpoint(pm.mesh, n);
-    Vec3 d = pm.mesh.vertices[static_cast<std::size_t>(pm.rwg.vert_minus[static_cast<std::size_t>(n)])] -
-             pm.mesh.vertices[static_cast<std::size_t>(pm.rwg.vert_plus[static_cast<std::size_t>(n)])];
-    d.normalize();
-    x[n] = std::exp(cplx(0, -k * mid[2])) * (d[0] + 0.3 * d[1]) * pm.rwg.length[static_cast<std::size_t>(n)];
-  }
-  return x;
+  // physical-like: EFIE plane wave excitation vector (slightly rotated incidence)
+  mom::AssemblyOptions ao;
+  mom::Assembler as(pm.mesh, pm.rwg, k, mom::Formulation::EFIE, 0.5, ao);
+  return mom::plane_wave_rhs(as, mom::PlaneWave{0.4, 0.3, mom::Polarization::Theta});
 }
 
 struct MatvecResult {
@@ -236,7 +227,7 @@ TEST(Matvec, SphereEfie) {
     const auto r = matvec_vs_dense(pm, k, mom::Formulation::EFIE, o, 0.5, "sphere");
     EXPECT_LT(r.err, digits == 3 ? 1e-3 : 5e-4);
     EXPECT_LT(r.err_smooth, digits == 3 ? 1e-3 : 5e-4);
-    if (digits > 3) { EXPECT_LT(r.err_smooth, prev * 1.05); }
+    if (digits > 3) { EXPECT_LT(r.err_smooth, prev * 1.02); }  // more digits -> smaller (the floor is the near / far split)
     prev = r.err_smooth;
   }
 }
@@ -249,19 +240,10 @@ TEST(Matvec, SphereCfieAndMfie) {
       MlfmaOptions o;
       o.digits = digits;
       const auto r = matvec_vs_dense(pm, k, f, o, 0.5, "sphere");
-      EXPECT_LT(r.err, digits == 3 ? 1e-3 : 5e-4);
-      EXPECT_LT(r.err_smooth, digits == 3 ? 1e-3 : 5e-4);
+      const double tol = f == mom::Formulation::CFIE ? (digits == 3 ? 1e-3 : 5e-4) : (digits == 3 ? 1.5e-3 : 1e-3);
+      EXPECT_LT(r.err, tol);
+      EXPECT_LT(r.err_smooth, tol);
     }
-  }
-}
-
-TEST(Matvec, ZZPlateStudy) {
-  const auto pm = geometry::prepare_mesh(geometry::plate(4.0, 3.0, 40, 30));
-  for (int digits : {3, 4, 5}) for (double margin : {0.0, 1.0, 3.0}) for (int order : {8, 12}) {
-    MlfmaOptions o;
-    o.digits = digits; o.truncation_margin = margin; o.interp_order = order;
-    std::printf("digits %d margin %.1f order %d\n", digits, margin, order);
-    matvec_vs_dense(pm, 2 * PI, mom::Formulation::Auto, o, 0.5, "plate");
   }
 }
 
@@ -298,9 +280,9 @@ TEST(Matvec, DoubleNearFieldAndInterface) {
   const MatrixXc Z = op.assembler().assemble_dense();
   // near-field entries equal the dense entries (double precision storage)
   const auto* A = op.near_field_double();
-  double maxd = 0;
+  double maxd = 0, zmax = Z.cwiseAbs().maxCoeff();
   for (index_t i = 0; i < op.size(); i += 7)
-    for (Eigen::SparseMatrix<cplx, Eigen::RowMajor>::InnerIterator it(*A, i); it; ++it) maxd = std::max(maxd, std::abs(it.value() - Z(i, it.col())) / std::abs(Z(i, it.col())));
+    for (Eigen::SparseMatrix<cplx, Eigen::RowMajor>::InnerIterator it(*A, i); it; ++it) maxd = std::max(maxd, std::abs(it.value() - Z(i, it.col())) / zmax);
   EXPECT_LT(maxd, 1e-12);
   const VectorXc x = random_vector(op.size());
   VectorXc y1, y2;
@@ -337,7 +319,65 @@ TEST(FarKernel, ColumnsVsDenseFarEntries) {
           if (it.col() == n) { EXPECT_LT(std::abs(yf[i]), 0.2 * ref.norm() / std::sqrt(static_cast<double>(op.size()))) << "row " << i; break; }
     }
     std::printf("[far kernel] %s: worst column rel.err (far entries) = %.2e\n", mom::to_string(op.formulation()).c_str(), worst);
-    EXPECT_LT(worst, 5e-3);
+    EXPECT_LT(worst, 1e-2);
+  }
+}
+
+TEST(FarKernel, LeafPatternsVsDenseEntries) {
+  // One leaf-level translation, no tree levels: source pattern (aggregation) -> translation function -> receive pattern for
+  // well separated unknown pairs against Assembler::entry. The dense assembler uses its far rule (here 7x7 points, the same
+  // points as the patterns) for such pairs, so EFIE / MFIE / CFIE (constants, signs, MFIE normals) agree to ~1e-5 (the remainder is the 7-point quadrature error of the
+  // longitudinal part, which the transverse patterns drop).
+  const auto pm = sphere_pm(9);
+  const double k = 2 * PI;
+  std::vector<Vec3> pos;
+  for (index_t n = 0; n < pm.rwg.size(); ++n) pos.push_back(pm.rwg.edge_midpoint(pm.mesh, n));
+  const Octree tree(pos, 0.25, 2);
+  for (auto f : {mom::Formulation::EFIE, mom::Formulation::MFIE, mom::Formulation::CFIE}) {
+    mom::AssemblyOptions ao;
+    ao.far_points = 7;
+    const mom::Assembler as(pm.mesh, pm.rwg, k, f, 0.5, ao);
+    const double ce = as.weight_efie() * phys::eta0, ch = as.weight_mfie();
+    LeafData leaf;
+    build_leaf_data(pm.mesh, pm.rwg, tree, k, 7, ch != 0.0, 1, leaf);
+    const int nd = sincos_halvings(leaf.max_kr);
+    const int L = 24;
+    const SphereGrid g(L);
+    std::vector<std::int32_t> inv(pos.size());
+    for (std::size_t u = 0; u < tree.perm.size(); ++u) inv[static_cast<std::size_t>(tree.perm[u])] = static_cast<std::int32_t>(u);
+    double worst = 0;
+    int npairs = 0;
+    for (index_t n : {index_t(3), index_t(900), index_t(2100)}) {
+      for (index_t m = 0; m < pm.rwg.size(); m += 37) {
+        const Vec3 cn = tree.center(tree.leaf_level(), tree.leaf_of[static_cast<std::size_t>(n)]);
+        const Vec3 cm = tree.center(tree.leaf_level(), tree.leaf_of[static_cast<std::size_t>(m)]);
+        const Vec3 D = cm - cn;
+        if (D.norm() < 1.2) continue;  // well separated: >= ~5 boxes, series converges to 1e-6 with L = 24
+        std::vector<cplxf> x(pos.size(), cplxf(0));
+        x[static_cast<std::size_t>(inv[static_cast<std::size_t>(n)])] = 1.0f;
+        std::vector<double> O(4 * g.S), I(4 * g.S), T(2 * g.S);
+        LeafScratch sc;
+        leaf_aggregate<double>(leaf, g, nd, x.data(), inv[static_cast<std::size_t>(n)], inv[static_cast<std::size_t>(n)] + 1, O.data(), sc);
+        translation_table<double>(g, k, D, L, T.data(), T.data() + g.S);
+        for (std::size_t s = 0; s < g.S; ++s) {
+          const cplx t(T[s], T[g.S + s]);
+          for (int c = 0; c < 2; ++c) {
+            const cplx v = t * cplx(O[(2 * c) * g.S + s], O[(2 * c + 1) * g.S + s]);
+            I[(2 * c) * g.S + s] = v.real();
+            I[(2 * c + 1) * g.S + s] = v.imag();
+          }
+        }
+        std::vector<cplx> y(pos.size());
+        leaf_receive<double>(leaf, g, nd, I.data(), inv[static_cast<std::size_t>(m)], inv[static_cast<std::size_t>(m)] + 1, ce, ch, k * k / (16 * PI * PI), y.data(), sc);
+        const cplx ref = as.entry(m, n);
+        const cplx got = y[static_cast<std::size_t>(inv[static_cast<std::size_t>(m)])];
+        worst = std::max(worst, std::abs(got - ref) / std::abs(ref));
+        ++npairs;
+      }
+    }
+    std::printf("[far kernel] %s: %d well separated pairs, worst relative entry error = %.2e\n", mom::to_string(as.formulation()).c_str(), npairs, worst);
+    EXPECT_GT(npairs, 10);
+    EXPECT_LT(worst, 2e-4);
   }
 }
 

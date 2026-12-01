@@ -54,6 +54,7 @@ public:
     bool active = false;
     bool dbl = false;
     int L = 0;
+    int LT = 0;   // terms of the translation function
     double noise = 0;
     SphereGrid g;
     std::size_t S = 0, slab = 0;
@@ -81,7 +82,6 @@ public:
   std::int64_t nnz_near = 0;
   mutable std::vector<cplxf> xf;
   mutable std::vector<cplx> yfar;
-  mutable std::vector<cplx> ynear;
   SetupTimings st;
   mutable ApplyTimings at;
   double ce = 0, ch = 0, scale = 0;
@@ -100,10 +100,11 @@ public:
     asmb = std::make_unique<mom::Assembler>(pm.mesh, pm.rwg, k, form, alpha, ao);
     const index_t N = asmb->size();
     if (N == 0) throw std::invalid_argument("MlfmaOperator: no unknowns");
-    if (opt.interp_order == 0) opt.interp_order = opt.digits <= 3 ? 8 : (opt.digits == 4 ? 10 : (opt.digits == 5 ? 12 : 14));
+    if (opt.interp_order == 0) opt.interp_order = opt.digits <= 3 ? 10 : (opt.digits <= 5 ? 12 : 14);
     if (opt.interp_order < 2 || opt.interp_order > 16 || (opt.interp_order & 1)) throw std::invalid_argument("MlfmaOptions::interp_order must be even in [2,16]");
     const double lambda = 2.0 * PI / k;
-    const double leaf_edge = opt.leaf_box_wavelengths * lambda;
+    // the finest box must not be smaller than ~0.2 lambda: below that the translation operators break down (low frequency)
+    const double leaf_edge = std::max(opt.leaf_box_wavelengths, 0.2) * lambda;
     ce = asmb->weight_efie() * phys::eta0;
     ch = asmb->weight_mfie();
     scale = k * k / (16.0 * PI * PI);
@@ -170,7 +171,8 @@ public:
           kdmin = std::min(kdmin, k * TL.edge * std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz)));
         }
         if (TL.slot_vec.empty()) kdmin = k * 2.0 * TL.edge;
-        V.noise = translation_noise_ratio(kdmin, V.L);
+        V.LT = std::max(2, V.L - opt.translation_trim);
+        V.noise = translation_noise_ratio(kdmin, V.LT);
         switch (opt.precision) {
           case MlfmaOptions::Precision::Single: V.dbl = false; break;
           case MlfmaOptions::Precision::Double: V.dbl = true; break;
@@ -196,7 +198,7 @@ public:
             vec_from_id(TL.slot_vec[static_cast<std::size_t>(s)], dx, dy, dz);
             const Vec3 D(dx * TL.edge, dy * TL.edge, dz * TL.edge);
             R* re = V.T.template get<R>() + static_cast<std::size_t>(s) * 2 * V.S;
-            translation_table<R>(V.g, k, D, V.L, re, re + V.S);
+            translation_table<R>(V.g, k, D, V.LT, re, re + V.S);
           }
         });
         ++done_levels;
@@ -215,7 +217,7 @@ public:
         V.I.assign(V.nbox * V.slab, V.dbl);
         if (l < lleaf) {
           const Lvl& C = lv[static_cast<std::size_t>(l) + 1];
-          V.interp = make_interp_tables(C.g, V.g, opt.interp_order);
+          V.interp = make_interp_tables(C.g, V.g, opt.interp_order, opt.interp_order);
           V.phase.assign(8 * 2 * V.S, V.dbl);
           const double h = 0.5 * tree.lev[static_cast<std::size_t>(l) + 1].edge;
           with_real(V.dbl, [&](auto tag) {
@@ -239,7 +241,6 @@ public:
     }
     xf.assign(static_cast<std::size_t>(N), cplxf(0));
     yfar.assign(static_cast<std::size_t>(N), cplx(0));
-    ynear.assign(static_cast<std::size_t>(N), cplx(0));
     st.patterns = now() - t1;
     report("patterns", 1.0);
     st.total = now() - t0;
@@ -259,7 +260,7 @@ public:
       m.interpolation += V.interp.bytes() + V.phase.bytes() + V.g.bytes();
     }
     m.tree = tree.bytes();
-    m.work = xf.capacity() * sizeof(cplxf) + (yfar.capacity() + ynear.capacity()) * sizeof(cplx);
+    m.work = xf.capacity() * sizeof(cplxf) + yfar.capacity() * sizeof(cplx);
     return m;
   }
 

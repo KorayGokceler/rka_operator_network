@@ -87,11 +87,13 @@ void lagrange(const double* xs, int p, double x, double* w) {
 }
 }  // namespace
 
-InterpTables make_interp_tables(const SphereGrid& child, const SphereGrid& parent, int p) {
-  if (p < 2 || (p & 1)) throw std::invalid_argument("make_interp_tables: stencil size must be even and >= 2");
-  if (p > 64) throw std::invalid_argument("make_interp_tables: stencil too large");
+InterpTables make_interp_tables(const SphereGrid& child, const SphereGrid& parent, int p, int pp) {
+  if (pp <= 0) pp = p;
+  if (p < 2 || (p & 1) || pp < 2 || (pp & 1)) throw std::invalid_argument("make_interp_tables: stencil size must be even and >= 2");
+  if (p > 64 || pp > 64) throw std::invalid_argument("make_interp_tables: stencil too large");
   InterpTables t;
   t.p = p;
+  t.pp = pp;
   t.nthc = child.nth;
   t.mc = child.nph;
   t.nthp = parent.nth;
@@ -155,17 +157,18 @@ InterpTables make_interp_tables(const SphereGrid& child, const SphereGrid& paren
   // phi: parent column jp at u = jp * mc / mp (child index units)
   const int mc = t.mc, mp = t.mp;
   t.ph_start.resize(static_cast<std::size_t>(mp));
-  t.ph_w.resize(P * static_cast<std::size_t>(mp));
-  std::vector<double> nodes(P);
-  for (int k = 0; k < p; ++k) nodes[static_cast<std::size_t>(k)] = k - (p / 2 - 1);
+  const std::size_t PP = static_cast<std::size_t>(pp);
+  t.ph_w.resize(PP * static_cast<std::size_t>(mp));
+  std::vector<double> nodes(PP), wvp(PP);
+  for (int k = 0; k < pp; ++k) nodes[static_cast<std::size_t>(k)] = k - (pp / 2 - 1);
   for (int jp = 0; jp < mp; ++jp) {
     const double u = static_cast<double>(jp) * mc / mp;
     const int i0 = static_cast<int>(std::floor(u + 1e-12));
     const double frac = u - i0;
-    // extended row: ext[q] = row[(q - pad) mod mc], pad = p/2 - 1, so the stencil (nodes i0-pad .. i0+p/2) starts at ext index i0
+    // extended row: ext[q] = row[(q - pad) mod mc], pad = pp/2 - 1, so the stencil (nodes i0-pad .. i0+pp/2) starts at ext index i0
     t.ph_start[static_cast<std::size_t>(jp)] = i0;
-    lagrange(nodes.data(), p, frac, wv.data());
-    for (int k = 0; k < p; ++k) t.ph_w[static_cast<std::size_t>(k) * static_cast<std::size_t>(mp) + static_cast<std::size_t>(jp)] = wv[static_cast<std::size_t>(k)];
+    lagrange(nodes.data(), pp, frac, wvp.data());
+    for (int k = 0; k < pp; ++k) t.ph_w[static_cast<std::size_t>(k) * static_cast<std::size_t>(mp) + static_cast<std::size_t>(jp)] = wvp[static_cast<std::size_t>(k)];
   }
   return t;
 }
@@ -187,11 +190,11 @@ template <class Rc, class Rp>
 void interp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereGrid& pg, const Rc* child, const Rp* phase, Rp* parent, InterpScratch& isc) {
   using Ra = Arith<Rc, Rp>;
   ScratchBuf<Ra>& sc = scratch_of<Ra>(isc);
-  const int p = t.p, Mc = t.mc, Mp = t.mp, nthp = t.nthp;
-  const int pad = p / 2 - 1;
+  const int p = t.p, pp = t.pp, Mc = t.mc, Mp = t.mp, nthp = t.nthp;
+  const int pad = pp / 2 - 1;
   const int half = Mc / 2;
-  ensure(sc.a, static_cast<std::size_t>(Mc + p + 8));
-  ensure(sc.b, static_cast<std::size_t>(Mc + p + 8));
+  ensure(sc.a, static_cast<std::size_t>(Mc + pp + 8));
+  ensure(sc.b, static_cast<std::size_t>(Mc + pp + 8));
   ensure(sc.c, 2 * static_cast<std::size_t>(Mp + 8));
   Ra* __restrict er = sc.a.data();
   Ra* __restrict ei = sc.b.data();
@@ -225,9 +228,9 @@ void interp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereG
       }
       // periodic extension: ext[q] = row[(q - pad) mod Mc]
       for (int q = 0; q < pad; ++q) { er[q] = rr[Mc - pad + q]; ei[q] = ri[Mc - pad + q]; }
-      for (int q = pad + Mc; q < Mc + p; ++q) { er[q] = rr[q - pad - Mc]; ei[q] = ri[q - pad - Mc]; }
+      for (int q = pad + Mc; q < Mc + pp; ++q) { er[q] = rr[q - pad - Mc]; ei[q] = ri[q - pad - Mc]; }
       for (int jp = 0; jp < Mp; ++jp) { ar[jp] = 0; ai[jp] = 0; }
-      for (int k = 0; k < p; ++k) {
+      for (int k = 0; k < pp; ++k) {
         const double* w = t.ph_w.data() + static_cast<std::size_t>(k) * static_cast<std::size_t>(Mp);
         const std::int32_t* st = t.ph_start.data();
 #pragma omp simd
@@ -262,17 +265,17 @@ template <class Rc, class Rp>
 void anterp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereGrid& pg, const Rp* parent, const Rp* phase, Rc* child, InterpScratch& isc) {
   using Ra = Arith<Rc, Rp>;
   ScratchBuf<Ra>& sc = scratch_of<Ra>(isc);
-  const int p = t.p, Mc = t.mc, Mp = t.mp, nthp = t.nthp, nthc = t.nthc;
-  const int pad = p / 2 - 1;
+  const int pp = t.pp, Mc = t.mc, Mp = t.mp, nthp = t.nthp, nthc = t.nthc;
+  const int pad = pp / 2 - 1;
   const int half = Mc / 2;
   const std::size_t tmpn = static_cast<std::size_t>(nthp) * static_cast<std::size_t>(Mc);
   ensure(sc.a, 2 * tmpn);
-  ensure(sc.b, static_cast<std::size_t>(Mc + p + 8) * 2);
+  ensure(sc.b, static_cast<std::size_t>(Mc + pp + 8) * 2);
   ensure(sc.c, static_cast<std::size_t>(Mp + 8) * 2);
   Ra* tmpr = sc.a.data();
   Ra* tmpi = sc.a.data() + tmpn;
   Ra* er = sc.b.data();
-  Ra* ei = sc.b.data() + (Mc + p + 8);
+  Ra* ei = sc.b.data() + (Mc + pp + 8);
   Ra* zr = sc.c.data();
   Ra* zi = sc.c.data() + (Mp + 8);
   for (int comp = 0; comp < 2; ++comp) {
@@ -298,11 +301,11 @@ void anterp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereG
           zi[jp] = om * static_cast<Ra>(pim[base + static_cast<std::size_t>(jp)]);
         }
       }
-      for (int q = 0; q < Mc + p; ++q) { er[q] = 0; ei[q] = 0; }
+      for (int q = 0; q < Mc + pp; ++q) { er[q] = 0; ei[q] = 0; }
       for (int jp = 0; jp < Mp; ++jp) {
         const int s0 = t.ph_start[static_cast<std::size_t>(jp)];
         const Ra a = zr[jp], b = zi[jp];
-        for (int k = 0; k < p; ++k) {
+        for (int k = 0; k < pp; ++k) {
           const Ra w = static_cast<Ra>(t.ph_w[static_cast<std::size_t>(k) * static_cast<std::size_t>(Mp) + static_cast<std::size_t>(jp)]);
           er[s0 + k] += w * a;
           ei[s0 + k] += w * b;
@@ -313,7 +316,7 @@ void anterp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereG
       Ra* row_i = tmpi + static_cast<std::size_t>(i) * static_cast<std::size_t>(Mc);
       for (int j = 0; j < Mc; ++j) { row_r[j] = er[j + pad]; row_i[j] = ei[j + pad]; }
       for (int q = 0; q < pad; ++q) { row_r[Mc - pad + q] += er[q]; row_i[Mc - pad + q] += ei[q]; }
-      for (int q = pad + Mc; q < Mc + p; ++q) { row_r[q - pad - Mc] += er[q]; row_i[q - pad - Mc] += ei[q]; }
+      for (int q = pad + Mc; q < Mc + pp; ++q) { row_r[q - pad - Mc] += er[q]; row_i[q - pad - Mc] += ei[q]; }
     }
     Rc* cre = child + static_cast<std::size_t>(comp * 2) * c.S;
     Rc* cim = child + static_cast<std::size_t>(comp * 2 + 1) * c.S;
