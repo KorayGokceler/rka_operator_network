@@ -354,3 +354,33 @@ TEST(BasisQuadrature, FarPairsMatchAssembler) {
   for (const auto& p : qm) sdiv += p.wdiv;
   EXPECT_NEAR(sdiv, 0.0, 1e-13);
 }
+
+TEST(Assembler, ParallelFillBlockIsThreadSafe) {
+  MeshSetup s(sphere_by_edge_length(1.0, 0.4));
+  Assembler A(s.mesh, s.rwg, 2.0, Formulation::CFIE);
+  const MatrixXc Z = A.assemble_dense();
+  const index_t N = A.size();
+  const double zmax = Z.cwiseAbs().maxCoeff();
+  double worst = 0;
+#pragma omp parallel for schedule(dynamic, 1) reduction(max : worst)
+  for (int b = 0; b < 64; ++b) {
+    std::vector<index_t> rows, cols;
+    for (index_t i = 0; i < 20; ++i) {
+      rows.push_back((b * 37 + i * 11) % N);
+      cols.push_back((b * 53 + i * 7 + 3) % N);
+    }
+    MatrixXc blk;
+    A.fill_block(rows, cols, blk);
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      for (std::size_t j = 0; j < cols.size(); ++j) worst = std::max(worst, std::abs(blk(i, j) - Z(rows[i], cols[j])) / zmax);
+  }
+  EXPECT_LT(worst, 1e-10);
+}
+
+TEST(Assembler, MfieRequiresOutwardNormals) {
+  TriangleMesh m = icosphere(1.0, 1);
+  for (index_t t = 0; t < m.n_triangles(); ++t) m.flip_triangle(t);
+  MeshSetup s(m);
+  EXPECT_THROW(Assembler(s.mesh, s.rwg, 1.0, Formulation::CFIE), std::invalid_argument);
+  EXPECT_NO_THROW(Assembler(s.mesh, s.rwg, 1.0, Formulation::EFIE));
+}

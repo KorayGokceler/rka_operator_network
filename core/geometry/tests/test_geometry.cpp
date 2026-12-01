@@ -9,6 +9,7 @@
 
 #include "rka/geometry/generators.hpp"
 #include "rka/geometry/io.hpp"
+#include "rka/geometry/prepare.hpp"
 #include "rka/geometry/rwg.hpp"
 #include "rka/geometry/topology.hpp"
 
@@ -264,6 +265,55 @@ TEST(Io, GmshV22AndV41) {
     expect_same_geometry(s, m, 1e-14);
     std::filesystem::remove(p);
   }
+}
+
+#ifndef RKA_GEOMETRY_TEST_DATA
+#define RKA_GEOMETRY_TEST_DATA "tests/data"
+#endif
+
+// Real Gmsh 4.15 output (unit sphere, OpenCASCADE, 322-ish triangles; contains line/point elements
+// and an $Entities section that must be skipped) in the three supported file types.
+TEST(Io, RealGmshAndStlFiles) {
+  const std::string dir = RKA_GEOMETRY_TEST_DATA;
+  index_t nt = -1;
+  for (const char* f : {"sphere_v22.msh", "sphere_v41.msh", "sphere.stl"}) {
+    TriangleMesh m = load_mesh(dir + "/" + f, 1.0);
+    MeshTopology topo = build_topology(m);
+    OrientationReport rep = orient_surface(m, topo);
+    m.compute_geometry();
+    topo = build_topology(m);
+    EXPECT_TRUE(rep.consistent) << f;
+    EXPECT_TRUE(topo.closed()) << f;
+    EXPECT_GT(m.signed_volume(), 0.0) << f;
+    EXPECT_NEAR(m.signed_volume(), 4.0 / 3.0 * PI, 0.2) << f;
+    EXPECT_EQ(m.n_vertices() - topo.n_edges + m.n_triangles(), 2) << f;  // sphere topology
+    if (nt < 0) nt = m.n_triangles();
+    EXPECT_EQ(m.n_triangles(), nt) << f;
+    EXPECT_GT(build_rwg(m, topo).size(), 0) << f;
+  }
+  TriangleMesh mm = load_mesh(dir + "/sphere_v22.msh", 0.001);  // scale mm -> m
+  EXPECT_NEAR(mm.vertices[0].norm(), 0.001, 1e-9);
+}
+
+TEST(Prepare, LoadAndFix) {
+  PreparedMesh p = load_prepared_mesh(std::string(RKA_GEOMETRY_TEST_DATA) + "/sphere_v41.msh", 2.0);
+  EXPECT_TRUE(p.stats.closed);
+  EXPECT_TRUE(p.stats.consistent_orientation);
+  EXPECT_GT(p.stats.volume, 0.0);
+  EXPECT_EQ(p.stats.n_unknowns, p.rwg.size());
+  EXPECT_EQ(p.stats.n_unknowns, 3 * p.stats.n_triangles / 2);
+  EXPECT_NEAR(p.stats.bbox_max.x() - p.stats.bbox_min.x(), 4.0, 0.05);
+  EXPECT_GT(p.stats.edge_min, 0);
+  EXPECT_LE(p.stats.edge_min, p.stats.edge_mean);
+  EXPECT_LE(p.stats.edge_mean, p.stats.edge_max);
+  // inverted + scrambled mesh gets repaired
+  TriangleMesh m = icosphere(1.0, 2);
+  for (index_t t = 0; t < m.n_triangles(); t += 2) m.flip_triangle(t);
+  PreparedMesh q = prepare_mesh(std::move(m));
+  EXPECT_FALSE(q.warnings.empty());
+  EXPECT_GT(q.stats.volume, 0.0);
+  EXPECT_TRUE(q.stats.consistent_orientation);
+  EXPECT_FALSE(to_string(q.stats).empty());
 }
 
 TEST(Performance, LargeMeshTopologySeconds) {

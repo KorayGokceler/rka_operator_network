@@ -44,6 +44,8 @@ Assembler::Assembler(const geometry::TriangleMesh& mesh, const geometry::RwgBasi
   if (form == Formulation::Auto) form = closed_ ? Formulation::CFIE : Formulation::EFIE;
   if ((form == Formulation::MFIE || form == Formulation::CFIE) && !closed_)
     throw std::invalid_argument(to_string(form) + " requires a closed (watertight, manifold) surface; use EFIE for open surfaces");
+  if ((form == Formulation::MFIE || form == Formulation::CFIE) && mesh.signed_volume() < 0)
+    throw std::invalid_argument("MFIE/CFIE need outward normals (negative enclosed volume): run geometry::prepare_mesh() or orient_surface()");
   if (form == Formulation::CFIE && !(alpha >= 0.0 && alpha <= 1.0)) throw std::invalid_argument("CFIE alpha must be in [0,1]");
   form_ = form;
   switch (form_) {

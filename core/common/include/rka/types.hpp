@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <numbers>
 #include <Eigen/Core>
+#include <Eigen/Geometry>  // Vec3::cross
 
 namespace rka {
 
