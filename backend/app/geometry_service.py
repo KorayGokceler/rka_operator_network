@@ -21,7 +21,8 @@ PUBLIC_KEYS = (
     "min_edge_m", "n_boundary_edges", "non_manifold_edges", "scale", "shape", "edge_length_m", "filename",
     "mesh_frequency_hz", "elements_per_wavelength",
 )
-UPLOAD_EXTS = (".msh", ".stl", ".obj")
+STEP_EXTS = (".step", ".stp")
+UPLOAD_EXTS = (".msh", ".stl", ".obj", *STEP_EXTS)
 
 
 def now_iso() -> str:

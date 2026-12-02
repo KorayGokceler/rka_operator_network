@@ -600,7 +600,7 @@ export function createMockTransport(): Transport {
     try {
       if (lower.endsWith('.obj')) raw = parseObj(await file.text(), scale);
       else if (lower.endsWith('.stl')) raw = parseStl(await file.arrayBuffer(), scale);
-      else throw new Error('Mock sunucu yalnızca .obj ve .stl okur (gerçek sunucu .msh de okur)');
+      else throw new Error('Mock sunucu yalnızca .obj ve .stl okur (MSH ve STEP için backend kullanın)');
     } catch (e) {
       throw new HttpError(422, (e as Error).message);
     }

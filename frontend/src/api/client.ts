@@ -137,9 +137,10 @@ export const getGeometry = (id: string) => json<Geometry>(`/geometries/${enc(id)
 export const generateGeometry = (req: GenerateGeometryRequest) =>
   json<Geometry>('/geometries/generate', jsonBody('POST', req));
 
-export function uploadGeometry(file: File, scale: number, name?: string): Promise<Geometry> {
+export function uploadGeometry(file: File, scale: number, name?: string, edgeLength?: number): Promise<Geometry> {
   const form = new FormData();
   form.append('file', file);
+  if (edgeLength !== undefined) form.append('edge_length_m', String(edgeLength));
   form.append('scale', String(scale));
   if (name) form.append('name', name);
   return json<Geometry>('/geometries/upload', { method: 'POST', body: form });

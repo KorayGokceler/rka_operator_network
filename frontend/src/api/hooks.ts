@@ -71,7 +71,7 @@ export function useGenerateGeometry() {
 export function useUploadGeometry() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (a: { file: File; scale: number; name?: string }) => api.uploadGeometry(a.file, a.scale, a.name),
+    mutationFn: (a: { file: File; scale: number; name?: string; edgeLength?: number }) => api.uploadGeometry(a.file, a.scale, a.name, a.edgeLength),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.geometries }),
   });
 }
