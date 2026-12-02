@@ -92,11 +92,14 @@ async def generate(body: GenerateRequest, request: Request) -> dict[str, Any]:
     except BaseException:
         shutil.rmtree(gdir, ignore_errors=True)
         raise
+    by_freq = body.mesh.edge_length_m is None   # frequency-driven mesh (edge_length_m takes precedence otherwise)
     label = spec.get("label", body.shape)
     default_name = f"{label} " + ", ".join(f"{k}={v:g}" for k, v in params.items())
     meta: dict[str, Any] = {
         "id": gid, "name": body.name or default_name, "source": "generated", "created_at": gs.now_iso(),
         "params": params, "shape": body.shape, "scale": 1.0, "edge_length_m": res.get("edge_length_m"),
+        "mesh_frequency_hz": body.mesh.frequency_hz if by_freq else None,
+        "elements_per_wavelength": body.mesh.elements_per_wavelength if by_freq else None,
         "_file": "mesh.msh", **gs.stats_to_meta(res["stats"]),
     }
     st.store.save_geometry(meta)

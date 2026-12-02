@@ -384,3 +384,147 @@ def test_serves_frontend_dist(tmp_path):
 def test_cors_headers(client):
     r = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
     assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+# --------------------------------------------------------------------------------------------
+# RCS slicing: θ sweep, φ sweep and θ×φ grid (monostatic) + φ observation sweep (bistatic)
+# --------------------------------------------------------------------------------------------
+
+def _run_job(client, gid: str, excitation: dict, **extra) -> str:
+    cfg = {"frequency_hz": 3e8, "excitation": excitation, "outputs": {"save_currents": "none"}, **extra}
+    r = client.post("/api/jobs", json={"geometry_id": gid, "config": cfg})
+    assert r.status_code == 200, r.text
+    job = wait_for(client, r.json()["id"])
+    assert job["status"] == "completed", job
+    return job["id"]
+
+
+@pytest.fixture
+def plate(client):
+    """A non-axisymmetric target so that sigma depends on both angles."""
+    r = client.post("/api/geometries/generate", json={
+        "shape": "plate", "params": {}, "mesh": {"edge_length_m": 0.1}})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _raw(client, jid: str):
+    with ResultFile(Path(client.app.state.rka.store.job_dir(jid)) / "result.h5") as rf:
+        return rf.theta_deg.copy(), rf.phi_deg.copy(), rf.sigma_m2().copy()
+
+
+def test_rcs_monostatic_theta_sweep(client, plate):
+    jid = _run_job(client, plate["id"], {"mode": "monostatic", "theta_deg": {"start": 0, "stop": 60, "step": 20},
+                                         "phi_deg": 30, "polarizations": ["theta"]})
+    th, ph, sig = _raw(client, jid)
+    r = client.get(f"/api/jobs/{jid}/results/rcs", params={"tx": "theta", "rx": "theta"}).json()
+    assert r["theta_deg"] == [0.0, 20.0, 40.0, 60.0] and r["phi_deg"] == [30.0] * 4
+    assert r["sigma_m2"] == pytest.approx(list(sig[:, 0, 0]), rel=1e-6)
+    assert r["excitation_phi_deg"] == 30.0 and r["excitation_theta_deg"] is None
+    # explicit θ-cut at one θ -> a single sample
+    one = client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_theta_deg": 20}).json()
+    assert one["theta_deg"] == [20.0] and one["phi_deg"] == [30.0]
+    assert client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_theta_deg": 21}).status_code == 422
+    assert client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_phi_deg": 31}).status_code == 422
+
+
+def test_rcs_monostatic_phi_sweep_returns_all_phi(client, plate):
+    """Azimuth sweep at fixed theta (45 deg: a plate at grazing 90 deg has sigma = 0): the default (no query params) must return every phi."""
+    jid = _run_job(client, plate["id"], {"mode": "monostatic", "theta_deg": 45,
+                                         "phi_deg": {"start": 0, "stop": 180, "step": 30},
+                                         "polarizations": ["theta", "phi"]})
+    th, ph, sig = _raw(client, jid)
+    assert list(ph) == [0, 30, 60, 90, 120, 150, 180] and set(th) == {45.0}
+    r = client.get(f"/api/jobs/{jid}/results/rcs", params={"tx": "theta", "rx": "theta"}).json()
+    assert r["theta_deg"] == [45.0] * 7 and r["phi_deg"] == [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0]
+    assert r["sigma_m2"] == pytest.approx(list(sig[:, 0, 0]), rel=1e-6)
+    assert len(set(np.round(r["sigma_m2"], 12))) > 1          # really angle dependent
+    assert r["excitation_theta_deg"] == 45.0 and r["excitation_phi_deg"] is None
+    # same through the explicit symmetric parameter, and through /rcs/all
+    r2 = client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_theta_deg": 45}).json()
+    assert r2["phi_deg"] == r["phi_deg"] and r2["sigma_m2"] == r["sigma_m2"]
+    allr = client.get(f"/api/jobs/{jid}/results/rcs/all").json()
+    assert allr["phi_deg"] == r["phi_deg"] and all(len(s["sigma_dbsm"]) == 7 for s in allr["series"].values())
+    assert allr["series"]["phi_theta"]["sigma_m2"] == pytest.approx(list(sig[:, 0, 1]), abs=1e-12)
+    # φ-cut still selects one sample; unknown θ is rejected
+    one = client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_phi_deg": 60}).json()
+    assert one["phi_deg"] == [60.0] and one["sigma_m2"] == pytest.approx([sig[2, 0, 0]], rel=1e-6)
+    assert client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_theta_deg": 20}).status_code == 422
+
+
+def test_rcs_monostatic_grid_phi_and_theta_cuts(client, plate):
+    jid = _run_job(client, plate["id"], {"mode": "monostatic", "theta_deg": {"start": 30, "stop": 90, "step": 30},
+                                         "phi_deg": {"start": 0, "stop": 90, "step": 45}, "polarizations": ["theta"]})
+    th, ph, sig = _raw(client, jid)
+    assert len(th) == 9                                           # 3 theta x 3 phi, theta fastest
+    base = f"/api/jobs/{jid}/results"
+    # default (backward compatible): φ-cut at the first φ, all θ
+    d = client.get(f"{base}/rcs").json()
+    assert d["theta_deg"] == [30.0, 60.0, 90.0] and d["phi_deg"] == [0.0] * 3
+    assert d["sigma_m2"] == pytest.approx(list(sig[0:3, 0, 0]), rel=1e-6)
+    # φ-cut
+    c = client.get(f"{base}/rcs", params={"excitation_phi_deg": 45}).json()
+    assert c["theta_deg"] == [30.0, 60.0, 90.0] and c["phi_deg"] == [45.0] * 3
+    assert c["sigma_m2"] == pytest.approx(list(sig[3:6, 0, 0]), rel=1e-6)
+    # θ-cut: all φ at that θ
+    t = client.get(f"{base}/rcs", params={"excitation_theta_deg": 60}).json()
+    assert t["theta_deg"] == [60.0] * 3 and t["phi_deg"] == [0.0, 45.0, 90.0]
+    assert t["sigma_m2"] == pytest.approx([sig[1, 0, 0], sig[4, 0, 0], sig[7, 0, 0]], rel=1e-6)
+    assert t["excitation_theta_deg"] == 60.0 and t["excitation_phi_deg"] is None
+    ta = client.get(f"{base}/rcs/all", params={"excitation_theta_deg": 60}).json()
+    assert ta["phi_deg"] == [0.0, 45.0, 90.0] and len(ta["series"]["theta_theta"]["sigma_dbsm"]) == 3
+    # both -> one sample
+    b = client.get(f"{base}/rcs", params={"excitation_theta_deg": 90, "excitation_phi_deg": 90}).json()
+    assert b["theta_deg"] == [90.0] and b["phi_deg"] == [90.0]
+    assert b["sigma_m2"] == pytest.approx([sig[8, 0, 0]], rel=1e-6)
+    assert client.get(f"{base}/rcs", params={"excitation_theta_deg": 10}).status_code == 422
+
+
+def test_rcs_bistatic_phi_observation_sweep(client, plate):
+    jid = _run_job(client, plate["id"], {"mode": "bistatic", "theta_deg": 0, "phi_deg": 0, "polarizations": ["theta"]},
+                   observation={"theta_deg": 90, "phi_deg": {"start": 0, "stop": 180, "step": 45}})
+    r = client.get(f"/api/jobs/{jid}/results/rcs").json()
+    assert r["mode"] == "bistatic" and r["theta_deg"] == [90.0] * 5
+    assert r["phi_deg"] == [0.0, 45.0, 90.0, 135.0, 180.0] and len(r["sigma_dbsm"]) == 5
+    allr = client.get(f"/api/jobs/{jid}/results/rcs/all").json()
+    assert allr["phi_deg"] == r["phi_deg"] and len(allr["series"]["theta_theta"]["sigma_m2"]) == 5
+    # the extra query parameter is accepted and ignored for bistatic results
+    r2 = client.get(f"/api/jobs/{jid}/results/rcs", params={"excitation_theta_deg": 12}).json()
+    assert r2["phi_deg"] == r["phi_deg"]
+
+
+def test_geometry_remembers_mesh_frequency(client, settings):
+    g = client.post("/api/geometries/generate", json={
+        "shape": "sphere", "params": {"radius": 0.3}, "mesh": {"frequency_hz": 1.5e9, "elements_per_wavelength": 8}}).json()
+    assert g["mesh_frequency_hz"] == 1.5e9 and g["elements_per_wavelength"] == 8
+    assert client.get(f"/api/geometries/{g['id']}").json()["mesh_frequency_hz"] == 1.5e9
+    assert [x["mesh_frequency_hz"] for x in client.get("/api/geometries").json()] == [1.5e9]
+    meta = json.loads((settings.data_dir / "geometries" / g["id"] / "meta.json").read_text())
+    assert meta["mesh_frequency_hz"] == 1.5e9 and meta["elements_per_wavelength"] == 8
+    # default elements_per_wavelength is recorded too
+    g2 = client.post("/api/geometries/generate", json={
+        "shape": "sphere", "params": {"radius": 0.3}, "mesh": {"frequency_hz": 2e9}}).json()
+    assert g2["mesh_frequency_hz"] == 2e9 and g2["elements_per_wavelength"] == 10
+    # edge-length generation and uploads: null
+    g3 = client.post("/api/geometries/generate", json={
+        "shape": "sphere", "params": {"radius": 0.3}, "mesh": {"edge_length_m": 0.2}}).json()
+    assert g3["mesh_frequency_hz"] is None and g3["elements_per_wavelength"] is None
+    g4 = client.post("/api/geometries/generate", json={
+        "shape": "sphere", "mesh": {"edge_length_m": 0.2, "frequency_hz": 1e9, "elements_per_wavelength": 5}}).json()
+    assert g4["mesh_frequency_hz"] is None and g4["elements_per_wavelength"] is None   # edge length wins
+    stl = (settings.data_dir / "geometries" / g3["id"] / "mesh.msh")
+    assert stl.is_file()
+    up = client.post("/api/geometries/upload", files={"file": ("m.msh", stl.read_bytes())}).json()
+    assert up["source"] == "uploaded" and up["mesh_frequency_hz"] is None and up["elements_per_wavelength"] is None
+
+
+def test_geometry_without_stored_frequency_fields_reads_as_null(client, settings):
+    """meta.json written by an older backend has no mesh_frequency_hz key."""
+    g = client.post("/api/geometries/generate", json={
+        "shape": "sphere", "mesh": {"edge_length_m": 0.2}}).json()
+    store = client.app.state.rka.store
+    meta = dict(store.geometries[g["id"]])
+    meta.pop("mesh_frequency_hz"), meta.pop("elements_per_wavelength")
+    store.geometries[g["id"]] = meta
+    got = client.get(f"/api/geometries/{g['id']}").json()
+    assert got["mesh_frequency_hz"] is None and got["elements_per_wavelength"] is None
