@@ -7,6 +7,7 @@ import { geometryFrequency, usePrefs, useUi } from '../store/ui';
 import { Empty, KV, Loading, Panel, Tabs } from '../components/ui';
 import { GeometryViewer } from '../components/GeometryViewer';
 import { EstimatePanel } from '../components/EstimatePanel';
+import { CadReportPanel } from '../components/CadReportPanel';
 import { CreateGeometryForm, UploadGeometryForm } from '../components/GeometryForms';
 import { formatDateTime, formatInt, formatLength } from '../lib/format';
 import { useState } from 'react';
@@ -150,6 +151,7 @@ export default function GeometryPage() {
           {selected && (
             <>
               <StatsPanel g={selected} />
+              {selected.cad_report && <CadReportPanel report={selected.cad_report} />}
               <EstimatePanel
                 geometryId={selected.id}
                 frequencyHz={freqEdits[selected.id] ?? geometryFrequency(prefs, selected.id, selected)}

@@ -4,6 +4,8 @@ Reads one JSON request from stdin, writes one JSON object to stdout.
 
   {"op":"generate","shape":..,"params":{..},"mesh":{..},"out_path":..,"cache_path":..}
   {"op":"inspect","path":..,"scale":1.0,"cache_path":..}
+  {"op":"cad","path":..,"edge_length_m":..,"scale":1.0,"heal":true,"time_budget_s":..,"out_path":..,"cache_path":..}
+      ("step" is an alias; STEP/IGES import with healing, result has "cad_report")
 """
 from __future__ import annotations
 
@@ -45,28 +47,12 @@ def main() -> int:
             geo.generate(req["shape"], req["params"], edge, req["out_path"])
             v, t = geo.load_mesh(req["out_path"])
             res = _finish(v, t, req["cache_path"], {"edge_length_m": edge})
-        elif req["op"] == "step":
-            import gmsh
-
-            gmsh.initialize([], readConfigFiles=False)
-            try:
-                gmsh.option.setNumber("General.Terminal", 0)
-                gmsh.option.setString("Geometry.OCCTargetUnit", "M")
-                gmsh.model.occ.importShapes(req["path"], highestDimOnly=False)
-                gmsh.model.occ.synchronize()
-                faces = [tag for _, tag in gmsh.model.getEntities(2)]
-                if not faces:
-                    raise ValueError("STEP dosyasında ağ oluşturulabilecek yüzey yok")
-                gmsh.model.addPhysicalGroup(2, faces)
-                gmsh.option.setNumber("Mesh.MeshSizeMax", req["edge_length_m"])
-                gmsh.model.mesh.generate(2)
-                gmsh.write(req["out_path"])
-            finally:
-                gmsh.finalize()
-            v, t = geo.load_mesh(req["out_path"])
-            t = geo.orient_outward(v, t)
+        elif req["op"] in ("cad", "step"):  # "step" kept as an alias
+            v, t, report = geo.import_cad(
+                req["path"], float(req["edge_length_m"]), float(req.get("scale", 1.0)),
+                heal=bool(req.get("heal", True)), time_budget_s=req.get("time_budget_s"))
             geo.write_msh(req["out_path"], v, t)
-            res = _finish(v, t, req["cache_path"], {})
+            res = _finish(v, t, req["cache_path"], {"cad_report": _jsonable(report)})
         elif req["op"] == "inspect":
             v, t = geo.load_mesh(req["path"], float(req.get("scale", 1.0)))
             res = _finish(v, t, req["cache_path"], {})

@@ -3,6 +3,7 @@ import { tr } from '../i18n/tr';
 import { useGenerateGeometry, useShapes, useUploadGeometry } from '../api/hooks';
 import type { Geometry, MeshSpec } from '../api/types';
 import { usePrefs } from '../store/ui';
+import { isCadFile, UPLOAD_ACCEPT } from '../lib/cad';
 import { Field, FreqInput, Loading, NumInput, Toggle } from './ui';
 
 export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
@@ -116,7 +117,7 @@ export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
 export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
   const up = useUploadGeometry();
   const [file, setFile] = useState<File | null>(null);
-  const isStep = /\.(step|stp)$/i.test(file?.name ?? '');
+  const isCad = isCadFile(file?.name);
   const [edge, setEdge] = useState(0.01);
   const [scale, setScale] = useState(1);
   const [name, setName] = useState('');
@@ -126,33 +127,33 @@ export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
       onSubmit={(e) => {
         e.preventDefault();
         if (!file) return;
-        up.mutate({ file, scale: isStep ? 1 : scale, edgeLength: isStep ? edge : undefined, name: name.trim() || undefined }, { onSuccess: (g) => onCreated(g) });
+        up.mutate({ file, scale, edgeLength: isCad ? edge : undefined, name: name.trim() || undefined }, { onSuccess: (g) => onCreated(g) });
       }}
     >
       <Field label={tr.geometry.file}>
         <input
           type="file"
-          accept=".msh,.stl,.obj,.step,.stp"
+          accept={UPLOAD_ACCEPT}
           aria-label={tr.geometry.file}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           style={{ fontSize: 12, color: 'var(--text-dim)' }}
         />
       </Field>
       <div className="grid-2">
-        {isStep ? (
+        {isCad && (
           <Field label={tr.geometry.cadEdge}>
             <NumInput aria-label={tr.geometry.cadEdge} value={edge} onChange={setEdge} />
           </Field>
-        ) : (
-          <Field label={tr.geometry.scale}>
-            <NumInput aria-label={tr.geometry.scale} value={scale} onChange={setScale} />
-          </Field>
         )}
+        <Field label={isCad ? tr.geometry.cadScale : tr.geometry.scale}>
+          <NumInput aria-label={isCad ? tr.geometry.cadScale : tr.geometry.scale} value={scale} onChange={setScale} />
+        </Field>
         <Field label={tr.geometry.name}>
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
       </div>
-      <button className="btn primary block" type="submit" disabled={!file || !((isStep ? edge : scale) > 0) || up.isPending}>
+      {isCad && <div className="faint small">{tr.geometry.cadHint}</div>}
+      <button className="btn primary block" type="submit" disabled={!file || !(scale > 0) || (isCad && !(edge > 0)) || up.isPending}>
         {up.isPending ? tr.geometry.uploading : tr.common.upload}
       </button>
     </form>

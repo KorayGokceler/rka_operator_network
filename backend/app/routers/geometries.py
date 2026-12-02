@@ -46,11 +46,9 @@ async def upload(request: Request, file: UploadFile = File(...), scale: float = 
         raise HTTPException(422, f"Desteklenmeyen dosya türü '{ext or fname}'. Desteklenenler: {', '.join(gs.UPLOAD_EXTS)}")
     if not (scale > 0 and np.isfinite(scale)):
         raise HTTPException(422, "scale 0'dan büyük sonlu bir sayı olmalı")
-    is_step = ext in gs.STEP_EXTS
-    if is_step and (edge_length_m is None or not np.isfinite(edge_length_m) or edge_length_m <= 0):
-        raise HTTPException(422, "STEP için metre cinsinden pozitif bir hedef kenar uzunluğu girin")
-    if is_step and scale != 1.0:
-        raise HTTPException(422, "STEP dosyasının birimi otomatik okunur; ölçek 1 olmalı")
+    is_cad = ext in gs.CAD_EXTS
+    if is_cad and (edge_length_m is None or not np.isfinite(edge_length_m) or edge_length_m <= 0):
+        raise HTTPException(422, "STEP/IGES için metre cinsinden pozitif bir hedef kenar uzunluğu girin")
     gid = st.store.new_id("g")
     gdir = st.store.geometry_dir(gid)
     gdir.mkdir(parents=True)
@@ -68,16 +66,18 @@ async def upload(request: Request, file: UploadFile = File(...), scale: float = 
                 out.write(chunk)
         if size == 0:
             raise HTTPException(422, "Dosya boş")
-        res = await gs.run_worker(st.settings, {"op": "step" if is_step else "inspect", "path": str(dest), "scale": scale,
+        res = await gs.run_worker(st.settings, {"op": "cad" if is_cad else "inspect", "path": str(dest), "scale": scale,
                                                 "edge_length_m": edge_length_m, "out_path": str(gdir / "mesh.msh"),
+                                                "time_budget_s": 0.6 * st.settings.gen_timeout_s,
                                                 "cache_path": str(gdir / "mesh_cache.npz")})
     except BaseException:
         shutil.rmtree(gdir, ignore_errors=True)
         raise
     meta: dict[str, Any] = {
         "id": gid, "name": (name or Path(fname).stem)[:200], "source": "uploaded", "created_at": gs.now_iso(),
-        "params": {}, "scale": scale, "filename": fname, "_file": "mesh.msh" if is_step else dest.name,
-        **({"edge_length_m": edge_length_m} if is_step else {}),
+        "params": {}, "scale": scale, "filename": fname, "_file": "mesh.msh" if is_cad else dest.name,
+        # CAD: mesh.msh is already in metres incl. the user scale, so jobs read it with scale 1
+        **({"edge_length_m": edge_length_m, "cad_report": res.get("cad_report"), "_mesh_scale": 1.0} if is_cad else {}),
         **gs.stats_to_meta(res["stats"]),
     }
     st.store.save_geometry(meta)

@@ -224,3 +224,29 @@ describe('mock WebSocket replay', () => {
     expect(j.status).toBe('cancelled');
   });
 });
+
+describe('mock CAD upload', () => {
+  const upload = async (t: ReturnType<typeof createMockTransport>, name: string, fields: Record<string, string>) => {
+    const form = new FormData();
+    form.append('file', new File(['x'], name));
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const p = t.fetch('/api/geometries/upload', { method: 'POST', body: form });
+    await vi.advanceTimersByTimeAsync(1000);
+    return p;
+  };
+  it('accepts IGES with edge length and scale and returns a cad_report', async () => {
+    const t = createMockTransport();
+    const r = await upload(t, 'wing.IGS', { edge_length_m: '0.5', scale: '2' });
+    expect(r.status).toBe(200);
+    const g = (await r.json()) as import('../types').Geometry;
+    expect(g.cad_report?.format).toBe('IGES');
+    expect(g.cad_report?.scale).toBe(2);
+    expect(g.closed).toBe(true);
+    expect(g.bbox_max[0] - g.bbox_min[0]).toBeCloseTo(4, 3);
+  });
+  it('requires a positive edge length for CAD and a positive scale', async () => {
+    const t = createMockTransport();
+    expect((await upload(t, 'a.step', {})).status).toBe(422);
+    expect((await upload(t, 'a.stp', { edge_length_m: '0.5', scale: '0' })).status).toBe(422);
+  });
+});

@@ -71,7 +71,7 @@ async def create_job(body: JobCreate, request: Request) -> dict[str, Any]:
     jdir.mkdir(parents=True)
     mesh_file = (st.store.geometry_dir(geom["id"]) / geom["_file"]).resolve()
     cfg_dict = cfg.to_json_dict()
-    write_json_atomic(jdir / "job.json", {"mesh": {"file": str(mesh_file), "scale": geom.get("scale", 1.0)},
+    write_json_atomic(jdir / "job.json", {"mesh": {"file": str(mesh_file), "scale": geom.get("_mesh_scale", geom.get("scale", 1.0))},
                                           **cfg_dict})
     name = body.name or f"{geom['name']} · {cfg.frequency_hz / 1e6:g} MHz · {cfg.excitation.mode}"
     job: dict[str, Any] = {

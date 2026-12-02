@@ -4,6 +4,7 @@
  */
 import type { SocketLike, Transport } from '../client';
 import type {
+  CadReport,
   ConvergenceResponse,
   CreateJobRequest,
   CurrentsResponse,
@@ -19,6 +20,7 @@ import type {
   ShapeDef,
 } from '../types';
 import { SPEED_OF_LIGHT, toDbsm } from '../../lib/rcs';
+import { isCadFile } from '../../lib/cad';
 import { overallFraction } from '../../lib/jobProgress';
 import { expandAngleSpec, expandExcitations, incidenceAngles, observationAngles } from '../../lib/angles';
 import { mieBistatic, mieMonostatic } from '../../lib/mie';
@@ -181,6 +183,33 @@ function addGeometry(
   };
   state.geometries.set(meta.id, { meta, mesh });
   return meta;
+}
+
+function mockCadReport(filename: string, scale: number, g: Geometry): CadReport {
+  const iges = /\.(iges|igs)$/i.test(filename);
+  const diag = Math.hypot(...g.bbox_max.map((x, i) => x - g.bbox_min[i]));
+  return {
+    format: iges ? 'IGES' : 'STEP',
+    units_note: 'OpenCASCADE mm → m' + (scale !== 1 ? `, ek ölçek ×${scale}` : ''),
+    scale,
+    model_diagonal_m: diag,
+    n_solids: iges ? 0 : 1,
+    n_faces: 6,
+    healed: true,
+    tolerance_mm: null,
+    attempts: [{ tol_mm: null, ok: true, boundary_edges: 0, filled_holes: 0, non_manifold_edges: 0, closed: true, n_triangles: g.n_triangles, seconds: 0.1 }],
+    n_filled_holes: 0,
+    filled_holes: [],
+    max_filled_perimeter_m: 0,
+    n_remaining_holes: 0,
+    remaining_holes: [],
+    remaining_boundary_edges: 0,
+    non_manifold_edges: 0,
+    closed: g.closed,
+    fused_solids: 0,
+    seconds: 0.1,
+    warnings: [],
+  };
 }
 
 function estimateFor(g: Geometry, frequencyHz: number): Estimate {
@@ -593,14 +622,31 @@ export function createMockTransport(): Transport {
     const form = init?.body as FormData;
     const file = form.get('file') as File | null;
     if (!file) throw new HttpError(422, 'Dosya yok');
-    const scale = Number(form.get('scale') ?? 1) || 1;
+    const scale = Number(form.get('scale') ?? 1);
+    if (!(scale > 0) || !Number.isFinite(scale)) throw new HttpError(422, "scale 0'dan büyük sonlu bir sayı olmalı");
     const lower = file.name.toLowerCase();
     await delay(300);
+    if (isCadFile(lower)) {
+      // the mock cannot read CAD: it returns a 2 m cube (x scale) with a plausible import report
+      const edge = Number(form.get('edge_length_m'));
+      if (!(edge > 0) || !Number.isFinite(edge)) {
+        throw new HttpError(422, 'STEP/IGES için metre cinsinden pozitif bir hedef kenar uzunluğu girin');
+      }
+      let cube: RawMesh;
+      try {
+        cube = generateShape('cube', { side: 2 * scale }, edge);
+      } catch (e) {
+        throw new HttpError(422, (e as Error).message);
+      }
+      const meta = addGeometry(state, cube, String(form.get('name') || file.name.replace(/\.[^.]+$/, '')), 'uploaded', undefined, {});
+      Object.assign(meta, { filename: file.name, scale, edge_length_m: edge, cad_report: mockCadReport(file.name, scale, meta) });
+      return jsonResponse(meta);
+    }
     let raw: RawMesh;
     try {
       if (lower.endsWith('.obj')) raw = parseObj(await file.text(), scale);
       else if (lower.endsWith('.stl')) raw = parseStl(await file.arrayBuffer(), scale);
-      else throw new Error('Mock sunucu yalnızca .obj ve .stl okur (MSH ve STEP için backend kullanın)');
+      else throw new Error('Mock sunucu .obj, .stl ve (sahte) STEP/IGES okur; MSH için backend kullanın');
     } catch (e) {
       throw new HttpError(422, (e as Error).message);
     }

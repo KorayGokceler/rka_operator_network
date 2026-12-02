@@ -5,6 +5,49 @@
 
 export type GeometrySource = 'generated' | 'uploaded';
 
+export interface CadHole {
+  edges: number;
+  perimeter_m: number;
+}
+
+export interface CadAttempt {
+  /** healing tolerance in mm (null: plain import without healing) */
+  tol_mm: number | null;
+  ok: boolean;
+  error?: string;
+  boundary_edges?: number;
+  boundary_edges_raw?: number;
+  filled_holes?: number;
+  non_manifold_edges?: number;
+  closed?: boolean;
+  n_triangles?: number;
+  seconds?: number;
+}
+
+/** Result of the STEP/IGES import (healing, fusion, hole filling); `warnings` are Turkish UI strings. */
+export interface CadReport {
+  format: 'STEP' | 'IGES';
+  units_note: string;
+  scale: number;
+  model_diagonal_m: number;
+  n_solids: number;
+  n_faces: number;
+  healed: boolean;
+  tolerance_mm: number | null;
+  attempts: CadAttempt[];
+  n_filled_holes: number;
+  filled_holes: CadHole[];
+  max_filled_perimeter_m: number;
+  n_remaining_holes: number;
+  remaining_holes: CadHole[];
+  remaining_boundary_edges: number;
+  non_manifold_edges: number;
+  closed: boolean;
+  fused_solids: number;
+  seconds: number;
+  warnings: string[];
+}
+
 export interface Geometry {
   id: string;
   name: string;
@@ -27,6 +70,12 @@ export interface Geometry {
   elements_per_wavelength?: number | null;
   n_boundary_edges?: number;
   non_manifold_edges?: number;
+  scale?: number;
+  /** target edge length of a CAD upload (metres) */
+  edge_length_m?: number | null;
+  filename?: string;
+  /** STEP/IGES import report; null/absent for other geometries */
+  cad_report?: CadReport | null;
 }
 
 export interface ShapeParamDef {

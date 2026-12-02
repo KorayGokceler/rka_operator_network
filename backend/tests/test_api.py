@@ -548,12 +548,66 @@ def test_step_upload(client, tmp_path):
     g = r.json()
     assert g["closed"] and g["edge_length_m"] == 0.005
     assert g["bbox_max"] == pytest.approx([0.02, 0.03, 0.04])
+    rep = g["cad_report"]
+    assert rep["format"] == "STEP" and rep["closed"] is True and rep["n_filled_holes"] == 0
+    assert isinstance(rep["warnings"], list) and isinstance(rep["attempts"], list)
+    assert client.get(f"/api/geometries/{g['id']}").json()["cad_report"] == rep
     preview = client.get(f"/api/geometries/{g['id']}/mesh").json()
     assert len(preview["triangles"]) == 3 * g["n_triangles"]
     job = client.post("/api/jobs", json={"geometry_id": g["id"], "config": MONO_CFG}).json()
     result = wait_for(client, job["id"])
     assert result["status"] == "completed", result
     assert result["mesh_info"]["bbox_max"] == pytest.approx(g["bbox_max"])
+
+
+def _write_cad(path, ext, size=(20, 30, 40)):
+    import gmsh
+
+    gmsh.initialize([], readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.addBox(0, 0, 0, *size)
+        gmsh.model.occ.synchronize()
+        gmsh.write(str(path.with_suffix(ext)))
+    finally:
+        gmsh.finalize()
+    return path.with_suffix(ext).read_bytes()
+
+
+@pytest.mark.parametrize("ext", [".igs", ".IGES"])
+def test_iges_upload(client, tmp_path, ext):
+    data = _write_cad(tmp_path / "block", ".igs")
+    r = client.post("/api/geometries/upload", files={"file": (f"block{ext}", data)})
+    assert r.status_code == 422 and "kenar" in r.json()["detail"]
+    r = client.post("/api/geometries/upload", files={"file": (f"block{ext}", data)}, data={"edge_length_m": "0.01"})
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert g["closed"] and g["filename"] == f"block{ext}"
+    assert g["bbox_max"] == pytest.approx([0.02, 0.03, 0.04], abs=1e-6)
+    assert g["cad_report"]["format"] == "IGES" and g["cad_report"]["closed"] is True
+
+
+def test_cad_upload_scale_and_report(client, tmp_path):
+    data = _write_cad(tmp_path / "model", ".step")
+    r = client.post("/api/geometries/upload", files={"file": ("model.step", data)},
+                    data={"edge_length_m": "0.05", "scale": "10"})
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert g["scale"] == 10.0 and g["closed"]
+    assert g["bbox_max"] == pytest.approx([0.2, 0.3, 0.4], abs=1e-6)
+    rep = g["cad_report"]
+    assert rep["scale"] == 10.0 and "mm" in rep["units_note"] and rep["warnings"] == []
+    for bad in ("0", "-2", "nan"):
+        assert client.post("/api/geometries/upload", files={"file": ("model.step", data)},
+                           data={"edge_length_m": "0.05", "scale": bad}).status_code == 422
+    # the job reads the (already scaled) mesh with scale 1
+    job = client.post("/api/jobs", json={"geometry_id": g["id"], "config": MONO_CFG}).json()
+    assert wait_for(client, job["id"])["status"] == "completed"
+    cfg = json.loads((client.app.state.rka.store.job_dir(job["id"]) / "job.json").read_text())
+    assert cfg["mesh"]["scale"] == 1.0
+    # plain meshes carry no CAD report
+    sph = client.post("/api/geometries/generate", json={"shape": "sphere", "mesh": {"edge_length_m": 0.3}}).json()
+    assert sph["cad_report"] is None
 
 
 def test_invalid_step(client):
