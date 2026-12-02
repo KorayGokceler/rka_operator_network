@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Optional
 
 import numpy as np
 from fastapi import HTTPException
@@ -19,8 +20,14 @@ PUBLIC_KEYS = (
     "id", "name", "source", "created_at", "n_vertices", "n_triangles", "n_edges", "closed",
     "bbox_min", "bbox_max", "max_edge_m", "mean_edge_m", "params",
     "min_edge_m", "n_boundary_edges", "non_manifold_edges", "scale", "shape", "edge_length_m", "filename",
-    "mesh_frequency_hz", "elements_per_wavelength", "cad_report",
+    "mesh_frequency_hz", "elements_per_wavelength", "cad_report", "status", "progress", "error",
 )
+# mesh-dependent fields: zero placeholders while a geometry has no mesh yet (processing / failed upload)
+EMPTY_MESH_FIELDS: dict[str, Any] = {
+    "n_vertices": 0, "n_triangles": 0, "n_edges": 0, "closed": False, "bbox_min": [0.0, 0.0, 0.0],
+    "bbox_max": [0.0, 0.0, 0.0], "max_edge_m": 0.0, "mean_edge_m": 0.0,
+}
+READY, PROCESSING, FAILED = "ready", "processing", "failed"
 STEP_EXTS = (".step", ".stp")
 IGES_EXTS = (".iges", ".igs")
 CAD_EXTS = (*STEP_EXTS, *IGES_EXTS)
@@ -37,7 +44,23 @@ def public_geometry(meta: dict[str, Any]) -> dict[str, Any]:
     out.setdefault("mesh_frequency_hz", None)
     out.setdefault("elements_per_wavelength", None)
     out.setdefault("cad_report", None)
+    # geometries stored before async processing existed are ready
+    out.setdefault("status", READY)
+    out.setdefault("progress", None)
+    out.setdefault("error", None)
+    for k, v in EMPTY_MESH_FIELDS.items():
+        out.setdefault(k, list(v) if isinstance(v, list) else v)
     return out
+
+
+def require_ready(meta: dict[str, Any]) -> None:
+    """409 (Turkish) unless the geometry has a usable mesh (status "ready")."""
+    status = meta.get("status", READY)
+    if status == READY:
+        return
+    if status == FAILED:
+        raise HTTPException(409, f"Geometri işlenemedi, ağ yok: {meta.get('error') or 'bilinmeyen hata'}")
+    raise HTTPException(409, "Geometri hâlâ işleniyor; hazır olunca tekrar deneyin")
 
 
 def geometry_module() -> Any:
@@ -80,30 +103,99 @@ def validate_params(shape: str, params: dict[str, float]) -> dict[str, float]:
     return out
 
 
-async def run_worker(settings: Settings, request: dict[str, Any]) -> dict[str, Any]:
-    """Run backend.app.geom_worker in a subprocess and return its JSON result."""
+class WorkerError(Exception):
+    """A geometry worker run failed; ``status`` is the HTTP status a synchronous caller should use."""
+
+    def __init__(self, message: str, status: int = 422):
+        super().__init__(message)
+        self.status = status
+
+
+ProgressCb = Callable[[dict[str, Any]], None]
+
+
+async def run_worker_raw(settings: Settings, request: dict[str, Any], *, timeout: Optional[float] = None,
+                         on_progress: Optional[ProgressCb] = None,
+                         on_start: Optional[Callable[[asyncio.subprocess.Process], None]] = None) -> dict[str, Any]:
+    """Run backend.app.geom_worker in a subprocess; returns its result object.
+
+    The worker streams JSON lines on stdout: ``{"progress": {...}}`` lines (passed to ``on_progress``)
+    and one final result / ``{"error": ...}`` line.  Raises WorkerError."""
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(REPO_ROOT), str(PYTHON_DIR)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "backend.app.geom_worker",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        cwd=str(REPO_ROOT), env=env)
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(json.dumps(request).encode()),
-                                          timeout=settings.gen_timeout_s)
-    except asyncio.TimeoutError:
-        proc.kill()
+        cwd=str(REPO_ROOT), env=env, limit=16 * 1024 * 1024)
+    if on_start is not None:
+        on_start(proc)
+    last: list[dict[str, Any]] = []
+    err_tail: collections.deque[str] = collections.deque(maxlen=6)
+
+    async def pump_stdout() -> None:
+        assert proc.stdout is not None
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                return
+            try:
+                obj = json.loads(line.decode(errors="replace"))
+            except ValueError:
+                continue    # stray non-protocol output
+            if not isinstance(obj, dict):
+                continue
+            if "progress" in obj:
+                if on_progress is not None:
+                    try:
+                        on_progress(obj["progress"])
+                    except Exception:  # noqa: BLE001 - a bad consumer must not kill the worker run
+                        pass
+            else:
+                last.append(obj)
+
+    async def pump_stderr() -> None:
+        assert proc.stderr is not None
+        while True:
+            line = await proc.stderr.readline()
+            if not line:
+                return
+            text = line.decode(errors="replace").rstrip()
+            if text:
+                err_tail.append(text)
+
+    async def drive() -> None:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(request).encode())
+        proc.stdin.close()
+        await asyncio.gather(pump_stdout(), pump_stderr())
         await proc.wait()
-        raise HTTPException(422, "Ağ üretimi/okuma zaman aşımına uğradı (çok ince ağ boyutu olabilir)")
+
     try:
-        res = json.loads(out.decode().strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        tail = err.decode(errors="replace").strip().splitlines()[-3:]
-        raise HTTPException(500, "Geometri işlemi başarısız: " + " | ".join(tail))
+        await asyncio.wait_for(drive(), timeout=timeout)
+    except asyncio.TimeoutError:
+        raise WorkerError("Ağ üretimi/okuma zaman aşımına uğradı (çok ince ağ boyutu olabilir)") from None
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    if not last:
+        raise WorkerError("Geometri işlemi başarısız: " + " | ".join(list(err_tail)[-3:]), 500)
+    res = last[-1]
     if "error" in res:
-        raise HTTPException(422, f"Geometri işlenemedi: {res['error']}")
+        raise WorkerError(f"Geometri işlenemedi: {res['error']}")
     return res
+
+
+async def run_worker(settings: Settings, request: dict[str, Any]) -> dict[str, Any]:
+    """Synchronous-style worker call (generation): WorkerError -> HTTPException."""
+    try:
+        return await run_worker_raw(settings, request, timeout=settings.gen_timeout_s)
+    except WorkerError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
 
 
 def load_cached_mesh(geom_dir: Path) -> tuple[np.ndarray, np.ndarray]:

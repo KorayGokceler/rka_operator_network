@@ -76,6 +76,19 @@ def wait_for(client: TestClient, job_id: str, statuses: tuple[str, ...] = TERMIN
         time.sleep(0.05)
 
 
+def wait_geometry(client: TestClient, gid: str, statuses: tuple[str, ...] = ("ready", "failed"),
+                  timeout: float = 120.0) -> dict[str, Any]:
+    """Poll GET /api/geometries/{id} until its status is one of ``statuses``."""
+    t0 = time.time()
+    while True:
+        g = client.get(f"/api/geometries/{gid}").json()
+        if g["status"] in statuses:
+            return g
+        if time.time() - t0 > timeout:
+            raise AssertionError(f"timeout waiting for {statuses}; last geometry state: {g}")
+        time.sleep(0.05)
+
+
 def find_real_solver() -> Path | None:
     """The real rka_solve binary (RKA_SOLVER_PATH or build/**), or None."""
     from backend.app.settings import find_solver

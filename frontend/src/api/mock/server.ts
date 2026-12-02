@@ -11,11 +11,13 @@ import type {
   Estimate,
   GenerateGeometryRequest,
   Geometry,
+  GeometryProgress,
   Job,
   JobConfig,
   JobProgress,
   MeshEvent,
   RcsResponse,
+  RemeshRequest,
   SolverStage,
   ShapeDef,
 } from '../types';
@@ -99,8 +101,24 @@ interface JobRecord {
   /** seconds since start at which the job was cancelled */
 }
 
+/** Simulated background processing of a geometry (CAD import, re-mesh): finishes `duration` ms after `start`. */
+interface PendingGeometry {
+  start: number;
+  duration: number;
+  /** produces the final mesh (+ extra meta fields); throws to simulate a failure */
+  finish: () => { mesh: RawMesh; extra: Partial<Geometry> };
+  /** true: the CAD flavour (heal attempts in the progress text) */
+  cad: boolean;
+}
+
+interface GeometryRecord {
+  meta: Geometry;
+  mesh: RawMesh;
+  pending?: PendingGeometry;
+}
+
 interface State {
-  geometries: Map<string, { meta: Geometry; mesh: RawMesh }>;
+  geometries: Map<string, GeometryRecord>;
   jobs: Map<string, JobRecord>;
   seq: number;
 }
@@ -180,12 +198,89 @@ function addGeometry(
     shape,
     mesh_frequency_hz: meshSpec?.frequency_hz ?? null,
     elements_per_wavelength: meshSpec?.frequency_hz ? (meshSpec.elements_per_wavelength ?? 10) : null,
+    status: 'ready',
+    progress: null,
+    error: null,
   };
   state.geometries.set(meta.id, { meta, mesh });
   return meta;
 }
 
-function mockCadReport(filename: string, scale: number, g: Geometry): CadReport {
+const EMPTY_STATS = {
+  n_vertices: 0, n_triangles: 0, n_edges: 0, closed: false,
+  bbox_min: [0, 0, 0] as [number, number, number], bbox_max: [0, 0, 0] as [number, number, number],
+  max_edge_m: 0, mean_edge_m: 0,
+};
+const EMPTY_MESH: RawMesh = { vertices: new Float32Array(0), triangles: new Uint32Array(0) };
+
+/** A geometry that is "processing" for `duration` ms before `finish()` yields its mesh (or throws). */
+function addPendingGeometry(
+  state: State,
+  base: Pick<Geometry, 'name' | 'source' | 'params'> & Partial<Geometry>,
+  pending: PendingGeometry,
+): Geometry {
+  const meta: Geometry = {
+    id: uid('g', state),
+    created_at: new Date().toISOString(),
+    ...EMPTY_STATS,
+    mesh_frequency_hz: null,
+    elements_per_wavelength: null,
+    ...base,
+    status: 'processing',
+    progress: { stage: 'queued', message: 'Sırada bekliyor', fraction: 0, attempt: null, n_attempts: null },
+    error: null,
+  };
+  state.geometries.set(meta.id, { meta, mesh: EMPTY_MESH, pending });
+  settle(state.geometries.get(meta.id)!);
+  return meta;
+}
+
+const MOCK_HEAL_ATTEMPTS = 6;
+/** simulated duration of a CAD import / re-mesh (the real one takes tens of seconds) */
+export const MOCK_CAD_SECONDS = 4;
+export const MOCK_REMESH_SECONDS = 2;
+
+function mockProgress(p: PendingGeometry, f: number): GeometryProgress {
+  const fraction = Math.round(f * 1000) / 1000;
+  if (f <= 0) return { stage: 'queued', message: 'Sırada bekliyor', fraction, attempt: null, n_attempts: null };
+  if (!p.cad) return { stage: 'mesh', message: 'Şekil ağlanıyor', fraction, attempt: null, n_attempts: null };
+  if (f < 0.08) return { stage: 'import', message: 'CAD dosyası okunuyor', fraction, attempt: null, n_attempts: null };
+  if (f < 0.6) {
+    const k = Math.min(MOCK_HEAL_ATTEMPTS, 1 + Math.floor(((f - 0.08) / 0.52) * MOCK_HEAL_ATTEMPTS));
+    return { stage: 'heal', message: `Onarım denemesi ${k}/${MOCK_HEAL_ATTEMPTS}`, fraction, attempt: k, n_attempts: MOCK_HEAL_ATTEMPTS };
+  }
+  if (f < 0.9) return { stage: 'mesh', message: 'Nihai ağ üretiliyor', fraction, attempt: null, n_attempts: null };
+  if (f < 0.97) return { stage: 'repair', message: 'Ağ onarılıyor', fraction, attempt: null, n_attempts: null };
+  return { stage: 'stats', message: 'Ağ istatistikleri', fraction, attempt: null, n_attempts: null };
+}
+
+/** Advance a simulated background operation: update status / progress, finish it when its time is up. */
+function settle(rec: GeometryRecord): void {
+  const p = rec.pending;
+  if (!p) return;
+  const elapsed = Date.now() - p.start;
+  if (elapsed < p.duration) {
+    rec.meta.status = 'processing';
+    rec.meta.progress = mockProgress(p, elapsed / p.duration);
+    return;
+  }
+  rec.pending = undefined;
+  try {
+    const { mesh, extra } = p.finish();
+    rec.mesh = mesh;
+    Object.assign(rec.meta, meshStats(mesh), extra, {
+      status: 'ready',
+      error: null,
+      progress: { stage: 'done', message: 'Hazır', fraction: 1, attempt: null, n_attempts: null },
+    });
+  } catch (e) {
+    rec.meta.status = 'failed';
+    rec.meta.error = (e as Error).message;
+    rec.meta.progress = { stage: 'failed', message: (e as Error).message, fraction: rec.meta.progress?.fraction ?? 0, attempt: null, n_attempts: null };
+  }
+}
+
+function mockCadReport(filename: string, scale: number, g: Geometry, fromCache = false): CadReport {
   const iges = /\.(iges|igs)$/i.test(filename);
   const diag = Math.hypot(...g.bbox_max.map((x, i) => x - g.bbox_min[i]));
   return {
@@ -209,6 +304,8 @@ function mockCadReport(filename: string, scale: number, g: Geometry): CadReport 
     fused_solids: 0,
     seconds: 0.1,
     warnings: [],
+    timings: { threads: 4, import: fromCache ? 0 : 0.8, heal: fromCache ? 0 : 6.2, mesh: 0.4, repair: 0.1, total: fromCache ? 0.6 : 7.6 },
+    from_cache: fromCache,
   };
 }
 
@@ -408,7 +505,7 @@ class MockSocket implements SocketLike {
 
 /* -------------------------------------------------------------------- results */
 
-function requireCompleted(state: State, id: string): { rec: JobRecord; g: { meta: Geometry; mesh: RawMesh } } {
+function requireCompleted(state: State, id: string): { rec: JobRecord; g: GeometryRecord } {
   const rec = state.jobs.get(id);
   if (!rec) throw new HttpError(404, `İş bulunamadı: ${id}`);
   if (jobStatus(rec, Date.now()) !== 'completed') throw new HttpError(409, 'İş henüz tamamlanmadı');
@@ -577,6 +674,14 @@ export function createMockTransport(): Transport {
   const getG = (id: string) => {
     const g = state.geometries.get(id);
     if (!g) throw new HttpError(404, `Geometri bulunamadı: ${id}`);
+    settle(g);
+    return g;
+  };
+  /** like getG, but 409 (Turkish) while the geometry has no mesh yet */
+  const getReadyG = (id: string) => {
+    const g = getG(id);
+    if (g.meta.status === 'failed') throw new HttpError(409, `Geometri işlenemedi, ağ yok: ${g.meta.error ?? 'bilinmeyen hata'}`);
+    if (g.meta.status === 'processing') throw new HttpError(409, 'Geometri hâlâ işleniyor; hazır olunca tekrar deneyin');
     return g;
   };
 
@@ -586,7 +691,14 @@ export function createMockTransport(): Transport {
   );
 
   on('GET', '/geometries', () =>
-    jsonResponse([...state.geometries.values()].map((g) => g.meta).sort((a, b) => b.created_at.localeCompare(a.created_at))),
+    jsonResponse(
+      [...state.geometries.values()]
+        .map((g) => {
+          settle(g);
+          return g.meta;
+        })
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    ),
   );
   on('GET', '/geometries/shapes', () => jsonResponse(SHAPES));
   on('POST', '/geometries/generate', async (_m, _u, init) => {
@@ -632,14 +744,29 @@ export function createMockTransport(): Transport {
       if (!(edge > 0) || !Number.isFinite(edge)) {
         throw new HttpError(422, 'STEP/IGES için metre cinsinden pozitif bir hedef kenar uzunluğu girin');
       }
-      let cube: RawMesh;
-      try {
-        cube = generateShape('cube', { side: 2 * scale }, edge);
-      } catch (e) {
-        throw new HttpError(422, (e as Error).message);
-      }
-      const meta = addGeometry(state, cube, String(form.get('name') || file.name.replace(/\.[^.]+$/, '')), 'uploaded', undefined, {});
-      Object.assign(meta, { filename: file.name, scale, edge_length_m: edge, cad_report: mockCadReport(file.name, scale, meta) });
+      const makeCube = (e: number, sc: number): RawMesh => {
+        try {
+          return generateShape('cube', { side: 2 * sc }, e);
+        } catch (err) {
+          throw new HttpError(422, (err as Error).message);
+        }
+      };
+      makeCube(edge, scale); // validate the size now (422), build again when "processing" ends
+      const meta = addPendingGeometry(
+        state,
+        { name: String(form.get('name') || file.name.replace(/\.[^.]+$/, '')), source: 'uploaded', params: {}, filename: file.name, scale, edge_length_m: edge },
+        {
+          start: Date.now(),
+          duration: MOCK_CAD_SECONDS * 1000,
+          cad: true,
+          finish: () => {
+            const mesh = makeCube(edge, scale);
+            const g = state.geometries.get(meta.id)!.meta;
+            Object.assign(g, meshStats(mesh));
+            return { mesh, extra: { cad_report: mockCadReport(file.name, scale, g) } };
+          },
+        },
+      );
       return jsonResponse(meta);
     }
     let raw: RawMesh;
@@ -652,8 +779,44 @@ export function createMockTransport(): Transport {
     }
     return jsonResponse(addGeometry(state, raw, String(form.get('name') || file.name), 'uploaded', undefined, { filename: file.name, scale }));
   });
+  on('POST', '/geometries/([^/]+)/remesh', async (m, _u, init) => {
+    const rec = getG(m[1]);
+    const meta = rec.meta;
+    if (meta.status === 'processing') throw new HttpError(409, 'Geometri hâlâ işleniyor; bitince yeniden ağ örebilirsiniz');
+    const req = JSON.parse(String(init?.body)) as RemeshRequest & { edge_length_m?: number; frequency_hz?: number; elements_per_wavelength?: number };
+    const byFreq = req.edge_length_m === undefined;
+    const edge = req.edge_length_m ?? (req.frequency_hz ? SPEED_OF_LIGHT / req.frequency_hz / (req.elements_per_wavelength ?? 10) : NaN);
+    if (!(edge > 0) || !Number.isFinite(edge)) throw new HttpError(422, 'edge_length_m veya frequency_hz verilmeli');
+    const isCad = !!meta.cad_report || isCadFile(meta.filename);
+    const isGenerated = meta.source === 'generated' && !!meta.shape;
+    if (!isCad && !isGenerated) throw new HttpError(422, 'Yalnızca CAD (STEP/IGES) ve üretilmiş geometriler yeniden ağlanabilir; düz ağ dosyası için dosyayı yeniden yükleyin');
+    const freq = byFreq ? { mesh_frequency_hz: req.frequency_hz ?? null, elements_per_wavelength: req.elements_per_wavelength ?? 10 } : { mesh_frequency_hz: null, elements_per_wavelength: null };
+    const build = (): RawMesh => {
+      try {
+        return isCad ? generateShape('cube', { side: 2 * (meta.scale ?? 1) }, edge) : generateShape(meta.shape!, meta.params as Record<string, number>, edge);
+      } catch (err) {
+        throw new Error((err as Error).message);
+      }
+    };
+    rec.pending = {
+      start: Date.now(),
+      duration: (isCad ? MOCK_REMESH_SECONDS : MOCK_REMESH_SECONDS / 2) * 1000,
+      cad: isCad,
+      finish: () => {
+        const mesh = build();
+        const extra: Partial<Geometry> = { ...freq, ...(isCad ? { edge_length_m: edge } : {}) };
+        if (isCad) {
+          const g = { ...meta, ...meshStats(mesh) } as Geometry;
+          extra.cad_report = mockCadReport(meta.filename ?? 'model.step', meta.scale ?? 1, g, true);
+        }
+        return { mesh, extra };
+      },
+    };
+    settle(rec);
+    return jsonResponse(rec.meta);
+  });
   on('GET', '/geometries/([^/]+)/mesh\\.bin', (m) => {
-    const { mesh } = getG(m[1]);
+    const { mesh } = getReadyG(m[1]);
     const nv = mesh.vertices.length / 3;
     const nt = mesh.triangles.length / 3;
     const buf = new ArrayBuffer(8 + nv * 12 + nt * 12);
@@ -665,13 +828,13 @@ export function createMockTransport(): Transport {
     return new Response(buf, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
   });
   on('GET', '/geometries/([^/]+)/mesh', (m) => {
-    const { mesh } = getG(m[1]);
+    const { mesh } = getReadyG(m[1]);
     return jsonResponse({ vertices: Array.from(mesh.vertices), triangles: Array.from(mesh.triangles) });
   });
   on('GET', '/geometries/([^/]+)/estimate', (m, u) => {
     const f = Number(u.searchParams.get('frequency_hz'));
     if (!(f > 0)) throw new HttpError(422, 'frequency_hz pozitif olmalı');
-    return jsonResponse(estimateFor(getG(m[1]).meta, f));
+    return jsonResponse(estimateFor(getReadyG(m[1]).meta, f));
   });
   on('GET', '/geometries/([^/]+)', (m) => jsonResponse(getG(m[1]).meta));
   on('DELETE', '/geometries/([^/]+)', (m) => {
@@ -687,7 +850,7 @@ export function createMockTransport(): Transport {
   );
   on('POST', '/jobs', async (_m, _u, init) => {
     const req = JSON.parse(String(init?.body)) as CreateJobRequest;
-    const g = getG(req.geometry_id);
+    const g = getReadyG(req.geometry_id);
     if (!(req.config?.frequency_hz > 0)) throw new HttpError(422, 'frequency_hz pozitif olmalı');
     const cfg = mergeConfig(req.config);
     if (cfg.excitation.polarizations.length === 0) throw new HttpError(422, 'En az bir polarizasyon seçin');
@@ -795,6 +958,16 @@ export function createMockTransport(): Transport {
     return new MockSocket(state, decodeURIComponent(m?.[1] ?? ''));
   };
 
-  return { fetch: mockFetch, createSocket };
+  /** multipart upload with simulated progress ticks */
+  const upload: NonNullable<Transport['upload']> = async (input, form, onProgress) => {
+    const total = (form.get('file') as File | null)?.size ?? 0;
+    for (let i = 1; i <= 4; i++) {
+      await delay(60);
+      onProgress(Math.round((total * i) / 4), total);
+    }
+    return mockFetch(input, { method: 'POST', body: form });
+  };
+
+  return { fetch: mockFetch, createSocket, upload };
 }
 

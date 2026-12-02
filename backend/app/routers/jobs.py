@@ -64,6 +64,7 @@ async def create_job(body: JobCreate, request: Request) -> dict[str, Any]:
     geom = st.store.geometries.get(body.geometry_id)
     if geom is None:
         raise HTTPException(404, f"Geometri bulunamadı: {body.geometry_id}")
+    gs.require_ready(geom)
     cfg = body.config
     check_config(cfg, geom)
     jid = st.store.new_id("j")

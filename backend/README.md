@@ -34,6 +34,11 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
 | `RKA_FRONTEND_DIST` | `frontend/dist` | built SPA directory |
 | `RKA_MAX_UPLOAD_MB` | `500` | upload limit |
 | `RKA_GEN_TIMEOUT` | `600` | geometry generation/inspection time limit (s) |
+| `RKA_CAD_TIMEOUT` | `3600` | background CAD import / re-mesh time limit (s) |
+| `RKA_GEOM_JOBS` | `1` | concurrent background CAD imports / re-meshes (others wait, stage `queued`) |
+| `RKA_MESH_THREADS` | `RKA_THREADS`, else all usable cores | Gmsh meshing threads of the geometry worker |
+| `RKA_CAD_WORKERS` | min(rungs, cores, memory/1.5 GB) | healing-ladder rungs evaluated concurrently (child processes) |
+| `RKA_CAD_RUNG_TIMEOUT` | `300` | a healing rung running longer is killed and recorded as failed (s) |
 | `RKA_HOST`, `RKA_PORT`, `RKA_RELOAD` | `0.0.0.0`, `8000`, `0` | used by `python -m backend` / `run.sh` |
 | `RKA_MOCK_SPEED` | `1` | mock solver speed factor (`0` = no delays; 1 ≈ 0.004 s per iteration) |
 | `RKA_MOCK_FAIL` | – | `mesh` or `solve`: make the mock solver fail |
@@ -50,7 +55,8 @@ backend/
     storage.py            JSON-file persistence + in-memory index
     jobs.py               JobManager: asyncio queue, subprocess supervision, events, cancel, recovery
     geometry_service.py   shape validation, geometry worker call, mesh JSON / mesh.bin encoding
-    geom_worker.py        subprocess that runs gmsh generation / mesh inspection (isolated global state)
+    geom_worker.py        subprocess that runs gmsh generation / CAD import / re-mesh / inspection, streams JSON progress lines
+    geom_jobs.py          GeometryManager: background geometry processing (status/progress in meta.json), slots, restart recovery
     routers/              system, geometries, jobs (+WS), results, reference
   tests/                  pytest + TestClient against the mock solver
 python/rka_py/io/         ResultFile reader, write_result writer, angle-spec helpers
@@ -59,7 +65,7 @@ python/rka_py/io/         ResultFile reader, write_result writer, angle-spec hel
 Storage (`RKA_DATA_DIR`):
 
 ```
-geometries/<g_id>/{mesh.msh | original.<ext>, mesh_cache.npz, meta.json}
+geometries/<g_id>/{mesh.msh | original.<ext>, mesh_cache.npz, healed.brep + healed.json (CAD), meta.json}
 jobs/<j_id>/{job.json, events.jsonl, result.h5, solver.log, meta.json}
 ```
 

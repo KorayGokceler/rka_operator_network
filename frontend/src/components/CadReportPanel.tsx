@@ -30,6 +30,14 @@ export function CadReportPanel({ report }: { report: CadReport }) {
     </span>,
   ]);
   items.push([c.seconds, `${formatNumber(report.seconds, 3)} ${tr.common.seconds}`]);
+  const tm = report.timings;
+  if (tm) {
+    const parts = (['import', 'heal', 'mesh', 'repair'] as const)
+      .filter((k) => typeof tm[k] === 'number')
+      .map((k) => `${tr.geometry.cad.stageNames[k]} ${formatNumber(tm[k]!, 3)}`);
+    if (parts.length) items.push([c.timings, <span key="t" className="mono" data-testid="cad-timings">{parts.join(' · ')} {tr.common.seconds}</span>]);
+  }
+  if (report.from_cache) items.push([c.fromCache, tr.common.yes]);
   return (
     <Panel title={c.title}>
       <div className="stack" style={{ gap: 10 }} data-testid="cad-report">

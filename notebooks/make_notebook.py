@@ -369,7 +369,7 @@ print(f"ölçek = {SCALE:.5f}, λ = {lam*1e3:.1f} mm, hedef kenar = {edge*1e3:.2
 with open(IGS, "rb") as fh:
     r = requests.post(API + "/geometries/upload", files={"file": (os.path.basename(IGS), fh)},
                       data={"scale": str(SCALE), "edge_length_m": str(edge),
-                            "name": f"PRIME kapalı kanal ({FREQ_GHZ} GHz ağı)"}, timeout=900)
+                            "name": f"PRIME kapalı kanal ({FREQ_GHZ} GHz ağı)", "wait": "true"}, timeout=1800)
 r.raise_for_status(); PRIME_GEO = r.json()
 print(f"geometri {PRIME_GEO['id']}: {PRIME_GEO['n_triangles']} üçgen, N = {PRIME_GEO['n_edges']}, "
       f"kapalı = {PRIME_GEO['closed']}")

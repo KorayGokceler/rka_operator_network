@@ -6,6 +6,7 @@ from typing import Union
 
 from fastapi import Request, WebSocket
 
+from .geom_jobs import GeometryManager
 from .jobs import JobManager
 from .settings import Settings
 from .storage import Store
@@ -16,6 +17,7 @@ class AppState:
     settings: Settings
     store: Store
     manager: JobManager
+    geoms: GeometryManager
 
 
 def get_state(conn: Union[Request, WebSocket]) -> AppState:

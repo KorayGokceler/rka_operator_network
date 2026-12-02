@@ -41,7 +41,9 @@ class Settings:
     cors_origins: list[str] = field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
     frontend_dist: Optional[Path] = None
     max_upload_bytes: int = 500 * 1024 * 1024
-    gen_timeout_s: float = 600.0
+    gen_timeout_s: float = 600.0              # shape generation / mesh inspection worker timeout
+    cad_timeout_s: float = 3600.0             # background CAD import / re-mesh worker timeout
+    geom_jobs: int = 1                        # concurrent heavy geometry jobs (CAD import / re-mesh)
     version: str = "0.1.0"
 
     @property
@@ -76,6 +78,8 @@ class Settings:
             frontend_dist=dist if dist.is_dir() else None,
             max_upload_bytes=int(float(env.get("RKA_MAX_UPLOAD_MB", "500")) * 1024 * 1024),
             gen_timeout_s=float(env.get("RKA_GEN_TIMEOUT", "600")),
+            cad_timeout_s=float(env.get("RKA_CAD_TIMEOUT", "3600")),
+            geom_jobs=max(1, int(env.get("RKA_GEOM_JOBS", "1"))),
         )
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]

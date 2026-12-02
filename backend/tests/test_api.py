@@ -17,7 +17,7 @@ from backend.app.main import create_app
 from rka_py.analytic import mie_pec_bistatic, mie_pec_monostatic
 from rka_py.io import ResultFile
 
-from .conftest import MONO_CFG, TERMINAL, make_settings, wait_for
+from .conftest import MONO_CFG, TERMINAL, make_settings, wait_for, wait_geometry
 
 
 def collect_events(client: TestClient, job_id: str) -> list[dict]:
@@ -545,11 +545,15 @@ def test_step_upload(client, tmp_path):
     assert client.post("/api/geometries/upload", files=files).status_code == 422
     r = client.post("/api/geometries/upload", files=files, data={"edge_length_m": "0.005"})
     assert r.status_code == 200, r.text
-    g = r.json()
+    assert r.json()["status"] in ("processing", "ready")      # the upload does not wait for the import
+    g = wait_geometry(client, r.json()["id"])
+    assert g["status"] == "ready", g
     assert g["closed"] and g["edge_length_m"] == 0.005
     assert g["bbox_max"] == pytest.approx([0.02, 0.03, 0.04])
     rep = g["cad_report"]
     assert rep["format"] == "STEP" and rep["closed"] is True and rep["n_filled_holes"] == 0
+    assert {"import", "heal", "mesh", "repair", "write", "stats", "total", "threads"} <= set(rep["timings"])
+    assert rep["from_cache"] is False
     assert isinstance(rep["warnings"], list) and isinstance(rep["attempts"], list)
     assert client.get(f"/api/geometries/{g['id']}").json()["cad_report"] == rep
     preview = client.get(f"/api/geometries/{g['id']}/mesh").json()
@@ -581,7 +585,8 @@ def test_iges_upload(client, tmp_path, ext):
     assert r.status_code == 422 and "kenar" in r.json()["detail"]
     r = client.post("/api/geometries/upload", files={"file": (f"block{ext}", data)}, data={"edge_length_m": "0.01"})
     assert r.status_code == 200, r.text
-    g = r.json()
+    g = wait_geometry(client, r.json()["id"])
+    assert g["status"] == "ready", g
     assert g["closed"] and g["filename"] == f"block{ext}"
     assert g["bbox_max"] == pytest.approx([0.02, 0.03, 0.04], abs=1e-6)
     assert g["cad_report"]["format"] == "IGES" and g["cad_report"]["closed"] is True
@@ -592,7 +597,8 @@ def test_cad_upload_scale_and_report(client, tmp_path):
     r = client.post("/api/geometries/upload", files={"file": ("model.step", data)},
                     data={"edge_length_m": "0.05", "scale": "10"})
     assert r.status_code == 200, r.text
-    g = r.json()
+    g = wait_geometry(client, r.json()["id"])
+    assert g["status"] == "ready", g
     assert g["scale"] == 10.0 and g["closed"]
     assert g["bbox_max"] == pytest.approx([0.2, 0.3, 0.4], abs=1e-6)
     rep = g["cad_report"]
@@ -611,7 +617,18 @@ def test_cad_upload_scale_and_report(client, tmp_path):
 
 
 def test_invalid_step(client):
+    """A CAD file that cannot be imported fails in the background: status "failed" with the reason."""
     r = client.post("/api/geometries/upload", files={"file": ("bad.step", b"invalid")},
                     data={"edge_length_m": "0.01"})
-    assert r.status_code == 422, r.text
+    assert r.status_code == 200, r.text
+    g = wait_geometry(client, r.json()["id"])
+    assert g["status"] == "failed" and "işlenemedi" in g["error"] and g["progress"]["stage"] == "failed"
+    assert g["n_triangles"] == 0
+    assert [x["status"] for x in client.get("/api/geometries").json()] == ["failed"]
+    # failed geometries have no mesh: mesh endpoints and jobs answer 409
+    for path in ("mesh", "mesh.bin"):
+        assert client.get(f"/api/geometries/{g['id']}/{path}").status_code == 409
+    r = client.post("/api/jobs", json={"geometry_id": g["id"], "config": MONO_CFG})
+    assert r.status_code == 409 and "işlenemedi" in r.json()["detail"]
+    assert client.delete(f"/api/geometries/{g['id']}").json()["deleted"] is True
     assert client.get("/api/geometries").json() == []

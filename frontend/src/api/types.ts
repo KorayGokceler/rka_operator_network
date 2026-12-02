@@ -10,6 +10,32 @@ export interface CadHole {
   perimeter_m: number;
 }
 
+export type GeometryStatus = 'processing' | 'ready' | 'failed';
+
+/** Background processing progress of a geometry (CAD import / re-mesh, mesh inspection). */
+export interface GeometryProgress {
+  /** queued | import | heal | mesh | repair | stats | done | failed */
+  stage: string;
+  message: string;
+  /** overall progress in [0, 1] */
+  fraction: number;
+  /** healing attempt k of n (stage "heal") */
+  attempt?: number | null;
+  n_attempts?: number | null;
+}
+
+/** Wall-clock seconds per stage of a CAD import / re-mesh. */
+export interface CadTimings {
+  threads?: number;
+  import?: number;
+  heal?: number;
+  mesh?: number;
+  repair?: number;
+  write?: number;
+  stats?: number;
+  total?: number;
+}
+
 export interface CadAttempt {
   /** healing tolerance in mm (null: plain import without healing) */
   tol_mm: number | null;
@@ -46,7 +72,22 @@ export interface CadReport {
   fused_solids: number;
   seconds: number;
   warnings: string[];
+  /** per-stage timings (newer backends) */
+  timings?: CadTimings;
+  /** true when the cached healed shape was re-meshed (no healing ladder) */
+  from_cache?: boolean;
 }
+
+/** POST /geometries/{id}/remesh body: edge length OR frequency + elements per wavelength. */
+export type RemeshRequest = (
+  | { edge_length_m: number }
+  | { frequency_hz: number; elements_per_wavelength: number }
+) & {
+  /** CAD: ignore the cached healed shape and run the healing ladder again */
+  reheal?: boolean;
+  heal?: boolean;
+  scale?: number;
+};
 
 export interface Geometry {
   id: string;
@@ -76,6 +117,11 @@ export interface Geometry {
   filename?: string;
   /** STEP/IGES import report; null/absent for other geometries */
   cad_report?: CadReport | null;
+  /** background processing state; absent on old backends (= ready). While processing the mesh stats are 0. */
+  status?: GeometryStatus;
+  progress?: GeometryProgress | null;
+  /** Turkish failure reason when status is "failed" */
+  error?: string | null;
 }
 
 export interface ShapeParamDef {

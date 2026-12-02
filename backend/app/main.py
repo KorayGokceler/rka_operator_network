@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .geom_jobs import GeometryManager
 from .jobs import JobManager
 from .routers import geometries, jobs, reference, results, system
 from .settings import Settings
@@ -47,18 +48,21 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or Settings.from_env()
     store = Store(settings.data_dir)
     manager = JobManager(settings, store)
+    geoms = GeometryManager(settings, store)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await geoms.start()
         await manager.start()
         log.info("RKA backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
         try:
             yield
         finally:
             await manager.stop()
+            await geoms.stop()
 
     app = FastAPI(title="RKA RCS Backend", version=settings.version, lifespan=lifespan)
-    app.state.rka = AppState(settings=settings, store=store, manager=manager)
+    app.state.rka = AppState(settings=settings, store=store, manager=manager, geoms=geoms)
 
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])

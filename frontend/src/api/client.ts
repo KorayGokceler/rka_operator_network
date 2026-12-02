@@ -16,6 +16,7 @@ import type {
   MieBistatic,
   MieMonostatic,
   RcsPol,
+  RemeshRequest,
   RcsResponse,
   ShapeDef,
   SolverEvent,
@@ -42,14 +43,35 @@ export interface SocketLike {
   close(): void;
 }
 
+export type UploadProgressCb = (loaded: number, total: number) => void;
+
 export interface Transport {
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   createSocket: (url: string) => SocketLike;
+  /** multipart POST with upload progress (fetch cannot report it); optional, falls back to `fetch` */
+  upload?: (input: string, form: FormData, onProgress: UploadProgressCb) => Promise<Response>;
+}
+
+/** XMLHttpRequest based upload: the only way to observe upload progress in browsers. */
+function xhrUpload(input: string, form: FormData, onProgress: UploadProgressCb): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', input);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) onProgress(ev.loaded, ev.total);
+    };
+    xhr.onload = () => resolve(new Response(xhr.responseText, { status: xhr.status, statusText: xhr.statusText }));
+    xhr.onerror = () => reject(new Error('ağ hatası'));
+    xhr.onabort = () => reject(new Error('yükleme iptal edildi'));
+    xhr.ontimeout = () => reject(new Error('zaman aşımı'));
+    xhr.send(form);
+  });
 }
 
 const defaultTransport: Transport = {
   fetch: (input, init) => window.fetch(input, init),
   createSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+  upload: xhrUpload,
 };
 
 let transport: Transport = defaultTransport;
@@ -137,14 +159,39 @@ export const getGeometry = (id: string) => json<Geometry>(`/geometries/${enc(id)
 export const generateGeometry = (req: GenerateGeometryRequest) =>
   json<Geometry>('/geometries/generate', jsonBody('POST', req));
 
-export function uploadGeometry(file: File, scale: number, name?: string, edgeLength?: number): Promise<Geometry> {
+/**
+ * Uploads a mesh / CAD file. The backend answers as soon as the file is stored: the geometry comes back
+ * with `status: "processing"` (CAD import, healing and meshing continue in the background; poll
+ * `getGeometry` / `listGeometries`). `onProgress` reports the bytes sent to the server.
+ */
+export async function uploadGeometry(
+  file: File,
+  scale: number,
+  name?: string,
+  edgeLength?: number,
+  onProgress?: UploadProgressCb,
+): Promise<Geometry> {
   const form = new FormData();
   form.append('file', file);
   if (edgeLength !== undefined) form.append('edge_length_m', String(edgeLength));
   form.append('scale', String(scale));
   if (name) form.append('name', name);
+  if (onProgress && transport.upload) {
+    let res: Response;
+    try {
+      res = await transport.upload(apiUrl('/geometries/upload'), form, onProgress);
+    } catch (e) {
+      throw new ApiError(0, `Sunucuya ulaşılamadı: ${(e as Error).message}`);
+    }
+    if (!res.ok) throw await parseError(res);
+    return (await res.json()) as Geometry;
+  }
   return json<Geometry>('/geometries/upload', { method: 'POST', body: form });
 }
+
+/** Re-mesh a CAD / generated geometry at a new size (no re-upload); returns immediately with status "processing". */
+export const remeshGeometry = (id: string, req: RemeshRequest) =>
+  json<Geometry>(`/geometries/${enc(id)}/remesh`, jsonBody('POST', req));
 
 export async function deleteGeometry(id: string): Promise<void> {
   await request(`/geometries/${enc(id)}`, { method: 'DELETE' });

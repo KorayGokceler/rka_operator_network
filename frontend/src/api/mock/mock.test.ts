@@ -238,7 +238,15 @@ describe('mock CAD upload', () => {
     const t = createMockTransport();
     const r = await upload(t, 'wing.IGS', { edge_length_m: '0.5', scale: '2' });
     expect(r.status).toBe(200);
-    const g = (await r.json()) as import('../types').Geometry;
+    const first = (await r.json()) as import('../types').Geometry;
+    // the upload answers at once; import / healing / meshing "run" in the background
+    expect(first.status).toBe('processing');
+    expect(first.cad_report ?? null).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    const p2 = t.fetch(`/api/geometries/${first.id}`);
+    await vi.advanceTimersByTimeAsync(100);
+    const g = (await (await p2).json()) as import('../types').Geometry;
+    expect(g.status).toBe('ready');
     expect(g.cad_report?.format).toBe('IGES');
     expect(g.cad_report?.scale).toBe(2);
     expect(g.closed).toBe(true);
@@ -248,5 +256,65 @@ describe('mock CAD upload', () => {
     const t = createMockTransport();
     expect((await upload(t, 'a.step', {})).status).toBe(422);
     expect((await upload(t, 'a.stp', { edge_length_m: '0.5', scale: '0' })).status).toBe(422);
+  });
+});
+
+describe('mock async geometry processing', () => {
+  const cadForm = (name = 'duct.igs') => {
+    const form = new FormData();
+    form.append('file', new File(['x'], name));
+    form.append('edge_length_m', '0.5');
+    form.append('scale', '1');
+    return form;
+  };
+  const call = async (t: ReturnType<typeof createMockTransport>, path: string, init?: RequestInit, ms = 500) => {
+    const p = t.fetch(path, init);
+    await vi.advanceTimersByTimeAsync(ms);
+    return p;
+  };
+
+  it('CAD upload returns at once as processing, then becomes ready; mesh endpoints answer 409 meanwhile', async () => {
+    const t = createMockTransport();
+    const res = await call(t, '/api/geometries/upload', { method: 'POST', body: cadForm() });
+    const g = (await res.json()) as { id: string; status: string; progress: { stage: string } };
+    expect(res.status).toBe(200);
+    expect(g.status).toBe('processing');
+    const mesh = await call(t, `/api/geometries/${g.id}/mesh.bin`);
+    expect(mesh.status).toBe(409);
+    expect(((await mesh.json()) as { detail: string }).detail).toMatch(/işleniyor/);
+    const job = await call(t, '/api/jobs', { method: 'POST', body: JSON.stringify({ geometry_id: g.id, config: { frequency_hz: 3e8 } }) });
+    expect(job.status).toBe(409);
+    await vi.advanceTimersByTimeAsync(1500);
+    const mid = (await (await call(t, `/api/geometries/${g.id}`)).json()) as { status: string; progress: { fraction: number } };
+    expect(mid.status).toBe('processing');
+    expect(mid.progress.fraction).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    const done = (await (await call(t, `/api/geometries/${g.id}`)).json()) as { status: string; n_triangles: number; cad_report: { from_cache: boolean } };
+    expect(done.status).toBe('ready');
+    expect(done.n_triangles).toBeGreaterThan(0);
+    expect(done.cad_report.from_cache).toBe(false);
+    expect((await call(t, `/api/geometries/${g.id}/mesh.bin`)).status).toBe(200);
+  });
+
+  it('remesh re-processes a CAD geometry (from the cache) and 422s for plain meshes', async () => {
+    const t = createMockTransport();
+    const up = (await (await call(t, '/api/geometries/upload', { method: 'POST', body: cadForm('a.step') })).json()) as { id: string };
+    await vi.advanceTimersByTimeAsync(5000);
+    const busy = await call(t, `/api/geometries/${up.id}/remesh`, { method: 'POST', body: JSON.stringify({ edge_length_m: 0.25 }) });
+    expect(busy.status).toBe(200);
+    expect(((await busy.json()) as { status: string }).status).toBe('processing');
+    const again = await call(t, `/api/geometries/${up.id}/remesh`, { method: 'POST', body: JSON.stringify({ edge_length_m: 0.25 }) });
+    expect(again.status).toBe(409);
+    await vi.advanceTimersByTimeAsync(4000);
+    const done = (await (await call(t, `/api/geometries/${up.id}`)).json()) as { status: string; edge_length_m: number; cad_report: { from_cache: boolean } };
+    expect(done).toMatchObject({ status: 'ready', edge_length_m: 0.25 });
+    expect(done.cad_report.from_cache).toBe(true);
+    // a generated sphere can be re-meshed by frequency; a bad body is rejected
+    const geoms = (await (await call(t, '/api/geometries')).json()) as { id: string; source: string; shape?: string }[];
+    const sphere = geoms.find((g) => g.shape === 'sphere')!;
+    const r = await call(t, `/api/geometries/${sphere.id}/remesh`, { method: 'POST', body: JSON.stringify({ frequency_hz: 3e8, elements_per_wavelength: 10 }) });
+    expect(((await r.json()) as { status: string }).status).toBe('processing');
+    const bad = await call(t, `/api/geometries/${up.id}/remesh`, { method: 'POST', body: JSON.stringify({}) });
+    expect(bad.status).toBe(422);
   });
 });

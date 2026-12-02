@@ -15,9 +15,12 @@ from rka_py.geometry import (  # noqa: E402
     import_cad,
     load_mesh,
     mesh_stats,
+    mesh_threads,
+    remesh_cad,
     repair_mesh,
     signed_volume,
 )
+from rka_py.geometry import cad as cadmod  # noqa: E402
 
 PYTHON_DIR = str(Path(__file__).resolve().parents[1])
 AUSTIN = Path("/tmp/claude-0/-home-user-rka-operator-network/c47570cc-716b-5ff4-ae7b-2bda5f4c0316/"
@@ -201,11 +204,170 @@ def test_repair_welds_duplicate_vertices(tmp_path):
     assert mesh_stats(v3, t3)["closed"] and v3.shape[0] == v.shape[0]
 
 
+def _gapped_box(path: Path, size: float = 1000.0, gap: float = 0.05) -> Path:
+    """Box (mm) of six unsewn faces; the top face is lifted by ``gap`` mm: open until sewn at >= ~0.05 mm."""
+    gmsh.initialize([], readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        occ = gmsh.model.occ
+        v = [(0, 0, 0), (size, 0, 0), (size, size, 0), (0, size, 0),
+             (0, 0, size), (size, 0, size), (size, size, size), (0, size, size)]
+        faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+        for k, f in enumerate(faces):
+            dz = gap if k == 1 else 0.0
+            pts = [occ.addPoint(v[i][0], v[i][1], v[i][2] + dz) for i in f]
+            ls = [occ.addLine(pts[i], pts[(i + 1) % 4]) for i in range(4)]
+            occ.addPlaneSurface([occ.addCurveLoop(ls)])
+        occ.synchronize()
+        gmsh.write(str(path))
+    finally:
+        gmsh.finalize()
+    return path
+
+
+def _verdict(rep):
+    return (rep["tolerance_mm"], rep["closed"], rep["n_filled_holes"], rep["n_remaining_holes"],
+            rep["remaining_boundary_edges"], rep["non_manifold_edges"])
+
+
+def test_coarse_probe_ladder_picks_the_same_rung_as_the_full_ladder(tmp_path):
+    f = _gapped_box(tmp_path / "gap.igs")
+    v, t, rep = import_cad(str(f), 0.03)                      # coarse probe ladder (default)
+    v2, t2, rep2 = import_cad(str(f), 0.03, probe_divisions=1e9)   # every rung meshed at the requested edge
+    assert rep["probe_edge_m"] > 0.03 * 2 and rep2["probe_edge_m"] == pytest.approx(0.03)
+    assert rep["tolerance_mm"] == pytest.approx(0.0866, rel=1e-2) and rep["closed"]
+    assert _verdict(rep) == _verdict(rep2)
+    # the ladder judged the same rungs: plain import + 4 healing tolerances, the last one closes
+    assert [a["tol_mm"] for a in rep["attempts"]] == [a["tol_mm"] for a in rep2["attempts"]]
+    assert [a["closed"] for a in rep["attempts"]] == [False, False, False, False, True]
+    # the final mesh is the fine one (requested edge), not the coarse probe
+    assert mesh_stats(v, t)["closed"] and len(t) > 3 * rep["attempts"][-1]["n_triangles"]   # attempts: coarse mesh
+    assert abs(len(t) - len(t2)) <= 0.05 * len(t2)
+    assert rep["algorithm"] == cadmod.DEFAULT_ALGORITHM and rep["from_cache"] is False
+    assert {"import", "heal", "mesh", "repair", "total", "threads"} <= set(rep["timings"])
+
+
+def test_open_surface_verdict_is_independent_of_the_probe_size(tmp_path):
+    def build(occ):
+        occ.addBox(0, 0, 0, 100, 100, 100)
+        occ.remove([(3, 1)], recursive=False)
+        occ.remove([(2, 6)], recursive=False)
+    f = _write(tmp_path / "open.igs", build)
+    _, _, a = import_cad(str(f), 0.02)
+    _, _, b = import_cad(str(f), 0.02, probe_divisions=1e9)
+    assert _verdict(a) == _verdict(b) and not a["closed"]
+
+
+def test_healed_cache_remesh_skips_the_ladder(tmp_path):
+    f = _gapped_box(tmp_path / "gap.igs")
+    healed = tmp_path / "cache" / "healed.brep"
+    v, t, rep = import_cad(str(f), 0.3, healed_path=str(healed))
+    assert healed.is_file() and healed.with_suffix(".json").is_file()
+    v2, t2, rep2 = remesh_cad(str(healed), 0.05)
+    assert rep2["from_cache"] is True and rep2["timings"]["heal"] == 0.0 and rep2["timings"]["import"] == 0.0
+    assert rep2["tolerance_mm"] == rep["tolerance_mm"] and rep2["attempts"] == rep["attempts"]
+    assert rep2["closed"] and mesh_stats(v2, t2)["closed"] and check_orientation(v2, t2)["outward"] is True
+    assert len(t2) > 3 * len(t)
+    # the same as importing from scratch at that size
+    v3, t3, rep3 = import_cad(str(f), 0.05)
+    assert _verdict(rep2) == _verdict(rep3) and abs(len(t2) - len(t3)) <= 0.05 * len(t3)
+    assert _extent(v2) == pytest.approx(_extent(v3), abs=1e-6)
+    assert mesh_stats(v2, t2)["max_edge_m"] == pytest.approx(mesh_stats(v3, t3)["max_edge_m"], rel=0.1)
+    # scale is applied after the cache, so remeshing can rescale
+    v4, _, rep4 = remesh_cad(str(healed), 0.5, scale=0.1)
+    assert _extent(v4) == pytest.approx(0.1 * _extent(v2), rel=1e-6) and rep4["scale"] == 0.1
+    with pytest.raises(ValueError):
+        remesh_cad(str(healed), -1.0)
+
+
+def test_healed_cache_of_solid_model(tmp_path):
+    f = _write(tmp_path / "two.step", lambda occ: (occ.addBox(0, 0, 0, 100, 100, 100), occ.addBox(50, 0, 0, 100, 100, 100)))
+    healed = tmp_path / "h.brep"
+    v, t, rep = import_cad(str(f), 0.04, healed_path=str(healed))
+    v2, t2, rep2 = remesh_cad(str(healed), 0.03)
+    assert rep["fused_solids"] == 2 and rep2["fused_solids"] == 2   # notes survive the cache
+    assert signed_volume(v2, t2) == pytest.approx(0.15 * 0.1 * 0.1, rel=1e-9) and rep2["closed"]
+
+
+def test_progress_callback_reports_stages(tmp_path):
+    f = _gapped_box(tmp_path / "gap.igs")
+    calls = []
+    import_cad(str(f), 0.03, progress=lambda stage, msg, frac, attempt=None, n_attempts=None:
+               calls.append((stage, msg, frac, attempt, n_attempts)))
+    stages = [c[0] for c in calls]
+    assert stages[0] == "import" and stages[-1] == "stats"
+    assert {"import", "heal", "mesh", "repair", "stats"} <= set(stages)
+    fr = [c[2] for c in calls]
+    assert fr == sorted(fr) and 0.0 <= fr[0] and fr[-1] <= 1.0          # monotone
+    heal = [c for c in calls if c[0] == "heal"]
+    assert all(c[4] == 6 for c in heal) and max(c[3] for c in heal) >= 5   # plain + 5 tolerances
+
+
+def test_parallel_ladder_matches_the_serial_ladder(tmp_path, monkeypatch):
+    f = _gapped_box(tmp_path / "gap.igs")
+    monkeypatch.setattr(cadmod, "PARALLEL_MIN_BREP_BYTES", 0)
+    monkeypatch.setenv("RKA_CAD_WORKERS", "1")
+    _, _, serial = import_cad(str(f), 0.03)
+    monkeypatch.setenv("RKA_CAD_WORKERS", "4")
+    _, _, par = import_cad(str(f), 0.03)
+    assert _verdict(serial) == _verdict(par)
+    assert [(a["tol_mm"], a["closed"]) for a in serial["attempts"]] == [(a["tol_mm"], a["closed"]) for a in par["attempts"]]
+
+
+def test_hanging_rungs_are_killed(tmp_path, monkeypatch):
+    """Big models run every rung in a child process with a timeout (Gmsh's mesher can hang)."""
+    f = _gapped_box(tmp_path / "gap.igs")
+    monkeypatch.setattr(cadmod, "PARALLEL_MIN_BREP_BYTES", 0)
+    monkeypatch.setenv("RKA_CAD_RUNG_TIMEOUT", "0.001")
+    t0 = __import__("time").time()
+    with pytest.raises(ValueError, match="zaman aşımı"):
+        import_cad(str(f), 0.03)
+    assert __import__("time").time() - t0 < 60
+
+
+def test_thread_and_worker_settings(monkeypatch):
+    import os
+    monkeypatch.delenv("RKA_MESH_THREADS", raising=False)
+    monkeypatch.delenv("RKA_THREADS", raising=False)
+    monkeypatch.delenv("RKA_CAD_WORKERS", raising=False)
+    assert mesh_threads() == len(os.sched_getaffinity(0))      # all usable cores by default, no hard cap
+    monkeypatch.setenv("RKA_THREADS", "3")
+    assert mesh_threads() == 3
+    monkeypatch.setenv("RKA_MESH_THREADS", "7")
+    assert mesh_threads() == 7
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _pid: set(range(16)))
+    monkeypatch.delenv("RKA_MESH_THREADS")
+    monkeypatch.delenv("RKA_THREADS")
+    assert mesh_threads() == 16
+    monkeypatch.setattr(cadmod, "_available_memory_bytes", lambda: None)
+    assert cadmod.ladder_workers(5) == 5 and cadmod.ladder_workers(20) == 16     # scales beyond 4
+    monkeypatch.setattr(cadmod, "_available_memory_bytes", lambda: int(2.0e9))
+    assert cadmod.ladder_workers(5) == 1                                        # memory bound
+    monkeypatch.setenv("RKA_CAD_WORKERS", "3")
+    assert cadmod.ladder_workers(5) == 3
+
+
+@pytest.mark.parametrize("alg", [1, 5, 6])
+def test_mesh_algorithms_produce_closed_meshes(tmp_path, alg):
+    f = _write(tmp_path / "b.step", lambda occ: occ.addBox(0, 0, 0, 100, 60, 40))
+    v, t, rep = import_cad(str(f), 0.02, algorithm=alg)
+    assert rep["closed"] and rep["algorithm"] == alg and mesh_stats(v, t)["max_edge_m"] <= 0.025
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(not AUSTIN.is_file(), reason="Austin PRIME IGES test file not available")
-def test_austin_prime_iges():
-    v, t, rep = import_cad(str(AUSTIN), 0.35)
+def test_austin_prime_iges(tmp_path):
+    healed = tmp_path / "healed.brep"
+    v, t, rep = import_cad(str(AUSTIN), 0.35, healed_path=str(healed))
     assert rep["closed"] and mesh_stats(v, t)["closed"]
     assert _extent(v) == pytest.approx([15.06, 14.80, 3.13], abs=0.02)
     assert check_orientation(v, t)["outward"] is True
     assert rep["n_remaining_holes"] == 0 and rep["seconds"] < 300
+    assert rep["tolerance_mm"] == pytest.approx(1.067, rel=0.01) and len(t) == pytest.approx(12990, rel=0.02)  # = the old all-fine ladder (tol 1.067 mm, 12990 tri)
+    # re-mesh from the cached healed shape at half the edge: no ladder, no import
+    t0 = rep["seconds"]
+    v2, t2, rep2 = remesh_cad(str(healed), 0.175)
+    assert rep2["from_cache"] and rep2["timings"]["heal"] == 0.0 and rep2["tolerance_mm"] == rep["tolerance_mm"]
+    assert rep2["seconds"] < max(15.0, 0.5 * t0) and len(t2) > 2 * len(t)
+    # (whether the cached tolerance still closes the surface at the finer size depends on the hole-fill
+    # limit; the backend worker falls back to the full ladder when it does not)

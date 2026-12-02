@@ -18,6 +18,7 @@ import {
 } from '../lib/jobForm';
 import { countAngleSpec, incidenceAngles, observationAngles } from '../lib/angles';
 import { formatFrequency, formatInt } from '../lib/format';
+import { isFailed, isProcessing, isReady } from '../lib/geometry';
 import type { Polarization } from '../api/types';
 
 export default function JobSetupPage() {
@@ -42,8 +43,10 @@ export default function JobSetupPage() {
   useEffect(() => {
     if (!geoms.data?.length) return;
     if (!form.geometryId || !geoms.data.some((g) => g.id === form.geometryId)) {
-      const gid = geoms.data[0].id;
-      setForm((f) => ({ ...f, geometryId: gid, frequencyHz: geometryFrequency(usePrefs.getState(), gid, geoms.data?.[0]) }));
+      // prefer a geometry that is ready (processing / failed ones cannot be analysed)
+      const first = geoms.data.find(isReady) ?? geoms.data[0];
+      const gid = first.id;
+      setForm((f) => ({ ...f, geometryId: gid, frequencyHz: geometryFrequency(usePrefs.getState(), gid, first) }));
     }
   }, [geoms.data, form.geometryId]);
 
@@ -55,7 +58,8 @@ export default function JobSetupPage() {
     if (freqTouched.current || !geometryMeshFreq || geometryMeshFreq <= 0) return;
     setForm((f) => (f.frequencyHz === geometryMeshFreq ? f : { ...f, frequencyHz: geometryMeshFreq }));
   }, [geometry?.id, geometryMeshFreq]);
-  const mesh = useMesh(geometry?.id);
+  const geometryReady = geometry ? isReady(geometry) : true;
+  const mesh = useMesh(geometry?.id, geometryReady);
   const bounds = useMemo(
     () => (mesh.data ? computeBounds(mesh.data.vertices) : geometry ? boundsFrom(geometry.bbox_min, geometry.bbox_max) : boundsFrom([-1, -1, -1], [1, 1, 1])),
     [mesh.data, geometry],
@@ -77,7 +81,7 @@ export default function JobSetupPage() {
   const safeIdx = Math.min(previewIdx, Math.max(0, incidences.length - 1));
   const effPol: Polarization = pols.includes(previewPol) ? previewPol : (pols[0] ?? 'theta');
 
-  const canSubmit = !hasErrors(errors) && !!config && !create.isPending;
+  const canSubmit = !hasErrors(errors) && !!config && !create.isPending && geometryReady;
   const submit = () => {
     if (!config || !form.geometryId) return;
     create.mutate(
@@ -146,12 +150,24 @@ export default function JobSetupPage() {
                   }}
                 >
                   {geoms.data?.map((g) => (
-                    <option key={g.id} value={g.id}>
+                    <option
+                      key={g.id}
+                      value={g.id}
+                      disabled={!isReady(g)}
+                      title={isReady(g) ? undefined : tr.setup.notReadyHint}
+                    >
                       {g.name}
+                      {isProcessing(g) ? ` — ${tr.geometry.processing}` : isFailed(g) ? ` — ${tr.geometry.failed}` : ''}
                     </option>
                   ))}
                 </select>
               </Field>
+              {!geometryReady && (
+                <div className="alert" role="status" data-testid="geometry-not-ready" style={{ gridColumn: '1 / -1' }}>
+                  <span>⏳</span>
+                  <span>{tr.setup.notReady}</span>
+                </div>
+              )}
               <Field label={tr.setup.jobName}>
                 <input type="text" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="…" />
               </Field>
@@ -390,7 +406,7 @@ export default function JobSetupPage() {
             </Panel>
             <Panel title={tr.geometry.estimate.title}>
               {geometry && form.frequencyHz > 0 ? (
-                <EstimateBody geometryId={geometry.id} frequencyHz={form.frequencyHz} />
+                geometryReady ? <EstimateBody geometryId={geometry.id} frequencyHz={form.frequencyHz} /> : <div className="muted">—</div>
               ) : (
                 <div className="muted">—</div>
               )}

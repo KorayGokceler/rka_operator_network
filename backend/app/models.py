@@ -155,3 +155,19 @@ class GenerateRequest(_Strict):
     params: dict[str, float] = Field(default_factory=dict)
     mesh: MeshSpec
     name: Optional[str] = Field(None, max_length=200)
+
+
+class RemeshRequest(_Strict):
+    """POST /api/geometries/{id}/remesh: new mesh size (edge length or frequency-driven) + optional CAD options."""
+    edge_length_m: Optional[float] = Field(None, gt=0.0)
+    frequency_hz: Optional[float] = Field(None, gt=0.0)
+    elements_per_wavelength: float = Field(10.0, ge=1.0, le=1000.0)
+    heal: Optional[bool] = None       # CAD only; default: as in the original import
+    reheal: bool = False              # CAD only: ignore the cached healed shape, re-run the healing ladder
+    scale: Optional[float] = Field(None, gt=0.0)   # CAD only: new extra scale (default: unchanged)
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> "RemeshRequest":
+        if self.edge_length_m is None and self.frequency_hz is None:
+            raise ValueError("edge_length_m veya frequency_hz verilmeli")
+        return self

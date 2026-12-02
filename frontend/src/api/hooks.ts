@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from './client';
-import type { CreateJobRequest, GenerateGeometryRequest, Job } from './types';
+import type { CreateJobRequest, GenerateGeometryRequest, Geometry, Job, RemeshRequest } from './types';
+import { geometryPollInterval, isProcessing } from '../lib/geometry';
 
 export const qk = {
   health: ['health'] as const,
@@ -22,19 +23,37 @@ export const useSystem = () =>
 
 export const useShapes = () => useQuery({ queryKey: qk.shapes, queryFn: api.getShapes, staleTime: Infinity });
 
-export const useGeometries = () => useQuery({ queryKey: qk.geometries, queryFn: api.listGeometries });
+/** Geometry list; polled every second while any geometry is being processed in the background. */
+export const useGeometries = () =>
+  useQuery({
+    queryKey: qk.geometries,
+    queryFn: api.listGeometries,
+    refetchInterval: (q) => geometryPollInterval(q.state.data as Geometry[] | undefined),
+  });
 
 export const useGeometry = (id: string | null | undefined) =>
-  useQuery({ queryKey: qk.geometry(id ?? ''), queryFn: () => api.getGeometry(id!), enabled: !!id });
+  useQuery({
+    queryKey: qk.geometry(id ?? ''),
+    queryFn: () => api.getGeometry(id!),
+    enabled: !!id,
+    refetchInterval: (q) => (isProcessing(q.state.data as Geometry | undefined) ? 1000 : false),
+  });
 
-export const useMesh = (id: string | null | undefined) =>
-  useQuery({ queryKey: qk.mesh(id ?? ''), queryFn: () => api.getMesh(id!), enabled: !!id, staleTime: Infinity, gcTime: 10 * 60 * 1000 });
+/** Mesh of a geometry; `enabled` must be false while the geometry is not ready (the backend answers 409). */
+export const useMesh = (id: string | null | undefined, enabled = true) =>
+  useQuery({
+    queryKey: qk.mesh(id ?? ''),
+    queryFn: () => api.getMesh(id!),
+    enabled: !!id && enabled,
+    staleTime: Infinity,
+    gcTime: 10 * 60 * 1000,
+  });
 
-export const useEstimate = (id: string | null | undefined, frequencyHz: number) =>
+export const useEstimate = (id: string | null | undefined, frequencyHz: number, enabled = true) =>
   useQuery({
     queryKey: qk.estimate(id ?? '', frequencyHz),
     queryFn: () => api.getEstimate(id!, frequencyHz),
-    enabled: !!id && frequencyHz > 0,
+    enabled: !!id && frequencyHz > 0 && enabled,
     placeholderData: keepPreviousData,
     meta: { silent: true },
   });
@@ -71,8 +90,23 @@ export function useGenerateGeometry() {
 export function useUploadGeometry() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (a: { file: File; scale: number; name?: string; edgeLength?: number }) => api.uploadGeometry(a.file, a.scale, a.name, a.edgeLength),
+    mutationFn: (a: { file: File; scale: number; name?: string; edgeLength?: number; onProgress?: api.UploadProgressCb }) =>
+      api.uploadGeometry(a.file, a.scale, a.name, a.edgeLength, a.onProgress),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.geometries }),
+  });
+}
+
+/** Re-mesh a CAD / generated geometry; the geometry flips to "processing" and the list starts polling. */
+export function useRemeshGeometry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { id: string; req: RemeshRequest }) => api.remeshGeometry(a.id, a.req),
+    onSuccess: (_g, a) => {
+      qc.removeQueries({ queryKey: qk.mesh(a.id) });
+      qc.removeQueries({ queryKey: ['estimate', a.id] });
+      qc.invalidateQueries({ queryKey: qk.geometries });
+      qc.invalidateQueries({ queryKey: qk.geometry(a.id) });
+    },
   });
 }
 

@@ -4,7 +4,8 @@ import { useGenerateGeometry, useShapes, useUploadGeometry } from '../api/hooks'
 import type { Geometry, MeshSpec } from '../api/types';
 import { usePrefs } from '../store/ui';
 import { isCadFile, UPLOAD_ACCEPT } from '../lib/cad';
-import { Field, FreqInput, Loading, NumInput, Toggle } from './ui';
+import { formatBytes } from '../lib/format';
+import { Field, FreqInput, Loading, NumInput, ProgressBar, Toggle } from './ui';
 
 export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
   const shapes = useShapes();
@@ -121,13 +122,25 @@ export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
   const [edge, setEdge] = useState(0.01);
   const [scale, setScale] = useState(1);
   const [name, setName] = useState('');
+  // bytes sent so far: shown only while the file travels to the server; processing continues in the background
+  const [sent, setSent] = useState<{ loaded: number; total: number } | null>(null);
   return (
     <form
       className="fieldset"
       onSubmit={(e) => {
         e.preventDefault();
         if (!file) return;
-        up.mutate({ file, scale, edgeLength: isCad ? edge : undefined, name: name.trim() || undefined }, { onSuccess: (g) => onCreated(g) });
+        setSent({ loaded: 0, total: file.size });
+        up.mutate(
+          {
+            file,
+            scale,
+            edgeLength: isCad ? edge : undefined,
+            name: name.trim() || undefined,
+            onProgress: (loaded, total) => setSent({ loaded, total }),
+          },
+          { onSuccess: (g) => onCreated(g), onSettled: () => setSent(null) },
+        );
       }}
     >
       <Field label={tr.geometry.file}>
@@ -153,6 +166,15 @@ export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
         </Field>
       </div>
       {isCad && <div className="faint small">{tr.geometry.cadHint}</div>}
+      {up.isPending && sent && (
+        <div className="stack" style={{ gap: 4 }} data-testid="upload-progress">
+          <ProgressBar fraction={sent.total > 0 ? sent.loaded / sent.total : 0} />
+          <div className="faint small">
+            {tr.geometry.uploadingPct}: {formatBytes(sent.loaded)} / {formatBytes(sent.total)} (
+            {Math.round((sent.total > 0 ? sent.loaded / sent.total : 0) * 100)}%)
+          </div>
+        </div>
+      )}
       <button className="btn primary block" type="submit" disabled={!file || !(scale > 0) || (isCad && !(edge > 0)) || up.isPending}>
         {up.isPending ? tr.geometry.uploading : tr.common.upload}
       </button>

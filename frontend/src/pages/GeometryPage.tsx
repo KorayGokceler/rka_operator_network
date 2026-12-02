@@ -9,6 +9,8 @@ import { GeometryViewer } from '../components/GeometryViewer';
 import { EstimatePanel } from '../components/EstimatePanel';
 import { CadReportPanel } from '../components/CadReportPanel';
 import { CreateGeometryForm, UploadGeometryForm } from '../components/GeometryForms';
+import { GeometryNotReady, GeometryProgressInfo, GeometryStatusBadge, RemeshForm } from '../components/GeometryStatus';
+import { canRemesh, isProcessing, isReady } from '../lib/geometry';
 import { formatDateTime, formatInt, formatLength } from '../lib/format';
 import { useState } from 'react';
 
@@ -93,10 +95,24 @@ export default function GeometryPage() {
                 >
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="t">{g.name}</div>
-                    <div className="faint small mono">
-                      {formatInt(g.n_triangles)} {tr.geometry.triangles} ·{' '}
-                      {g.closed ? tr.geometry.stats.closed : tr.geometry.stats.open}
-                    </div>
+                    {isReady(g) ? (
+                      <div className="faint small mono">
+                        {formatInt(g.n_triangles)} {tr.geometry.triangles} ·{' '}
+                        {g.closed ? tr.geometry.stats.closed : tr.geometry.stats.open}
+                      </div>
+                    ) : isProcessing(g) ? (
+                      <div className="stack" style={{ gap: 4, marginTop: 2 }}>
+                        <GeometryStatusBadge geometry={g} />
+                        <GeometryProgressInfo geometry={g} compact />
+                      </div>
+                    ) : (
+                      <div className="stack" style={{ gap: 4, marginTop: 2 }}>
+                        <GeometryStatusBadge geometry={g} />
+                        <div className="faint small" title={g.error ?? undefined}>
+                          {g.error}
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <span
                     role="button"
@@ -138,7 +154,11 @@ export default function GeometryPage() {
         </div>
 
         <div className="stack">
-          {selected ? (
+          {selected && !isReady(selected) ? (
+            <Panel title={selected.name}>
+              <GeometryNotReady geometry={selected} />
+            </Panel>
+          ) : selected ? (
             <GeometryViewer key={selected.id} geometry={selected} />
           ) : (
             <Panel>
@@ -150,19 +170,28 @@ export default function GeometryPage() {
         <div className="stack col-right">
           {selected && (
             <>
-              <StatsPanel g={selected} />
-              {selected.cad_report && <CadReportPanel report={selected.cad_report} />}
-              <EstimatePanel
-                geometryId={selected.id}
-                frequencyHz={freqEdits[selected.id] ?? geometryFrequency(prefs, selected.id, selected)}
-                onFrequency={(hz) => {
-                  setFreqEdits((m) => ({ ...m, [selected.id]: hz }));
-                  setGeometryFreq(selected.id, hz);
-                }}
-              />
-              <button className="btn primary" onClick={() => navigate('/analiz')}>
-                {tr.geometry.useInJob} →
-              </button>
+              {isReady(selected) && <StatsPanel g={selected} />}
+              {selected.cad_report && isReady(selected) && <CadReportPanel report={selected.cad_report} />}
+              {canRemesh(selected) && (
+                <Panel title={tr.geometry.remesh.title}>
+                  <RemeshForm key={selected.id} geometry={selected} />
+                </Panel>
+              )}
+              {isReady(selected) && (
+                <>
+                  <EstimatePanel
+                    geometryId={selected.id}
+                    frequencyHz={freqEdits[selected.id] ?? geometryFrequency(prefs, selected.id, selected)}
+                    onFrequency={(hz) => {
+                      setFreqEdits((m) => ({ ...m, [selected.id]: hz }));
+                      setGeometryFreq(selected.id, hz);
+                    }}
+                  />
+                  <button className="btn primary" onClick={() => navigate('/analiz')}>
+                    {tr.geometry.useInJob} →
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
