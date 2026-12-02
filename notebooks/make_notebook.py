@@ -23,6 +23,7 @@ de olur). İlk kurulum + derleme ücretsiz Colab'da ~4–6 dk sürer.
 | 8 | **Web arayüzü** (Colab proxy bağlantısı) | ~2 dk (ilk sefer) |
 | 9 | (İsteğe bağlı) herkese açık tünel — cloudflared | < 1 dk |
 | 10 | **1 milyon bilinmeyen** MLFMA kabul testi | ~5–10 dk, ≥ 10 GB RAM |
+| 11 | **Gerçek CAD:** Austin PRIME uçağı (IGES) → arayüzde çöz → ölçümle karşılaştır | yükleme ~1 dk, çözüm 10 dk–saatler |
 
 > İpucu: daha hızlı derleme ve 1M testi için `Çalışma zamanı → Çalışma zamanı türünü değiştir`'den
 > yüksek RAM / daha çok çekirdekli bir CPU çalışma zamanı seçebilirsiniz. GPU gerekmez.
@@ -323,6 +324,94 @@ if RUN and os.environ.get("RKA_NB_SKIP_1M") != "1":
                           stderr=subprocess.STDOUT, text=True) as p:
         for line in p.stdout:
             print(line, end="")
+''')
+
+md(r"""## 11. Gerçek CAD modeli: Austin PRIME uçağı (ölçüm verisiyle karşılaştırma)
+
+[Austin RCS Benchmark Suite](https://github.com/UTAustinCEMGroup/AustinCEMBenchmarks)'in **kapalı kanallı PRIME
+uçağı** (IGES CAD modeli). Gerçekte 9.1875 inçlik (23.3 cm) bir ölçek modeli olarak üretilip yansımasız odada
+ölçülmüş; ölçüm verisi 2.58 / 5.12 / 7.0 / 10.25 GHz'te mevcut.
+
+1. Aşağıdaki hücre IGES dosyasını indirir, ölçek modeli boyutuna küçülterek (ölçek ≈ 0.0155) seçilen frekansta
+   λ/EPW kenarlı ağ ile **backend'e yükler** (CAD onarımı otomatik, ~1 dk). Geometri arayüzde **Geometri**
+   listesinde görünür.
+2. Arayüzde **Analiz kurulumu**: bu geometriyi seçin → frekans aynı değer → mod *Monostatik* →
+   θ = **90** (tek değer) → φ = **0 → 180, adım 0.5** (hızlı deneme için adım 2) → polarizasyon **θ ve φ** →
+   *Başlat*. N ≲ 20 bin ise *Yöntem: MoM* seçmek (tek LU ile tüm açılar) en hızlısıdır.
+3. İş bitince ikinci hücre sonucu Austin **ölçümü** ve **referans simülasyonu** ile karşılaştırır
+   (VV = σθθ, HH = σφφ; Austin'in −80 dB eşikli ortalama hata ölçütü).
+
+> 10.25 GHz'te N ≈ 70 bin olur (MLFMA, 722 çözüm → ücretsiz Colab'da saatler). İlk deneme için 2.58 veya
+> 5.12 GHz önerilir.""")
+code(r'''
+#@title PRIME uçağını indir ve backend'e yükle { display-mode: "form" }
+FREQ_GHZ = 5.12  #@param [2.58, 5.12, 7.0, 10.25] {type:"raw"}
+EPW = 10  #@param {type:"integer"}
+import io, urllib.request, urllib.parse, zipfile, glob, requests
+AUSTIN = "https://raw.githubusercontent.com/UTAustinCEMGroup/AustinCEMBenchmarks/master/Austin-RCS-Benchmarks/"
+PRIME_DIR = os.path.join(WORK, "prime"); os.makedirs(PRIME_DIR, exist_ok=True)
+def fetch_zip(rel, dest):
+    url = AUSTIN + urllib.parse.quote(rel)
+    data = urllib.request.urlopen(url, timeout=300).read()
+    zipfile.ZipFile(io.BytesIO(data)).extractall(dest)
+if not glob.glob(PRIME_DIR + "/*.igs"):
+    fetch_zip("Problem IV-PRIME Aircrafts/Models/Closed-Duct_PRIME_s7 .igs Model.zip", PRIME_DIR)
+if not glob.glob(PRIME_DIR + "/ref/*.txt"):
+    fetch_zip("Problem IV-PRIME Aircrafts/Problem Set IVA-PEC Closed-Duct PRIME Aircrafts/IVA-Reference Data.zip",
+              PRIME_DIR + "/ref")
+IGS = glob.glob(PRIME_DIR + "/*.igs")[0]
+L_FULL, L_MODEL = 15.0565, 9.1875 * 0.0254        # tam ölçek uzunluk (m), ölçülen model uzunluğu (m)
+SCALE = L_MODEL / L_FULL
+lam = 299792458.0 / (FREQ_GHZ * 1e9)
+edge = lam / EPW
+API = "http://127.0.0.1:8000/api"
+print(f"ölçek = {SCALE:.5f}, λ = {lam*1e3:.1f} mm, hedef kenar = {edge*1e3:.2f} mm — yükleniyor (CAD onarımı ~1 dk)...")
+with open(IGS, "rb") as fh:
+    r = requests.post(API + "/geometries/upload", files={"file": (os.path.basename(IGS), fh)},
+                      data={"scale": str(SCALE), "edge_length_m": str(edge),
+                            "name": f"PRIME kapalı kanal ({FREQ_GHZ} GHz ağı)"}, timeout=900)
+r.raise_for_status(); PRIME_GEO = r.json()
+print(f"geometri {PRIME_GEO['id']}: {PRIME_GEO['n_triangles']} üçgen, N = {PRIME_GEO['n_edges']}, "
+      f"kapalı = {PRIME_GEO['closed']}")
+for w in (PRIME_GEO.get("cad_report") or {}).get("warnings", []):
+    print("  •", w)
+print("\nŞimdi arayüzde 'Analiz kurulumu' → bu geometri → f =", FREQ_GHZ, "GHz, θ = 90, φ 0–180 adım 0.5, θ+φ polarizasyon.")
+''')
+code(r'''
+#@title Sonucu Austin ölçümü ve referansıyla karşılaştır { display-mode: "form" }
+jobs = [j for j in requests.get(API + "/jobs").json()
+        if j["geometry_id"] == PRIME_GEO["id"] and j["status"] == "completed"]
+assert jobs, "Bu geometri için tamamlanmış iş yok — önce arayüzden analizi çalıştırın."
+job = jobs[0]                                  # en yeni
+f_job = job["config"]["frequency_hz"]
+res = requests.get(API + f"/jobs/{job['id']}/results/rcs/all").json()
+phi = np.array(res["phi_deg"]); series = res["series"]
+
+def load_austin(kind, pol):
+    """Austin files: freq theta phi rcs_dB. Picks the file whose frequency matches the job (±1%)."""
+    for f in sorted(glob.glob(f"{PRIME_DIR}/ref/{kind}*.{pol}.txt")):
+        d = np.loadtxt(f)
+        if abs(d[0, 0] - f_job) / f_job < 0.01:
+            return d[:, 2], d[:, 3], os.path.basename(f)
+    return None
+
+def austin_error(phi_s, s_db, phi_r, r_db):
+    """Austin avg. error: both thresholded at max(ref) - 80 dB, mean |difference| on the reference grid."""
+    s = np.interp(phi_r, phi_s, s_db); th = r_db.max() - 80
+    return np.mean(np.abs(np.maximum(s, th) - np.maximum(r_db, th)))
+
+fig, ax = plt.subplots(2, 1, figsize=(13, 8), sharex=True)
+for a, (key, pol, lab) in zip(ax, (("theta_theta", "V", "VV (σθθ)"), ("phi_phi", "H", "HH (σφφ)"))):
+    s_db = np.array(series[key]["sigma_dbsm"])
+    a.plot(phi, s_db, lw=1.4, label="RKA çözücü", zorder=3)
+    for kind, style in (("ref_rcs", "k--"), ("meas.m1_rcs", "r:")):
+        got = load_austin(kind, pol)
+        if got:
+            p, d, fname = got
+            a.plot(p, d, style, lw=1.1, label=("Austin referans (ARCHIE-AIM)" if kind == "ref_rcs" else "Ölçüm"))
+            print(f"{lab} vs {fname}: Austin ort. hata = {austin_error(phi, s_db, p, d):.2f} dB")
+    a.set(ylabel="RKA (dBsm)", title=f"PRIME kapalı kanal, {f_job/1e9:.2f} GHz — {lab}"); a.grid(alpha=.3); a.legend()
+ax[1].set_xlabel("Gelme açısı φ (°)  [θ = 90°]"); plt.tight_layout(); plt.show()
 ''')
 
 md("""## Notlar
