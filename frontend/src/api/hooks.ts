@@ -108,7 +108,7 @@ const FOREVER = { staleTime: Infinity, gcTime: 15 * 60 * 1000 } as const;
 
 export function rcsQueryOptions(jobId: string, q: api.RcsQuery) {
   return {
-    queryKey: ['rcs', jobId, q.tx, q.rx, q.excitation_phi_deg ?? null, q.incidence_index ?? null] as const,
+    queryKey: ['rcs', jobId, q.tx, q.rx, q.excitation_phi_deg ?? null, q.excitation_theta_deg ?? null, q.incidence_index ?? null] as const,
     queryFn: () => api.getRcs(jobId, q),
     ...FOREVER,
   };

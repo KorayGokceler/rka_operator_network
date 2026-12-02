@@ -11,7 +11,7 @@ import { RcsLobe, type LobeGrid } from '../../three/RcsLobe';
 import { boundsFrom, computeBounds } from '../../three/meshUtils';
 import type { ColormapName } from '../../lib/colormap';
 import { expandAngleSpec } from '../../lib/angles';
-import { COMBOS, comboKey, uniqueSorted } from '../../lib/rcsSeries';
+import { COMBOS, comboKey, patternGridFromResponses, sweepKind, uniqueSorted } from '../../lib/rcsSeries';
 import { polPairLabel } from '../../lib/rcs';
 import { formatNumber } from '../../lib/format';
 import type { TabProps } from './common';
@@ -31,18 +31,22 @@ export function PatternTab({ job, geometry }: TabProps) {
   const thetas = useMemo(() => expandAngleSpec(cfg.excitation.theta_deg), [cfg]);
   const [rx, tx] = pol.split('_') as [Polarization, Polarization];
 
+  // θ sweep / grid: one φ-cut query per φ; φ sweep at a single θ: one θ-cut query returns the whole ring
+  const uniqThetas = useMemo(() => uniqueSorted(thetas), [thetas]);
+  const phiSweep = sweepKind(uniqThetas, phis) === 'phi';
   const queries = useQueries({
-    queries: mono
-      ? phis.slice(0, 120).map((p) => rcsQueryOptions(job.id, { tx, rx, excitation_phi_deg: p }))
-      : [],
+    queries: !mono
+      ? []
+      : phiSweep
+        ? [rcsQueryOptions(job.id, { tx, rx, excitation_theta_deg: uniqThetas[0] })]
+        : phis.slice(0, 120).map((p) => rcsQueryOptions(job.id, { tx, rx, excitation_phi_deg: p })),
   });
   const loading = queries.some((q) => q.isLoading);
 
   const grid: LobeGrid | null = useMemo(() => {
     if (!mono || queries.length === 0 || queries.some((q) => !q.data)) return null;
-    const db: number[][] = queries.map((q) => q.data!.sigma_dbsm);
-    return { theta: queries[0].data!.theta_deg, phi: phis.slice(0, queries.length), db };
-  }, [mono, queries, phis]);
+    return patternGridFromResponses(queries.map((q) => q.data!));
+  }, [mono, queries]);
 
   const maxDb = useMemo(() => (grid ? Math.max(...grid.db.flat().filter((v) => v > -399)) : 0), [grid]);
   const floorDb = maxDb - rangeDb;

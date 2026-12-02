@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { tr } from '../i18n/tr';
 import { useCreateJob, useGeometries, useMesh } from '../api/hooks';
@@ -31,8 +31,9 @@ export default function JobSetupPage() {
 
   const [form, setForm] = useState<JobForm>(() => {
     const gid = search.get('geometry') ?? geometryId;
-    return defaultJobForm(gid, geometryFrequency(prefs, gid));
+    return defaultJobForm(gid, geometryFrequency(prefs, gid, geoms.data?.find((g) => g.id === gid)));
   });
+  const freqTouched = useRef(false);
   const set = (patch: Partial<JobForm>) => setForm((f) => ({ ...f, ...patch }));
   const [previewIdx, setPreviewIdx] = useState(0);
   const [previewPol, setPreviewPol] = useState<Polarization>('theta');
@@ -42,11 +43,18 @@ export default function JobSetupPage() {
     if (!geoms.data?.length) return;
     if (!form.geometryId || !geoms.data.some((g) => g.id === form.geometryId)) {
       const gid = geoms.data[0].id;
-      setForm((f) => ({ ...f, geometryId: gid, frequencyHz: geometryFrequency(usePrefs.getState(), gid) }));
+      setForm((f) => ({ ...f, geometryId: gid, frequencyHz: geometryFrequency(usePrefs.getState(), gid, geoms.data?.[0]) }));
     }
   }, [geoms.data, form.geometryId]);
 
   const geometry = geoms.data?.find((g) => g.id === form.geometryId) ?? null;
+
+  // the geometry list may arrive after the form was created: adopt the geometry's generation frequency unless the user already typed one
+  const geometryMeshFreq = geometry?.mesh_frequency_hz ?? null;
+  useEffect(() => {
+    if (freqTouched.current || !geometryMeshFreq || geometryMeshFreq <= 0) return;
+    setForm((f) => (f.frequencyHz === geometryMeshFreq ? f : { ...f, frequencyHz: geometryMeshFreq }));
+  }, [geometry?.id, geometryMeshFreq]);
   const mesh = useMesh(geometry?.id);
   const bounds = useMemo(
     () => (mesh.data ? computeBounds(mesh.data.vertices) : geometry ? boundsFrom(geometry.bbox_min, geometry.bbox_max) : boundsFrom([-1, -1, -1], [1, 1, 1])),
@@ -129,7 +137,11 @@ export default function JobSetupPage() {
                   value={form.geometryId ?? ''}
                   onChange={(e) => {
                     // default frequency = the one this geometry was generated for (still editable)
-                    set({ geometryId: e.target.value, frequencyHz: geometryFrequency(prefs, e.target.value) });
+                    freqTouched.current = false;
+                    set({
+                      geometryId: e.target.value,
+                      frequencyHz: geometryFrequency(prefs, e.target.value, geoms.data?.find((g) => g.id === e.target.value)),
+                    });
                     setGeometryId(e.target.value);
                   }}
                 >
@@ -150,6 +162,7 @@ export default function JobSetupPage() {
               <FreqInput
                 valueHz={form.frequencyHz}
                 onChange={(hz) => {
+                  freqTouched.current = true;
                   set({ frequencyHz: hz });
                   if (hz > 0) setFrequencyHz(hz);
                 }}

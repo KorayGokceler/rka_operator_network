@@ -165,6 +165,7 @@ function addGeometry(
   shape: string | undefined,
   params: Geometry['params'],
   ageMs = 0,
+  meshSpec?: { frequency_hz?: number; elements_per_wavelength?: number },
 ): Geometry {
   const stats = meshStats(mesh);
   const meta: Geometry = {
@@ -175,6 +176,8 @@ function addGeometry(
     ...stats,
     params,
     shape,
+    mesh_frequency_hz: meshSpec?.frequency_hz ?? null,
+    elements_per_wavelength: meshSpec?.frequency_hz ? (meshSpec.elements_per_wavelength ?? 10) : null,
   };
   state.geometries.set(meta.id, { meta, mesh });
   return meta;
@@ -394,18 +397,38 @@ function rcsFor(state: State, id: string, q: URLSearchParams): RcsResponse {
   const info = geomInfo(g.meta);
   const f = cfg.frequency_hz;
   if (cfg.excitation.mode === 'monostatic') {
+    // same slicing rules as the backend (docs/contracts/rest_api.md): φ-cut, θ-cut, both, or default
     const phis = expandAngleSpec(cfg.excitation.phi_deg);
-    const phi = q.get('excitation_phi_deg') !== null ? Number(q.get('excitation_phi_deg')) : phis[0];
-    if (!phis.some((p) => Math.abs(p - phi) < 1e-6)) throw new HttpError(404, `φ=${phi}° için uyarım yok`);
     const thetas = expandAngleSpec(cfg.excitation.theta_deg);
-    const sigma = thetas.map((t) => modelSigma(info, f, { theta: t, phi }, { theta: t, phi }, rx, tx));
+    const qPhi = q.get('excitation_phi_deg') !== null ? Number(q.get('excitation_phi_deg')) : undefined;
+    const qTheta = q.get('excitation_theta_deg') !== null ? Number(q.get('excitation_theta_deg')) : undefined;
+    const uniq = (a: number[]) => new Set(a.map((v) => Math.round(v * 1e6))).size;
+    let phiCut = qPhi;
+    let thetaCut = qTheta;
+    if (qPhi === undefined && qTheta === undefined) {
+      if (uniq(thetas) <= 1 && uniq(phis) > 1) thetaCut = thetas[0];
+      else phiCut = phis[0];
+    }
+    if (phiCut !== undefined && !phis.some((p) => Math.abs(p - phiCut!) < 1e-6)) throw new HttpError(422, `φ=${phiCut}° için sonuç yok`);
+    if (thetaCut !== undefined && !thetas.some((t) => Math.abs(t - thetaCut!) < 1e-6)) throw new HttpError(422, `θ=${thetaCut}° için sonuç yok`);
+    const th: number[] = [];
+    const ph: number[] = [];
+    for (const p of phis) {
+      if (phiCut !== undefined && Math.abs(p - phiCut) >= 1e-6) continue;
+      for (const t of thetas) {
+        if (thetaCut !== undefined && Math.abs(t - thetaCut) >= 1e-6) continue;
+        th.push(t);
+        ph.push(p);
+      }
+    }
+    const sigma = th.map((t, i) => modelSigma(info, f, { theta: t, phi: ph[i] }, { theta: t, phi: ph[i] }, rx, tx));
     return {
       mode: 'monostatic',
       frequency_hz: f,
       tx,
       rx,
-      theta_deg: thetas,
-      phi_deg: thetas.map(() => phi),
+      theta_deg: th,
+      phi_deg: ph,
       sigma_m2: sigma,
       sigma_dbsm: sigma.map(toDbsm),
     };
@@ -563,7 +586,8 @@ export function createMockTransport(): Transport {
     const label = def.label;
     const first = def.params[0];
     const name = req.name || `${label} ${first.name === 'radius' ? 'r' : first.name}=${params[first.name]} m`;
-    return jsonResponse(addGeometry(state, raw, name, 'generated', req.shape, { ...params }));
+    const byFreq = mesh.edge_length_m === undefined && mesh.frequency_hz !== undefined;
+    return jsonResponse(addGeometry(state, raw, name, 'generated', req.shape, { ...params }, 0, byFreq ? mesh : undefined));
   });
   on('POST', '/geometries/upload', async (_m, _u, init) => {
     const form = init?.body as FormData;

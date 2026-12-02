@@ -53,6 +53,8 @@ export default function GeometryPage() {
   const { geometryId, setGeometryId, setGeometryFreq } = prefs;
   const pushToast = useUi((s) => s.pushToast);
   const [addTab, setAddTab] = useState<'create' | 'upload'>('create');
+  // frequencies typed into the estimate panel this session (win over the generation frequency)
+  const [freqEdits, setFreqEdits] = useState<Record<string, number>>({});
 
   const selectedId = params.id ?? geometryId;
   const list = useMemo(() => geoms.data ?? [], [geoms.data]);
@@ -150,8 +152,11 @@ export default function GeometryPage() {
               <StatsPanel g={selected} />
               <EstimatePanel
                 geometryId={selected.id}
-                frequencyHz={geometryFrequency(prefs, selected.id)}
-                onFrequency={(hz) => setGeometryFreq(selected.id, hz)}
+                frequencyHz={freqEdits[selected.id] ?? geometryFrequency(prefs, selected.id, selected)}
+                onFrequency={(hz) => {
+                  setFreqEdits((m) => ({ ...m, [selected.id]: hz }));
+                  setGeometryFreq(selected.id, hz);
+                }}
               />
               <button className="btn primary" onClick={() => navigate('/analiz')}>
                 {tr.geometry.useInJob} →

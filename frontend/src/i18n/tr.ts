@@ -273,6 +273,10 @@ export const tr = {
       polarizationHint: 'σ_pq: p = alıcı, q = verici',
       incidence: 'Gelme yönü',
       phiCut: 'Tarama düzlemi φ',
+      thetaCut: 'Sabit θ (kesit)',
+      sweepAxis: 'Değişen açı',
+      axisIncAnglePhi: 'Gelme açısı φ (°)',
+      axisObsAnglePhi: 'Gözlem açısı φ (°)',
       view: 'Görünüm',
       cartesian: 'Kartezyen',
       polar: 'Kutupsal',
@@ -302,6 +306,7 @@ export const tr = {
         label: 'Mie',
         loading: 'Referans yükleniyor…',
         onlyCo: 'Referans yalnızca eş-polarizasyon (θθ, φφ) için çizilir.',
+        noPhiAxis: 'Bistatik φ taramasında Mie referansı çizilmez (yalnızca θ ekseninde).',
       },
     },
     currents: {

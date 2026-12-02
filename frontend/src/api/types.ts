@@ -22,6 +22,9 @@ export interface Geometry {
   /** The real backend additionally reports the shape name (and a few mesh stats) at top level. */
   shape?: string;
   min_edge_m?: number;
+  /** frequency / elements-per-wavelength the mesh was generated for (null: edge-length mesh or upload; absent on old backends) */
+  mesh_frequency_hz?: number | null;
+  elements_per_wavelength?: number | null;
   n_boundary_edges?: number;
   non_manifold_edges?: number;
 }
@@ -197,6 +200,9 @@ export type RcsPol = 'theta' | 'phi';
 export interface RcsMonostatic {
   mode: 'monostatic';
   frequency_hz: number;
+  /** cut applied by the backend (null: that angle did not restrict the set) */
+  excitation_phi_deg?: number | null;
+  excitation_theta_deg?: number | null;
   tx: RcsPol;
   rx: RcsPol;
   theta_deg: number[];

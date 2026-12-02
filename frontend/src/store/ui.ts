@@ -69,7 +69,7 @@ export function toastError(e: unknown): void {
 interface PrefsState {
   geometryId: string | null;
   frequencyHz: number;
-  /** frequency each geometry was generated for / last analysed at (client-side; the backend does not store it) */
+  /** frequency each geometry was generated for / last analysed at (client-side fallback for geometries that carry no mesh_frequency_hz) */
   geometryFreqs: Record<string, number>;
   setGeometryId: (id: string | null) => void;
   setFrequencyHz: (f: number) => void;
@@ -112,7 +112,16 @@ export const usePrefs = create<PrefsState>((set, get) => ({
   },
 }));
 
-/** Frequency to use for a geometry: its generation/last-used frequency, else the last global one. */
-export function geometryFrequency(s: Pick<PrefsState, 'geometryFreqs' | 'frequencyHz'>, id: string | null | undefined): number {
+/**
+ * Frequency to use for a geometry: the one the backend recorded at generation (geometry.mesh_frequency_hz),
+ * else the client-side remembered one, else the last global one.
+ */
+export function geometryFrequency(
+  s: Pick<PrefsState, 'geometryFreqs' | 'frequencyHz'>,
+  id: string | null | undefined,
+  geometry?: { mesh_frequency_hz?: number | null } | null,
+): number {
+  const stored = geometry?.mesh_frequency_hz;
+  if (typeof stored === 'number' && stored > 0) return stored;
   return (id ? s.geometryFreqs[id] : undefined) ?? s.frequencyHz;
 }

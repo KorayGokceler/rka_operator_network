@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { buildCsv, diffAgainst, pickAxis, seriesFromResponse, valueAt } from './rcsSeries';
+import {
+  buildCsv,
+  diffAgainst,
+  effectiveAxis,
+  monostaticCutQuery,
+  patternGridFromResponses,
+  pickAxis,
+  seriesFromResponse,
+  sweepKind,
+  valueAt,
+} from './rcsSeries';
 import type { Geometry, RcsResponse } from '../api/types';
 import { sphereRadiusFromGeometry } from '../pages/results/common';
 
@@ -29,8 +39,8 @@ describe('rcs series helpers', () => {
   });
   it('filters a bistatic observation phi cut', () => {
     const b: RcsResponse = { ...resp, mode: 'bistatic', incidence: { theta_deg: 0, phi_deg: 0 }, theta_deg: [0, 10, 0, 10], phi_deg: [0, 0, 90, 90], sigma_m2: [1, 2, 3, 4], sigma_dbsm: [0, 3, 4.7, 6] };
-    expect(seriesFromResponse(b, 90).x).toEqual([0, 10]);
-    expect(seriesFromResponse(b, 90).sigma).toEqual([3, 4]);
+    expect(seriesFromResponse(b, { phi: 90 }).x).toEqual([0, 10]);
+    expect(seriesFromResponse(b, { phi: 90 }).sigma).toEqual([3, 4]);
   });
   it('valueAt returns the nearest sample', () => {
     const s = seriesFromResponse(resp);
@@ -49,6 +59,93 @@ describe('rcs series helpers', () => {
     expect(d.diff).toEqual([1, 1, 1]);
     expect(d.rms).toBeCloseTo(1);
     expect(d.maxAbs).toBe(1);
+  });
+});
+
+describe('swept variable detection (θ sweep, φ sweep, grid)', () => {
+  it('classifies the angle sets', () => {
+    expect(sweepKind([0, 10, 20], [0, 0, 0])).toBe('theta');
+    expect(sweepKind([90, 90, 90], [0, 90, 180])).toBe('phi');
+    expect(sweepKind([0, 10, 0, 10], [0, 0, 30, 30])).toBe('grid');
+    expect(sweepKind([90], [0])).toBe('point');
+    expect(sweepKind([89.9999999, 90, 90.0000001], [0, 1, 2])).toBe('phi'); // FP noise is one value
+  });
+  it('grid axis follows the user choice, pure sweeps decide themselves', () => {
+    expect(effectiveAxis('phi', 'theta')).toBe('phi');
+    expect(effectiveAxis('theta', 'phi')).toBe('theta');
+    expect(effectiveAxis('point', 'phi')).toBe('theta');
+    expect(effectiveAxis('grid', 'phi')).toBe('phi');
+    expect(effectiveAxis('grid', 'theta')).toBe('theta');
+  });
+  it('builds the monostatic cut query for the chosen axis', () => {
+    const th = [0, 30, 60];
+    const ph = [0, 45];
+    expect(monostaticCutQuery('theta', th, ph)).toEqual({ excitation_phi_deg: 0 });
+    expect(monostaticCutQuery('theta', th, ph, undefined, 45)).toEqual({ excitation_phi_deg: 45 });
+    expect(monostaticCutQuery('phi', th, ph, 60)).toEqual({ excitation_theta_deg: 60 });
+    expect(monostaticCutQuery('phi', [90], [0, 1, 2])).toEqual({ excitation_theta_deg: 90 });
+  });
+
+  const phiSweep: RcsResponse = {
+    mode: 'monostatic',
+    frequency_hz: 3e8,
+    tx: 'theta',
+    rx: 'theta',
+    theta_deg: [90, 90, 90, 90],
+    phi_deg: [0, 60, 120, 180],
+    sigma_m2: [1, 10, 100, 1000],
+    sigma_dbsm: [0, 10, 20, 30],
+  };
+  it('φ sweep: x axis is φ, all samples are kept', () => {
+    expect(pickAxis(phiSweep.theta_deg, phiSweep.phi_deg)).toBe('phi');
+    const s = seriesFromResponse(phiSweep);
+    expect(s.x).toEqual([0, 60, 120, 180]);
+    expect(s.dbsm).toEqual([0, 10, 20, 30]);
+    expect(s.sigma).toEqual([1, 10, 100, 1000]);
+  });
+  it('θ sweep: x axis is θ', () => {
+    const s = seriesFromResponse({ ...phiSweep, theta_deg: [0, 10, 20, 30], phi_deg: [0, 0, 0, 0] });
+    expect(s.x).toEqual([0, 10, 20, 30]);
+  });
+  it('grid (bistatic observations): φ-cut gives θ axis, θ-cut gives φ axis', () => {
+    const grid: RcsResponse = {
+      mode: 'bistatic',
+      incidence: { theta_deg: 0, phi_deg: 0 },
+      tx: 'theta',
+      rx: 'theta',
+      theta_deg: [0, 90, 0, 90, 0, 90],
+      phi_deg: [0, 0, 45, 45, 90, 90],
+      sigma_m2: [1, 2, 3, 4, 5, 6],
+      sigma_dbsm: [0, 3, 4.8, 6, 7, 7.8],
+    };
+    const th = seriesFromResponse(grid, { axis: 'theta', phi: 45 });
+    expect(th.x).toEqual([0, 90]);
+    expect(th.sigma).toEqual([3, 4]);
+    const ph = seriesFromResponse(grid, { axis: 'phi', theta: 90 });
+    expect(ph.x).toEqual([0, 45, 90]);
+    expect(ph.sigma).toEqual([2, 4, 6]);
+    // CSV of a φ series is labelled phi_deg by the caller and keeps one row per sample
+    const csv = buildCsv('phi_deg', [ph], null).trim().split('\n');
+    expect(csv[0].startsWith('phi_deg,')).toBe(true);
+    expect(csv).toHaveLength(4);
+  });
+  it('reference difference works on a φ axis (monostatic constant reference)', () => {
+    const s = seriesFromResponse(phiSweep);
+    const d = diffAgainst(s.x, s.dbsm, s.x, s.x.map(() => 10));
+    expect(d.diff).toEqual([-10, 0, 10, 20]);
+    expect(d.maxAbs).toBe(20);
+  });
+  it('3-D pattern grid: a φ sweep becomes a one-θ ring, φ-cuts stack into a surface', () => {
+    const ring = patternGridFromResponses([phiSweep]);
+    expect(ring).toEqual({ theta: [90], phi: [0, 60, 120, 180], db: [[0], [10], [20], [30]] });
+    const cuts = patternGridFromResponses([
+      { theta_deg: [0, 10], phi_deg: [0, 0], sigma_dbsm: [1, 2] },
+      { theta_deg: [0, 10], phi_deg: [45, 45], sigma_dbsm: [3, 4] },
+    ]);
+    expect(cuts).toEqual({ theta: [0, 10], phi: [0, 45], db: [[1, 2], [3, 4]] });
+    const single = patternGridFromResponses([{ theta_deg: [0, 10], phi_deg: [0, 0], sigma_dbsm: [1, 2] }]);
+    expect(single).toEqual({ theta: [0, 10], phi: [0], db: [[1, 2]] });
+    expect(patternGridFromResponses([])).toBeNull();
   });
 });
 

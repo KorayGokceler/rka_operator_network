@@ -40,8 +40,8 @@ export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
       { shape: def.shape, params, mesh, name: name.trim() || undefined },
       {
         onSuccess: (g) => {
-          // the backend does not store the generation frequency: remember it so the estimate / job form default to it
-          if (meshMode === 'freq') setGeometryFreq(g.id, freq);
+          // fallback for backends that do not report mesh_frequency_hz: remember the generation frequency client-side
+          if (meshMode === 'freq' && !g.mesh_frequency_hz) setGeometryFreq(g.id, freq);
           onCreated(g);
         },
       },

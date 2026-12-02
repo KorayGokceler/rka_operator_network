@@ -201,7 +201,10 @@ export async function fetchResultFile(jobId: string): Promise<Blob> {
 export interface RcsQuery {
   tx: RcsPol;
   rx: RcsPol;
+  /** monostatic φ-cut: all θ at this φ */
   excitation_phi_deg?: number;
+  /** monostatic θ-cut: all φ at this θ (azimuth sweep) */
+  excitation_theta_deg?: number;
   incidence_index?: number;
 }
 

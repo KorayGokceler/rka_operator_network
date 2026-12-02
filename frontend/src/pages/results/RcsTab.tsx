@@ -13,10 +13,13 @@ import {
   buildCsv,
   comboKey,
   diffAgainst,
-  pickAxis,
+  effectiveAxis,
+  monostaticCutQuery,
   seriesFromResponse,
+  sweepKind,
   uniqueSorted,
   valueAt,
+  type AxisKind,
   type RcsSeries,
 } from '../../lib/rcsSeries';
 import { expandAngleSpec, incidenceAngles } from '../../lib/angles';
@@ -24,18 +27,13 @@ import { downloadBlob, formatNumber } from '../../lib/format';
 import { polPairLabel } from '../../lib/rcs';
 import { sphereRadiusFromGeometry, type TabProps } from './common';
 
-function useRcsSeries(props: TabProps, selected: string[], phiCut: number | undefined, incIdx: number) {
+function useRcsSeries(props: TabProps, selected: string[], cutQuery: { excitation_phi_deg?: number; excitation_theta_deg?: number }, incIdx: number) {
   const { job } = props;
   const mono = job.config.excitation.mode === 'monostatic';
-  const thetas = expandAngleSpec(job.config.excitation.theta_deg);
   const queries = useQueries({
     queries: selected.map((k) => {
       const [rx, tx] = k.split('_') as [Polarization, Polarization];
-      return rcsQueryOptions(job.id, {
-        tx,
-        rx,
-        ...(mono ? (thetas.length > 1 && phiCut !== undefined ? { excitation_phi_deg: phiCut } : {}) : { incidence_index: incIdx }),
-      });
+      return rcsQueryOptions(job.id, { tx, rx, ...(mono ? cutQuery : { incidence_index: incIdx }) });
     }),
   });
   const loading = queries.some((q) => q.isLoading);
@@ -49,12 +47,23 @@ export function RcsTab(props: TabProps) {
   const theme = useUi((s) => s.theme);
   const mono = cfg.excitation.mode === 'monostatic';
   const txPols = cfg.excitation.polarizations;
+  const thetas = useMemo(() => uniqueSorted(expandAngleSpec(cfg.excitation.theta_deg)), [cfg]);
   const phis = useMemo(() => uniqueSorted(expandAngleSpec(cfg.excitation.phi_deg)), [cfg]);
   const incs = useMemo(() => incidenceAngles(cfg.excitation.theta_deg, cfg.excitation.phi_deg), [cfg]);
   const obsPhis = useMemo(
     () => (cfg.observation ? uniqueSorted(expandAngleSpec(cfg.observation.phi_deg)) : []),
     [cfg],
   );
+  const obsThetas = useMemo(
+    () => (cfg.observation ? uniqueSorted(expandAngleSpec(cfg.observation.theta_deg)) : []),
+    [cfg],
+  );
+  // swept variable, decided from the angle sets: θ sweep, φ sweep, or a θ×φ grid (user picks axis + cut)
+  const kind = mono ? sweepKind(thetas, phis) : sweepKind(obsThetas, obsPhis);
+  const [axisPref, setAxisPref] = useState<AxisKind>('theta');
+  const axis = effectiveAxis(kind, axisPref);
+  const [thetaCut, setThetaCut] = useState<number | undefined>(thetas[0]);
+  const [obsThetaCut, setObsThetaCut] = useState<number | undefined>(obsThetas[0]);
 
   const available = COMBOS.filter((c) => txPols.includes(c.tx));
   const [selected, setSelected] = useState<string[]>(() =>
@@ -71,20 +80,29 @@ export function RcsTab(props: TabProps) {
   const [refOn, setRefOn] = useState(false);
   const [radius, setRadius] = useState<number>(geoRadius ?? 1);
 
-  const { loading, data } = useRcsSeries(props, selected, phiCut, incIdx);
+  const cutQuery = useMemo(() => monostaticCutQuery(axis, thetas, phis, thetaCut, phiCut), [axis, thetas, phis, thetaCut, phiCut]);
+  const { loading, data } = useRcsSeries(props, selected, cutQuery, incIdx);
   const series: RcsSeries[] = useMemo(
     () =>
       data
-        .map((d) => seriesFromResponse(d, !mono ? obsPhiCut : undefined))
+        .map((d) =>
+          seriesFromResponse(
+            d,
+            mono
+              ? { axis } // the backend already returned the requested cut
+              : { axis, phi: kind === 'grid' && axis === 'theta' ? obsPhiCut : undefined, theta: kind === 'grid' && axis === 'phi' ? obsThetaCut : undefined },
+          ),
+        )
         .sort((a, b) => COMBOS.findIndex((c) => comboKey(c.rx, c.tx) === a.key) - COMBOS.findIndex((c) => comboKey(c.rx, c.tx) === b.key)),
-    [data, mono, obsPhiCut],
+    [data, mono, axis, kind, obsPhiCut, obsThetaCut],
   );
-  const axis = data[0] ? pickAxis(data[0].theta_deg, data[0].phi_deg) : 'theta';
-  const xLabel = axis === 'phi' ? tr.results.rcs.axisAngle.replace('(°)', 'φ (°)') : mono ? tr.results.rcs.axisIncAngle : tr.results.rcs.axisObsAngle;
+  const xLabel = mono
+    ? axis === 'phi' ? tr.results.rcs.axisIncAnglePhi : tr.results.rcs.axisIncAngle
+    : axis === 'phi' ? tr.results.rcs.axisObsAnglePhi : tr.results.rcs.axisObsAngle;
 
   /* ---- Mie reference ---- */
   const xs = useMemo(() => series[0]?.x ?? [], [series]);
-  const refEnabled = refOn && radius > 0 && xs.length > 0 && axis === 'theta';
+  const refEnabled = refOn && radius > 0 && xs.length > 0 && (mono || axis === 'theta');
   const obsTheta = useMemo(() => (cfg.observation ? expandAngleSpec(cfg.observation.theta_deg) : []), [cfg]);
   const mie = useQuery({
     queryKey: ['mie', mono, radius, cfg.frequency_hz, obsTheta[0], obsTheta[obsTheta.length - 1], obsTheta.length, obsPhiCut ?? 0],
@@ -167,16 +185,20 @@ export function RcsTab(props: TabProps) {
         polar: {
           bgcolor: 'rgba(0,0,0,0)',
           radialaxis: { range: [lo, hi], gridcolor: colors.grid, linecolor: colors.grid, tickfont: { color: colors.dim, size: 10 }, ticksuffix: ' dB' },
-          angularaxis: { direction: 'clockwise', rotation: 90, gridcolor: colors.grid, linecolor: colors.grid, tickfont: { color: colors.dim, size: 10 } },
+          // θ sweeps: half disc with θ = 0 at the top; φ (azimuth) sweeps: full circle, φ = 0 at 3 o'clock, counter-clockwise
+          angularaxis:
+            axis === 'phi'
+              ? { direction: 'counterclockwise', rotation: 0, gridcolor: colors.grid, linecolor: colors.grid, tickfont: { color: colors.dim, size: 10 } }
+              : { direction: 'clockwise', rotation: 90, gridcolor: colors.grid, linecolor: colors.grid, tickfont: { color: colors.dim, size: 10 } },
           // plotly sectors are absolute (counter-clockwise from 3 o'clock): [-90, 90] is the right half-disc
-          sector: maxAng <= 180.001 ? [-90, 90] : [0, 360],
+          sector: axis === 'phi' ? [0, 360] : maxAng <= 180.001 ? [-90, 90] : [0, 360],
         },
         margin: { l: 40, r: 40, t: 20, b: 50 },
       } as Partial<Layout>;
     }
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, refSeries, view, theme, xLabel]);
+  }, [series, refSeries, view, theme, xLabel, axis]);
 
   const diffPlot = useMemo(() => {
     const data: Data[] = diffs.map((d) => ({
@@ -232,12 +254,28 @@ export function RcsTab(props: TabProps) {
           <Field group label={tr.results.rcs.view}>
             <Toggle value={view} onChange={setView} options={[{ value: 'cartesian', label: tr.results.rcs.cartesian }, { value: 'polar', label: tr.results.rcs.polar }]} />
           </Field>
-          {mono && phis.length > 1 && expandAngleSpec(cfg.excitation.theta_deg).length > 1 && (
+          {kind === 'grid' && (
+            <Field group label={tr.results.rcs.sweepAxis}>
+              <Toggle value={axisPref} onChange={setAxisPref} options={[{ value: 'theta', label: 'θ' }, { value: 'phi', label: 'φ' }]} />
+            </Field>
+          )}
+          {mono && kind === 'grid' && axis === 'theta' && (
             <Field label={tr.results.rcs.phiCut}>
               <select value={phiCut} aria-label={tr.results.rcs.phiCut} onChange={(e) => setPhiCut(Number(e.target.value))}>
                 {phis.map((p) => (
                   <option key={p} value={p}>
                     φ = {p}°
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {mono && kind === 'grid' && axis === 'phi' && (
+            <Field label={tr.results.rcs.thetaCut}>
+              <select value={thetaCut} aria-label={tr.results.rcs.thetaCut} onChange={(e) => setThetaCut(Number(e.target.value))}>
+                {thetas.map((t) => (
+                  <option key={t} value={t}>
+                    θ = {t}°
                   </option>
                 ))}
               </select>
@@ -254,12 +292,23 @@ export function RcsTab(props: TabProps) {
               </select>
             </Field>
           )}
-          {!mono && obsPhis.length > 1 && (
+          {!mono && kind === 'grid' && axis === 'theta' && (
             <Field label={tr.results.rcs.phiCut}>
-              <select value={obsPhiCut} onChange={(e) => setObsPhiCut(Number(e.target.value))}>
+              <select value={obsPhiCut} aria-label={tr.results.rcs.phiCut} onChange={(e) => setObsPhiCut(Number(e.target.value))}>
                 {obsPhis.map((p) => (
                   <option key={p} value={p}>
                     φ = {p}°
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {!mono && kind === 'grid' && axis === 'phi' && (
+            <Field label={tr.results.rcs.thetaCut}>
+              <select value={obsThetaCut} aria-label={tr.results.rcs.thetaCut} onChange={(e) => setObsThetaCut(Number(e.target.value))}>
+                {obsThetas.map((t) => (
+                  <option key={t} value={t}>
+                    θ = {t}°
                   </option>
                 ))}
               </select>
@@ -323,7 +372,7 @@ export function RcsTab(props: TabProps) {
             )}
           </div>
           {refOn && !mono && (incs[incIdx]?.theta_deg ?? 0) !== 0 && <div className="alert">{tr.results.rcs.reference.noteBistatic}</div>}
-          {refOn && axis === 'phi' && <div className="alert">{tr.results.rcs.reference.note}</div>}
+          {refOn && !mono && axis === 'phi' && <div className="alert">{tr.results.rcs.reference.noPhiAxis}</div>}
           {refOn && series.some((s) => s.rx !== s.tx) && !series.some((s) => s.rx === s.tx) && <div className="alert info">{tr.results.rcs.reference.onlyCo}</div>}
           {refOn && mie.isLoading && <Loading text={tr.results.rcs.reference.loading} />}
           {refOn && diffs.length > 0 && <PlotlyChart data={diffPlot.data} layout={diffPlot.layout} height={200} testId="diff-chart" />}
