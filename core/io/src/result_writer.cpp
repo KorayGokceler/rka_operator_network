@@ -139,9 +139,9 @@ struct ResultWriter::Impl {
   Hid meta, cur;  // groups kept open while streaming
   Hid jre, jim, cre, cim;
   std::vector<hsize_t> jdims, cdims;
-  std::size_t n_slots = 0;
+  std::size_t n_slots = 0, n_cslots = 0;
   std::vector<double> bre, bim;  // deinterleave buffers
-  bool cur_open = false;
+  bool cur_open = false, coef_open = false, coupled = false;
 };
 
 ResultWriter::ResultWriter(const std::string& path) : p_(new Impl) {
@@ -223,18 +223,57 @@ void ResultWriter::write_timings(double solve_seconds, double total_seconds, std
 void ResultWriter::begin_currents(const std::vector<std::int32_t>& excitations, std::size_t n_triangles,
                                   std::size_t n_coefficients) {
   const hid_t f = p_->file;
-  p_->cur = group(f, "currents");
+  if (p_->cur.id < 0) p_->cur = group(f, "currents");
   p_->n_slots = excitations.size();
   ds_i32(p_->cur, "excitation_index", excitations, {excitations.size()});
   p_->jdims = {excitations.size(), n_triangles, 3};
   p_->jre = create_slab_dataset(p_->cur, "triangle_J_re", p_->jdims);
   p_->jim = create_slab_dataset(p_->cur, "triangle_J_im", p_->jdims);
-  if (n_coefficients > 0) {
-    p_->cdims = {excitations.size(), n_coefficients};
-    p_->cre = create_slab_dataset(p_->cur, "coefficients_re", p_->cdims);
-    p_->cim = create_slab_dataset(p_->cur, "coefficients_im", p_->cdims);
-  }
   p_->cur_open = true;
+  if (n_coefficients > 0) {
+    begin_coefficients(excitations, n_coefficients);
+    p_->coupled = true;
+  }
+}
+
+void ResultWriter::begin_coefficients(const std::vector<std::int32_t>& excitations, std::size_t n_coefficients) {
+  if (p_->coef_open) throw ResultError("begin_coefficients: zaten çağrıldı");
+  if (excitations.empty() || n_coefficients == 0) throw ResultError("begin_coefficients: boş küme");
+  if (p_->cur.id < 0) p_->cur = group(p_->file, "currents");
+  ds_i32(p_->cur, "coefficient_excitation_index", excitations, {excitations.size()});
+  p_->n_cslots = excitations.size();
+  p_->cdims = {excitations.size(), n_coefficients};
+  p_->cre = create_slab_dataset(p_->cur, "coefficients_re", p_->cdims);
+  p_->cim = create_slab_dataset(p_->cur, "coefficients_im", p_->cdims);
+  p_->coef_open = true;
+}
+
+void ResultWriter::write_coefficients(std::size_t slot, const std::complex<double>* coeffs) {
+  if (!p_->coef_open || slot >= p_->n_cslots) throw ResultError("write_coefficients: geçersiz yuva");
+  const std::size_t nc = p_->cdims[1];
+  p_->bre.resize(nc);
+  p_->bim.resize(nc);
+  for (std::size_t i = 0; i < nc; ++i) {
+    p_->bre[i] = coeffs[i].real();
+    p_->bim[i] = coeffs[i].imag();
+  }
+  write_slab(p_->cre, slot, p_->cdims, p_->bre.data());
+  write_slab(p_->cim, slot, p_->cdims, p_->bim.data());
+}
+
+void ResultWriter::write_rwg(std::span<const std::int32_t> edge_v0, std::span<const std::int32_t> edge_v1,
+                             std::span<const std::int32_t> tri_plus, std::span<const std::int32_t> tri_minus,
+                             std::span<const std::int32_t> vert_plus, std::span<const std::int32_t> vert_minus) {
+  const std::size_t n = edge_v0.size();
+  for (auto sp : {edge_v1, tri_plus, tri_minus, vert_plus, vert_minus})
+    if (sp.size() != n) throw ResultError("write_rwg: dizi uzunlukları uyuşmuyor");
+  Hid g(H5Gcreate2(p_->file, "mesh/rwg", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT), H5Gclose, "mesh/rwg");
+  ds_i32(g, "edge_v0", edge_v0, {n});
+  ds_i32(g, "edge_v1", edge_v1, {n});
+  ds_i32(g, "tri_plus", tri_plus, {n});
+  ds_i32(g, "tri_minus", tri_minus, {n});
+  ds_i32(g, "vert_plus", vert_plus, {n});
+  ds_i32(g, "vert_minus", vert_minus, {n});
 }
 
 void ResultWriter::write_current(std::size_t slot, const std::complex<double>* J, const std::complex<double>* coeffs) {
@@ -248,17 +287,9 @@ void ResultWriter::write_current(std::size_t slot, const std::complex<double>* J
   }
   write_slab(p_->jre, slot, p_->jdims, p_->bre.data());
   write_slab(p_->jim, slot, p_->jdims, p_->bim.data());
-  if (!p_->cdims.empty()) {
+  if (p_->coupled) {
     if (!coeffs) throw ResultError("write_current: katsayılar bekleniyordu");
-    const std::size_t nc = p_->cdims[1];
-    p_->bre.resize(nc);
-    p_->bim.resize(nc);
-    for (std::size_t i = 0; i < nc; ++i) {
-      p_->bre[i] = coeffs[i].real();
-      p_->bim[i] = coeffs[i].imag();
-    }
-    write_slab(p_->cre, slot, p_->cdims, p_->bre.data());
-    write_slab(p_->cim, slot, p_->cdims, p_->bim.data());
+    write_coefficients(slot, coeffs);
   }
 }
 

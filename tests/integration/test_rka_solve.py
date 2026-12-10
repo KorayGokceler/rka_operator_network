@@ -437,3 +437,128 @@ def test_validation_compare_sphere(run_solver, meshes, tmp_path):
                        capture_output=True, text=True, cwd=ROOT, env={**os.environ, "PYTHONPATH": f"{ROOT / 'python'}:{ROOT}"})
     print(p.stdout, p.stderr)
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+# ------------------------------------------------------------------ coefficients / RWG / initial guess
+def _coef_job(mesh, coeff, currents="none", **kw):
+    exc = {"mode": "monostatic", "theta_deg": [0, 90], "phi_deg": [0, 90], "polarizations": ["theta", "phi"]}
+    return job(mesh, excitation=exc, outputs={"save_currents": currents, "save_coefficients": coeff, **kw})
+
+
+def test_save_coefficients_subsets(run_solver, meshes):
+    full = run_solver(_coef_job(meshes["sphere_ka1"], True))
+    assert full.rc == 0, full.stderr
+    with ResultFile(full.output) as rf:
+        assert rf.available_currents() == []  # save_currents none: no triangle_J, coefficients still written
+        assert rf.available_coefficients() == list(range(8))
+        n = r_n = rf.meta["n_unknowns"]
+        idx, C = rf.coefficient_subset()
+        assert C.shape == (8, n) and list(idx) == list(range(8)) and np.abs(C).max() > 0
+        assert not rf.has_rwg
+        ref = {e: rf.coefficients(e) for e in range(8)}
+    for spec, want in [({"every": 3}, [0, 3, 6]), ([5, 1, 5], [1, 5]), ({"every": 1}, list(range(8))), (False, [])]:
+        r = run_solver(_coef_job(meshes["sphere_ka1"], spec))
+        assert r.rc == 0, r.stderr
+        with ResultFile(r.output) as rf:
+            assert rf.available_coefficients() == want
+            for e in want:
+                np.testing.assert_allclose(rf.coefficients(e), ref[e], rtol=1e-10, atol=1e-14)
+            if not want:
+                assert "currents/coefficients_re" not in rf._f and rf.coefficients(0) is None
+    # independent of the triangle_J slots: save_currents=first + coefficients of excitations 2 and 7
+    r = run_solver(_coef_job(meshes["sphere_ka1"], [2, 7], currents="first"))
+    with ResultFile(r.output) as rf:
+        assert rf.available_currents() == [0] and rf.available_coefficients() == [2, 7]
+        np.testing.assert_allclose(rf.coefficients(7), ref[7], rtol=1e-10, atol=1e-14)
+    bad = run_solver(_coef_job(meshes["sphere_ka1"], [8]))
+    assert bad.rc != 0 and bad.events[-1]["event"] == "error"
+
+
+def test_save_rwg_consistent_with_triangles(run_solver, meshes):
+    r = run_solver(_coef_job(meshes["plate"], [0], save_rwg=True))   # open surface: boundary edges carry no unknown
+    assert r.rc == 0, r.stderr
+    r2 = run_solver(_coef_job(meshes["sphere_ka1"], False, save_rwg=True))
+    for run in (r, r2):
+        with ResultFile(run.output) as rf:
+            assert rf.has_rwg
+            v, t = rf.mesh()
+            g = rf.rwg()
+            n = rf.meta["n_unknowns"]
+            assert all(a.shape == (n,) and a.dtype == np.int32 for a in g.values())
+            tp, tm = g["tri_plus"], g["tri_minus"]
+            assert (tp != tm).all() and tp.min() >= 0 and tm.max() < len(t)
+            for key, tri in (("vert_plus", tp), ("vert_minus", tm)):
+                assert all(g[key][i] in t[tri[i]] for i in range(n))
+            for i in range(n):
+                e = {g["edge_v0"][i], g["edge_v1"][i]}
+                assert e <= set(t[tp[i]]) and e <= set(t[tm[i]])
+                assert g["vert_plus"][i] not in e and g["vert_minus"][i] not in e
+            # every interior edge appears exactly once, in a unique unknown
+            keys = {tuple(sorted((int(a), int(b)))) for a, b in zip(g["edge_v0"], g["edge_v1"])}
+            assert len(keys) == n
+            counts: dict = {}
+            for tri in t:
+                for a, b in ((0, 1), (1, 2), (2, 0)):
+                    k = tuple(sorted((int(tri[a]), int(tri[b]))))
+                    counts[k] = counts.get(k, 0) + 1
+            assert keys == {k for k, c in counts.items() if c == 2}
+            # orientation: edge v0->v1 runs counter-clockwise in T+
+            for i in range(0, n, max(1, n // 50)):
+                tri = list(t[tp[i]])
+                a = tri.index(g["edge_v0"][i])
+                assert tri[(a + 1) % 3] == g["edge_v1"][i]
+
+
+def _write_guess(path, idx, C):
+    import h5py
+    with h5py.File(path, "w") as f:
+        f["excitation_index"] = np.asarray(idx, dtype=np.int32)
+        f["coeff_re"] = np.ascontiguousarray(C.real)
+        f["coeff_im"] = np.ascontiguousarray(C.imag)
+
+
+def test_initial_guess(run_solver, meshes, tmp_path):
+    mesh = meshes["sphere_ka1"]
+    base = dict(excitation=mono(0.0, pols=("theta",)), solver={"type": "gmres", "tol": 1e-8, "preconditioner": "none"})
+    exact = run_solver(job(mesh, method="mom", outputs={"save_currents": "none", "save_coefficients": True}, **base))
+    assert exact.rc == 0, exact.stderr
+    with ResultFile(exact.output) as rf:
+        x = rf.coefficients(0)
+        sig_ref = rf.sigma_m2()
+    cold_cfg = dict(solver={"type": "gmres", "tol": 1e-3, "preconditioner": "none"}, excitation=base["excitation"])
+    cold = run_solver(job(mesh, method="mom", **cold_cfg))
+    n_cold = cold.of("excitation_done")[0]["iterations"]
+    assert n_cold >= 5
+
+    gp = tmp_path / "exact.h5"
+    _write_guess(gp, [0], x[None, :])
+    cfg = {**cold_cfg, "solver": {**cold_cfg["solver"], "initial_guess": str(gp)}}
+    warm = run_solver(job(mesh, method="mom", **cfg))
+    assert warm.rc == 0, warm.stderr
+    assert warm.of("excitation_done")[0]["iterations"] == 0
+    with ResultFile(warm.output) as rf:
+        np.testing.assert_allclose(rf.sigma_m2(), sig_ref, rtol=1e-5)
+
+    rng = np.random.default_rng(0)
+    pert = x * (1.0 + 0.05 * (rng.standard_normal(x.size) + 1j * rng.standard_normal(x.size)))
+    gp2 = tmp_path / "pert.h5"
+    _write_guess(gp2, [0], pert[None, :])
+    cfg["solver"]["initial_guess"] = str(gp2)
+    pr = run_solver(job(mesh, method="mom", **cfg))
+    assert pr.rc == 0, pr.stderr
+    n_pert = pr.of("excitation_done")[0]["iterations"]
+    assert 0 < n_pert < n_cold, (n_pert, n_cold)
+
+    # excitation not listed in the file -> normal cold start; wrong width / missing file -> input error
+    gp3 = tmp_path / "other.h5"
+    _write_guess(gp3, [5], x[None, :])
+    cfg["solver"]["initial_guess"] = str(gp3)
+    other = run_solver(job(mesh, method="mom", **cfg))
+    assert other.of("excitation_done")[0]["iterations"] == n_cold
+    gp4 = tmp_path / "short.h5"
+    _write_guess(gp4, [0], x[None, :10])
+    cfg["solver"]["initial_guess"] = str(gp4)
+    bad = run_solver(job(mesh, method="mom", **cfg))
+    assert bad.rc == 2 and bad.events[-1]["event"] == "error"
+    cfg["solver"]["initial_guess"] = str(tmp_path / "nope.h5")
+    assert run_solver(job(mesh, method="mom", **cfg)).rc == 2

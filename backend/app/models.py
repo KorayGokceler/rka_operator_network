@@ -97,7 +97,9 @@ class ObservationCfg(_Strict):
 
 class OutputsCfg(_Strict):
     save_currents: Literal["none", "first", "all"] = "first"
-    save_coefficients: bool = False
+    # false | true (= all) | {"every": k} | [excitation indices]  (docs/contracts/solver_cli.md)
+    save_coefficients: Union[bool, dict[str, int], list[int]] = False
+    save_rwg: bool = False
 
 
 class JobConfig(_Strict):

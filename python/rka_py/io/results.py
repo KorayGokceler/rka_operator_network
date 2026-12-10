@@ -182,12 +182,57 @@ class ResultFile:
         re, im = self.current_vectors(excitation)
         return np.sqrt(np.sum(re * re + im * im, axis=1))
 
-    def coefficients(self, excitation: int) -> Optional[np.ndarray]:
+    def available_coefficients(self) -> list[int]:
+        """Excitation indices with stored RWG coefficients (/currents/coefficient_excitation_index; files written
+        before the index existed tie the coefficients to /currents/excitation_index)."""
         if "currents/coefficients_re" not in self._f:
+            return []
+        for key in ("currents/coefficient_excitation_index", "currents/excitation_index"):
+            if key in self._f:
+                return [int(x) for x in self._f[key][()]]
+        return []
+
+    def coefficients(self, excitation: int) -> Optional[np.ndarray]:
+        """Complex RWG coefficients (N,) of one excitation, or None if they were not saved."""
+        avail = self.available_coefficients()
+        if excitation not in avail:
             return None
-        s = self._current_slot(excitation)
+        s = avail.index(excitation)
         return (np.asarray(self._f["currents/coefficients_re"][s])
                 + 1j * np.asarray(self._f["currents/coefficients_im"][s]))
+
+    def coefficient_subset(self, indices: Optional[Sequence[int]] = None) -> tuple[np.ndarray, np.ndarray]:
+        """(excitation_indices (Nc,), coefficients complex (Nc, N)); ``indices`` selects stored excitations
+        (default: all stored ones, in file order)."""
+        avail = self.available_coefficients()
+        if not avail:
+            raise KeyError("coefficients were not saved (outputs.save_coefficients)")
+        sel = list(avail) if indices is None else [int(i) for i in indices]
+        slots = []
+        for e in sel:
+            if e not in avail:
+                raise KeyError(e)
+            slots.append(avail.index(e))
+        order = np.argsort(slots)
+        re = np.empty((len(sel), self._f["currents/coefficients_re"].shape[1]), dtype=np.float64)
+        im = np.empty_like(re)
+        for i in order:  # h5py wants increasing slot order for fancy indexing; loop is simple and robust
+            re[i] = self._f["currents/coefficients_re"][slots[i]]
+            im[i] = self._f["currents/coefficients_im"][slots[i]]
+        return np.asarray(sel, dtype=np.int64), re + 1j * im
+
+    # -- RWG topology --------------------------------------------------------
+    RWG_KEYS = ("edge_v0", "edge_v1", "tri_plus", "tri_minus", "vert_plus", "vert_minus")
+
+    @property
+    def has_rwg(self) -> bool:
+        return "mesh/rwg/edge_v0" in self._f
+
+    def rwg(self) -> dict[str, np.ndarray]:
+        """RWG topology in the solver's unknown ordering (outputs.save_rwg): int32 (N,) arrays keyed by RWG_KEYS."""
+        if not self.has_rwg:
+            raise KeyError("RWG topology was not saved (outputs.save_rwg)")
+        return {k: np.asarray(self._f[f"mesh/rwg/{k}"], dtype=np.int32) for k in self.RWG_KEYS}
 
 
 def write_result(
@@ -324,6 +369,7 @@ def write_result(
             g.create_dataset("triangle_J_re", data=jre, compression="gzip", compression_opts=1)
             g.create_dataset("triangle_J_im", data=jim, compression="gzip", compression_opts=1)
             if coefficients:
+                g.create_dataset("coefficient_excitation_index", data=np.array(idx, dtype="<i4"))
                 if sorted(int(k) for k in coefficients) != idx:
                     raise ValueError("coefficients, currents ile aynı uyarımları içermeli")
                 cre = np.stack([np.asarray(coefficients[k]).real for k in idx]).astype("<f8")

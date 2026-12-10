@@ -131,6 +131,42 @@ TEST(Job, FullConfigAndOrdering) {
   EXPECT_EQ(c.raw_json, txt);
 }
 
+TEST(Job, SaveCoefficientsVariants) {
+  auto parse = [](const std::string& outputs, const std::string& extra = "") {
+    return parse_job_config(R"({"mesh":{"file":"a"},"excitation":{"theta_deg":{"start":0,"stop":9,"step":1},"polarizations":["theta","phi"]},)" +
+                            extra + R"("outputs":)" + outputs + "}");
+  };
+  auto c = parse(R"({})");
+  EXPECT_FALSE(c.save_coefficients);
+  EXPECT_FALSE(c.save_rwg);
+  EXPECT_TRUE(c.coefficient_excitations().empty());
+  c = parse(R"({"save_coefficients": false})");
+  EXPECT_FALSE(c.save_coefficients);
+  c = parse(R"({"save_coefficients": true, "save_rwg": true})");
+  EXPECT_TRUE(c.save_coefficients);
+  EXPECT_TRUE(c.save_rwg);
+  EXPECT_EQ(c.coefficient_excitations().size(), 20u);
+  c = parse(R"({"save_coefficients": {"every": 4}})");
+  EXPECT_TRUE(c.save_coefficients);
+  EXPECT_EQ(c.coefficient_excitations(), (std::vector<std::int32_t>{0, 4, 8, 12, 16}));
+  c = parse(R"({"save_coefficients": {"every": 1}})");
+  EXPECT_EQ(c.coefficient_excitations().size(), 20u);
+  c = parse(R"({"save_coefficients": [7, 3, 3, 19]})");
+  EXPECT_EQ(c.coefficient_excitations(), (std::vector<std::int32_t>{3, 7, 19}));
+  c = parse(R"({"save_coefficients": []})");
+  EXPECT_FALSE(c.save_coefficients);
+  for (const char* bad : {R"({"save_coefficients": [20]})", R"({"save_coefficients": [-1]})", R"({"save_coefficients": {"every": 0}})",
+                          R"({"save_coefficients": {"step": 2}})", R"({"save_coefficients": "all"})", R"({"save_coefficients": [1.5]})",
+                          R"({"save_rwg": 1})"})
+    EXPECT_THROW(parse(bad), ConfigError) << bad;
+  // initial guess
+  c = parse(R"({})", R"("solver":{"type":"gmres","initial_guess":"/x/g.h5"},)");
+  EXPECT_EQ(c.initial_guess, "/x/g.h5");
+  EXPECT_TRUE(parse(R"({})").initial_guess.empty());
+  EXPECT_THROW(parse(R"({})", R"("solver":{"initial_guess":""},)"), ConfigError);
+  EXPECT_THROW(parse(R"({})", R"("solver":{"initial_guess":3},)"), ConfigError);
+}
+
 TEST(Job, Validation) {
   auto bad = [](const std::string& body) {
     EXPECT_THROW(parse_job_config(body), ConfigError) << body;
@@ -423,6 +459,46 @@ TEST(ResultWriter, MonostaticRoundTrip) {
   EXPECT_DOUBLE_EQ(jre[12 + 7], 14.0);  // slot 1 was written with 2x
   auto cre = read_ds<double>(f, "currents/coefficients_re", H5T_NATIVE_DOUBLE);
   EXPECT_DOUBLE_EQ(cre[6 + 3], 3.0);
+  H5Fclose(f);
+}
+
+TEST(ResultWriter, IndependentCoefficientsAndRwg) {
+  TmpFile tf("rka_io_test_coef.h5");
+  const std::vector<double> verts{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+  const std::vector<std::int32_t> tris{0, 1, 2, 1, 3, 2};
+  const std::vector<double> th{0, 10, 20}, ph{0, 0, 0}, sg(3 * 1 * 2, 1.0);
+  {
+    ResultWriter w(tf.path);
+    ResultHeader h;
+    h.method = "mom";
+    h.formulation = "EFIE";
+    h.mode = "monostatic";
+    h.vertices = verts;
+    h.triangles = tris;
+    h.theta_deg = th;
+    h.phi_deg = ph;
+    h.polarizations = {"theta"};
+    w.write_header(h);
+    const std::vector<std::int32_t> a{0}, b{1}, c{2}, d{0}, e{3};
+    w.write_rwg(a, b, c, d, e, a);
+    w.begin_currents({0}, 2, 0);
+    const std::vector<std::complex<double>> J(6, {1.0, 0.0});
+    w.write_current(0, J.data(), nullptr);  // coefficient subset has the same size as the J slots: must still work
+    w.begin_coefficients({1}, 1);
+    const std::complex<double> cf(5.0, -5.0);
+    w.write_coefficients(0, &cf);
+    EXPECT_THROW(w.write_coefficients(1, &cf), ResultError);
+    w.write_rcs(sg, sg, sg, {3, 1, 2});
+    w.close();
+  }
+  hid_t f = H5Fopen(tf.path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+  ASSERT_GE(f, 0);
+  EXPECT_EQ(read_ds<std::int32_t>(f, "currents/excitation_index", H5T_NATIVE_INT32), (std::vector<std::int32_t>{0}));
+  EXPECT_EQ(read_ds<std::int32_t>(f, "currents/coefficient_excitation_index", H5T_NATIVE_INT32), (std::vector<std::int32_t>{1}));
+  EXPECT_EQ(dims_of(f, "currents/coefficients_re", H5T_FLOAT, 8), (std::vector<hsize_t>{1, 1}));
+  EXPECT_DOUBLE_EQ(read_ds<double>(f, "currents/coefficients_im", H5T_NATIVE_DOUBLE)[0], -5.0);
+  EXPECT_EQ(read_ds<std::int32_t>(f, "mesh/rwg/vert_plus", H5T_NATIVE_INT32), (std::vector<std::int32_t>{3}));
+  EXPECT_EQ(dims_of(f, "mesh/rwg/tri_minus", H5T_INTEGER, 4), (std::vector<hsize_t>{1}));
   H5Fclose(f);
 }
 

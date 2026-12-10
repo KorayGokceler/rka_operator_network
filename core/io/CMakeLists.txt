@@ -7,7 +7,8 @@ endif()
 add_library(rka_io STATIC
   src/job.cpp
   src/events.cpp
-  src/result_writer.cpp)
+  src/result_writer.cpp
+  src/initial_guess.cpp)
 add_library(rka::io ALIAS rka_io)
 target_include_directories(rka_io PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(rka_io PUBLIC rka::common)

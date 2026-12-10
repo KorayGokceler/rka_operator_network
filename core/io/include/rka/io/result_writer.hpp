@@ -56,10 +56,22 @@ public:
   void write_header(const ResultHeader& h);
 
   // Creates /currents for `excitations.size()` slots: triangle_J_re/im (Ns, Nt, 3) and, if
-  // n_coefficients > 0, coefficients_re/im (Ns, N).
+  // n_coefficients > 0, coefficients_re/im (Ns, N) for the same excitations (legacy coupling; the
+  // coefficient_excitation_index is then equal to excitation_index). For independent coefficient
+  // subsets (outputs.save_coefficients) use begin_coefficients() instead (n_coefficients = 0 here).
   void begin_currents(const std::vector<std::int32_t>& excitations, std::size_t n_triangles, std::size_t n_coefficients);
   // J: Nt*3 complex values, row-major (triangle, component); coeffs: N values or nullptr.
   void write_current(std::size_t slot, const std::complex<double>* J, const std::complex<double>* coeffs);
+
+  // /currents/coefficients_re/_im (Nc, N) + /currents/coefficient_excitation_index (Nc,): RWG coefficients of
+  // the listed excitations, independent of the triangle_J slots. Call once, then write_coefficients per slot.
+  void begin_coefficients(const std::vector<std::int32_t>& excitations, std::size_t n_coefficients);
+  void write_coefficients(std::size_t slot, const std::complex<double>* coeffs);
+
+  // /mesh/rwg/{edge_v0,edge_v1,tri_plus,tri_minus,vert_plus,vert_minus} (N,) int32, all of the same length.
+  void write_rwg(std::span<const std::int32_t> edge_v0, std::span<const std::int32_t> edge_v1,
+                 std::span<const std::int32_t> tri_plus, std::span<const std::int32_t> tri_minus,
+                 std::span<const std::int32_t> vert_plus, std::span<const std::int32_t> vert_minus);
 
   // sigma / far field: monostatic dims (Na, Np, 2); bistatic (Na, Np, No, 2) (obs_* then non-empty).
   void write_rcs(std::span<const double> sigma_m2, std::span<const double> far_field_re,

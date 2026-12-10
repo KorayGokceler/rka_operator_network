@@ -19,6 +19,7 @@
 #endif
 
 #include "rka/geometry/prepare.hpp"
+#include "rka/io/initial_guess.hpp"
 #include "rka/io/job.hpp"
 #include "rka/io/result_writer.hpp"
 #include "rka/mom/assembler.hpp"
@@ -100,6 +101,7 @@ struct Ctx {
   mom::Formulation form = mom::Formulation::Auto;
   std::string form_name, method, solver_type, precond;
   std::vector<mom::PlaneWave> waves;  // per excitation (e = i_angle * n_pol + i_pol)
+  std::unique_ptr<io::InitialGuessFile> guess;  // solver.initial_guess (Krylov solvers only)
 
   void check_stop() const {
     if (stop.flag.load()) throw Cancelled{};
@@ -130,17 +132,19 @@ public:
         obs_ph_[i] = cfg.obs_phi_deg[i] * PI / 180.0;
       }
     }
-    // currents
-    std::string mode = cfg.save_currents;
-    if (mode == "none" && cfg.save_coefficients) mode = "first";  // coefficients live in /currents
-    n_saved_ = mode == "all" ? cfg.n_excitations() : (mode == "first" ? 1 : 0);
-    save_coeffs_ = cfg.save_coefficients && n_saved_ > 0;
+    // triangle-centroid currents (save_currents) and RWG coefficients (save_coefficients) are independent
+    n_saved_ = cfg.save_currents == "all" ? cfg.n_excitations() : (cfg.save_currents == "first" ? 1 : 0);
     if (n_saved_ > 0) {
       std::vector<std::int32_t> idx(n_saved_);
       for (std::size_t i = 0; i < n_saved_; ++i) idx[i] = static_cast<std::int32_t>(i);
-      writer_.begin_currents(idx, static_cast<std::size_t>(pm.mesh.n_triangles()),
-                             save_coeffs_ ? static_cast<std::size_t>(pm.rwg.size()) : 0);
+      writer_.begin_currents(idx, static_cast<std::size_t>(pm.mesh.n_triangles()), 0);
       jbuf_.resize(static_cast<std::size_t>(pm.mesh.n_triangles()) * 3);
+    }
+    const std::vector<std::int32_t> cidx = cfg.coefficient_excitations();
+    if (!cidx.empty()) {
+      writer_.begin_coefficients(cidx, static_cast<std::size_t>(pm.rwg.size()));
+      coeff_slot_.assign(cfg.n_excitations(), -1);
+      for (std::size_t i = 0; i < cidx.size(); ++i) coeff_slot_[static_cast<std::size_t>(cidx[i])] = static_cast<std::int32_t>(i);
     }
   }
 
@@ -160,8 +164,9 @@ public:
       const std::size_t nt = static_cast<std::size_t>(J.rows());
       for (std::size_t t = 0; t < nt; ++t)
         for (int c = 0; c < 3; ++c) jbuf_[t * 3 + c] = J(static_cast<Eigen::Index>(t), c);
-      writer_.write_current(e, jbuf_.data(), save_coeffs_ ? x.data() : nullptr);
+      writer_.write_current(e, jbuf_.data(), nullptr);
     }
+    if (!coeff_slot_.empty() && coeff_slot_[e] >= 0) writer_.write_coefficients(static_cast<std::size_t>(coeff_slot_[e]), x.data());
     residuals_[e] = std::move(hist);
     iterations_[e] = iterations;
   }
@@ -189,7 +194,7 @@ private:
   io::ResultWriter& writer_;
   mom::FarFieldEvaluator ff_;
   std::size_t na_ = 0, np_ = 0, no_ = 1, n_saved_ = 0;
-  bool save_coeffs_ = false;
+  std::vector<std::int32_t> coeff_slot_;  // excitation -> coefficient slot (-1 = not saved)
   std::vector<double> sigma_, ffre_, ffim_, obs_th_, obs_ph_;
   std::vector<std::vector<double>> residuals_;
   std::vector<std::int32_t> iterations_;
@@ -238,7 +243,10 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
     const auto te = Clock::now();
     b = mom::plane_wave_rhs(asmb, c.waves[e]);
     const double bn = b.norm();
-    if (have[ip] && (b - prev_b[ip]).norm() < 0.7 * bn) x = prev_x[ip];
+    if (c.guess && c.guess->has(e)) {  // user-supplied initial guess (e.g. surrogate prediction) replaces the warm start
+      x.resize(N);
+      c.guess->read(e, x.data());
+    } else if (have[ip] && (b - prev_b[ip]).norm() < 0.7 * bn) x = prev_x[ip];
     else x = VectorXc::Zero(N);
 
     const long ex = static_cast<long>(e), nex = static_cast<long>(n_exc);
@@ -541,6 +549,15 @@ static int run_inner(Ctx& c) {
                                          " kullanılabilir" + (have_mlfma ? " (method=mlfma kullanın)" : " (MLFMA bu derlemede yok)"));
   }
 
+  // ---- solver.initial_guess (used by the Krylov solvers; the direct LU solver ignores it)
+  if (!cfg.initial_guess.empty()) {
+    try {
+      c.guess = std::make_unique<io::InitialGuessFile>(cfg.initial_guess, static_cast<std::size_t>(N));
+    } catch (const io::ConfigError& e) {
+      throw JobError(kExitInput, e.what());
+    }
+  }
+
   // ---- solver / preconditioner policy
   c.solver_type = cfg.solver;
   if (c.solver_type == "auto") c.solver_type = c.method == "mom" ? "direct" : "gmres";
@@ -550,6 +567,8 @@ static int run_inner(Ctx& c) {
   // (core/mlfma/README.md: the only preconditioner that converges for EFIE, robust and small for CFIE).
   if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" ? "sai" : "block_jacobi");
   if (c.solver_type == "direct") c.precond = "none";
+  if (c.guess && c.solver_type == "direct")
+    std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");
 
   // ---- setup event (MLFMA emits its own once the octree exists: levels/memory are known only then)
   if (c.method == "mom") {
@@ -595,6 +614,8 @@ static int run_inner(Ctx& c) {
       h.phi_deg = cfg.inc_phi_deg;
       h.polarizations = cfg.polarizations;
       writer->write_header(h);
+      if (cfg.save_rwg)
+        writer->write_rwg(pm.rwg.edge_v0, pm.rwg.edge_v1, pm.rwg.tri_plus, pm.rwg.tri_minus, pm.rwg.vert_plus, pm.rwg.vert_minus);
 
       if (c.method == "mom") run_dense(c, pm, *writer, solve_seconds);
 #ifdef RKA_HAVE_MLFMA

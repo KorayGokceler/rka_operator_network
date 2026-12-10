@@ -102,8 +102,12 @@ Details:
   bistatic -> sigma over the observation grid `(Na, Np, No, 2)`. Complex far fields in `far_field_re/im`.
   Far field: 6-point rule per triangle (`FarFieldEvaluator`).
 * Currents at triangle centroids (`currents_at_centroids`): `save_currents` none | first | all; they are streamed
-  into the file one excitation at a time (gzip level 1). `save_coefficients: true` stores the RWG coefficients next
-  to them (if `save_currents` is `none` the first excitation is saved).
+  into the file one excitation at a time (gzip level 1). `save_coefficients` (`false | true | {"every": k} | [indices]`)
+  stores the RWG coefficients `(Nc, N)` of the selected excitations in `/currents/coefficients_re/im`, with
+  `/currents/coefficient_excitation_index`; it is independent of `save_currents`. `save_rwg: true` writes the RWG
+  topology (`/mesh/rwg/*`, solver unknown ordering) next to the mesh that was actually solved.
+* `solver.initial_guess` (HDF5, see `docs/contracts/solver_cli.md`): per-excitation Krylov start vectors, e.g. a surrogate
+  prediction; an exact guess gives 0 iterations.
 * `/meta`: `config_json` is the job.json text verbatim; `solve_seconds` covers the whole solve stage (including the
   far-field evaluation), `total_seconds` the whole run, `peak_memory_bytes` is `ru_maxrss`.
 

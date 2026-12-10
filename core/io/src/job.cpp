@@ -202,6 +202,8 @@ JobConfig parse_job_config(const std::string& text) {
       c.max_iter = get_int(*s, "max_iter", "solver", 1000);
       c.preconditioner = choice(get_string(*s, "preconditioner", "solver", "auto"),
                                 {"auto", "none", "block_jacobi", "ilu0", "sai"}, "solver.preconditioner");
+      c.initial_guess = get_string(*s, "initial_guess", "solver", "");
+      if (const json* g = find(*s, "initial_guess"); g && c.initial_guess.empty()) fail("solver.initial_guess boş olamaz");
       if (c.restart < 1 || c.restart > 10000) fail("solver.restart [1,10000] aralığında olmalı");
       if (!(c.tol > 0.0) || !(c.tol < 1.0)) fail("solver.tol (0,1) aralığında olmalı");
       if (c.max_iter < 1 || c.max_iter > 1000000) fail("solver.max_iter [1,1e6] aralığında olmalı");
@@ -242,7 +244,36 @@ JobConfig parse_job_config(const std::string& text) {
     // --- outputs
     if (const json* o = section(root, "outputs")) {
       c.save_currents = choice(get_string(*o, "save_currents", "outputs", "first"), {"none", "first", "all"}, "outputs.save_currents");
-      c.save_coefficients = get_bool(*o, "save_coefficients", "outputs", false);
+      c.save_rwg = get_bool(*o, "save_rwg", "outputs", false);
+      if (const json* sc = find(*o, "save_coefficients")) {
+        if (sc->is_boolean()) {
+          c.coeff_all = sc->get<bool>();
+        } else if (sc->is_object()) {
+          const json* ev = find(*sc, "every");
+          if (!ev || !ev->is_number()) fail("outputs.save_coefficients.every bir tamsayı olmalı");
+          const double d = ev->get<double>();
+          if (!std::isfinite(d) || d != std::floor(d) || d < 1 || d > 1e9) fail("outputs.save_coefficients.every >= 1 tamsayı olmalı");
+          c.coeff_every = static_cast<std::size_t>(d);
+          if (c.coeff_every == 1) {
+            c.coeff_all = true;
+            c.coeff_every = 0;
+          }
+        } else if (sc->is_array()) {
+          const std::size_t ne = c.n_excitations();
+          for (const auto& x : *sc) {
+            if (!x.is_number()) fail("outputs.save_coefficients listesi tamsayı içermeli");
+            const double d = x.get<double>();
+            if (!std::isfinite(d) || d != std::floor(d) || d < 0 || d >= static_cast<double>(ne))
+              fail("outputs.save_coefficients: uyarım indeksi aralık dışı (0.." + std::to_string(ne) + ")");
+            c.coeff_list.push_back(static_cast<std::size_t>(d));
+          }
+          std::sort(c.coeff_list.begin(), c.coeff_list.end());
+          c.coeff_list.erase(std::unique(c.coeff_list.begin(), c.coeff_list.end()), c.coeff_list.end());
+        } else {
+          fail("outputs.save_coefficients false/true, {\"every\": k} veya indeks listesi olmalı");
+        }
+        c.save_coefficients = !c.coefficient_excitations().empty();
+      }
     }
 
     if (c.n_excitations() > 10'000'000) fail("uyarım sayısı çok büyük");

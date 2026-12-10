@@ -2,6 +2,7 @@
 // job.json parsing (docs/contracts/solver_cli.md): typed structs, defaults, validation, angle specs.
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -47,6 +48,9 @@ struct JobConfig {
   double tol = 1e-3;
   int max_iter = 1000;
   std::string preconditioner = "auto";
+  // solver.initial_guess: HDF5 file with complex RWG coefficients used as the Krylov initial guess x0
+  // (datasets coeff_re / coeff_im (Nexc, N), excitation_index (Nexc,)); empty = none.
+  std::string initial_guess;
 
   // excitation / observation
   std::string mode = "monostatic";  // "monostatic" | "bistatic"
@@ -60,7 +64,14 @@ struct JobConfig {
 
   // outputs
   std::string save_currents = "first";  // "none" | "first" | "all"
+  // outputs.save_coefficients: false | true (= all) | {"every": k} | [excitation indices].
+  // `save_coefficients` is true iff at least one excitation is selected; the selection is
+  // coefficient_excitations() (sorted, unique, 0-based excitation indices).
   bool save_coefficients = false;
+  bool coeff_all = false;                 // true / {"every": 1}
+  std::size_t coeff_every = 0;            // {"every": k}: 0, k, 2k, ... (0 = not used)
+  std::vector<std::size_t> coeff_list;    // explicit list (sorted, unique)
+  bool save_rwg = false;                  // write /mesh/rwg/*
 
   std::string raw_json;  // the job.json text (stored as /meta config_json)
 
@@ -72,6 +83,19 @@ struct JobConfig {
   // excitation index e = i_angle * n_pol + i_pol
   static std::size_t excitation_index(std::size_t i_angle, std::size_t i_pol, std::size_t n_pol) {
     return i_angle * n_pol + i_pol;
+  }
+  // Excitation indices whose RWG coefficients are written (empty if save_coefficients is false).
+  std::vector<std::int32_t> coefficient_excitations() const {
+    std::vector<std::int32_t> out;
+    const std::size_t ne = n_excitations();
+    if (coeff_all) {
+      for (std::size_t e = 0; e < ne; ++e) out.push_back(static_cast<std::int32_t>(e));
+    } else if (coeff_every > 0) {
+      for (std::size_t e = 0; e < ne; e += coeff_every) out.push_back(static_cast<std::int32_t>(e));
+    } else {
+      for (std::size_t e : coeff_list) out.push_back(static_cast<std::int32_t>(e));
+    }
+    return out;
   }
   // Number of excitations whose currents are saved given save_currents.
   std::size_t n_saved_currents() const {

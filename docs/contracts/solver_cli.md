@@ -30,7 +30,8 @@ rka_solve --config job.json --output result.h5 [--threads N]
                                      // auto: mom -> direct (LU, all excitations reuse one factorization);
                                      //       mlfma -> gmres
     "restart": 50, "tol": 1e-3, "max_iter": 1000,
-    "preconditioner": "auto"         // auto | none | block_jacobi | ilu0 | sai
+    "preconditioner": "auto",        // auto | none | block_jacobi | ilu0 | sai
+    "initial_guess": "/abs/guess.h5" // optional: Krylov initial guess x0 per excitation (see below); ignored by `direct`
   },
   "excitation": {
     "mode": "monostatic",            // monostatic | bistatic
@@ -46,6 +47,8 @@ rka_solve --config job.json --output result.h5 [--threads N]
     "save_currents": "first",          // none | first | all   (triangle-centroid J for display)
     "save_coefficients": false,        // false | true(=all) | {"every": k} | [excitation indices]
     "save_rwg": false                  // write the RWG topology (/mesh/rwg) — needed by the surrogate
+    // save_coefficients false | true | {"every": k} -> excitations 0, k, 2k, ... | [3, 17, ...] (indices into Na*Np);
+    // independent of save_currents (coefficients are stored in /currents/coefficients_* with their own index)
   }
 }
 ```
@@ -54,6 +57,22 @@ Angle specs: a number, a list of numbers, or `{start, stop, step}` (inclusive st
 floating point). The incidence set is the **Cartesian product** θ-list × φ-list with θ varying
 fastest: `i_angle = i_phi * n_theta + i_theta`.
 The bistatic observation set uses the same rule: `i_obs = i_phi * n_theta + i_theta`.
+
+### `solver.initial_guess` (warm start from a surrogate prediction)
+
+HDF5 file with the RWG coefficients (A, solver unknown ordering, same N as the job's mesh) of some excitations:
+
+```
+excitation_index  i32 (Nexc,)    excitation e = i_angle * n_pol + i_pol of this job
+coeff_re, coeff_im  f32|f64 (Nexc, N)
+```
+
+For every excitation listed there the Krylov solver (gmres / fgmres / bicgstab, dense or MLFMA) starts from that
+vector instead of its own warm start (previous excitation of the same polarisation); excitations not listed behave as
+before. If the guess already satisfies `tol` the excitation reports `iterations: 0`. The direct (LU) solver ignores the
+option. A missing file, missing datasets or a width different from N is an input error (exit code 2). Rows are read
+lazily, so the file may be far larger than memory. Not exposed through the backend REST API (server paths).
+`python -m rka_surrogate.export_guess` writes this file from a trained surrogate.
 
 ## stdout events (JSON Lines)
 
