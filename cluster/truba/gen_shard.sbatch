@@ -36,6 +36,19 @@ BUDGET_H=$(awk -v s="$BUDGET_S" 'BEGIN { printf "%.3f", s / 3600 }')
 SEL=()
 [ "$TEST_PILOT" = 1 ] && SEL=(--selection "$OUT_DIR/pilot_selection.json")
 PER=$(( (COUNT + PROCS_PER_TASK - 1) / PROCS_PER_TASK ))
+# Apptainer itself can fail on a node with a transient problem (e.g. "Couldn't determine user account information:
+# unknown userid" when the node's user lookup hiccups): it exits 255 before python starts. Retry those few times;
+# python's own exit codes (0, 75 = budget, 1/2 = errors) are returned as they are.
+run_part() {
+  local attempt rc
+  for attempt in 1 2 3 4; do
+    "${CX[@]}" python3 -m rka_py.datagen run "$@"
+    rc=$?
+    if [ "$rc" -ne 255 ] || [ "$attempt" -eq 4 ]; then return "$rc"; fi
+    echo "$(date -Is) task $TASK: container start failed (rc=255) on $(hostname), retry $attempt/3 in 60 s" >&2
+    sleep 60
+  done
+}
 pids=(); outs=()
 for ((p = 0; p < PROCS_PER_TASK; p++)); do
   s=$(( START + p * PER )); c=$PER
@@ -43,7 +56,7 @@ for ((p = 0; p < PROCS_PER_TASK; p++)); do
   [ $(( p * PER + c )) -gt "$COUNT" ] && c=$(( COUNT - p * PER ))
   out=$(printf '%s/shard_%05d_p%d.h5' "$SHARD_DIR" "$TASK" "$p")
   echo "$(date -Is) task $TASK part $p: designs $s … $(( s + c - 1 )) of $N_ALL on $(hostname), $THREADS threads, budget ${BUDGET_H} h → $out"
-  "${CX[@]}" python3 -m rka_py.datagen run --manifest "$MANIFEST" --cache-dir "$CACHE_DIR" \
+  run_part --manifest "$MANIFEST" --cache-dir "$CACHE_DIR" \
       --out "$out" --start "$s" --count "$c" --threads "$THREADS" --work-dir "$WORK_ROOT/t${TASK}_p$p" \
       --time-budget-h "$BUDGET_H" --round "${ROUND:-0}" ${SEL[@]+"${SEL[@]}"} &
   pids+=($!)
