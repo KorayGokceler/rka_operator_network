@@ -201,6 +201,29 @@ def test_merge_rule_latest_round_wins_and_coeff_union(tmp_path):
     assert rep["designs_unique"] == 1 and rep["designs_in_several_shards"] == 1 and rep["topology_consistent"]
 
 
+def test_inspect_skips_shards_open_for_writing(tmp_path):
+    import sys
+    import time
+    prof = tiny_profile()
+    done, busy = tmp_path / "done.h5", tmp_path / "busy.h5"
+    with ShardWriter(done, prof) as w:
+        w.write_design(fake_record(prof, "d000000", seed=0, n=2000))
+    with ShardWriter(busy, prof) as w:
+        w.write_design(fake_record(prof, "d000001", seed=1, n=2000))
+    # another process holds busy.h5 open for writing, like a running array task
+    holder = subprocess.Popen([sys.executable, "-c", f"import h5py, time; f = h5py.File({str(busy)!r}, 'a'); "
+                               "print('open', flush=True); time.sleep(60)"], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "open"
+        rep = inspect_shards([done, busy])
+        assert rep["designs_ok"] == 1 and [r["file"] for r in rep["shards"] if r.get("busy")] == ["busy.h5"]
+    finally:
+        holder.kill()
+        holder.wait()
+    time.sleep(0.1)
+    assert inspect_shards([done, busy])["designs_ok"] == 2
+
+
 def test_inspect_and_export(tmp_path):
     prof = tiny_profile()
     p = tmp_path / "s.h5"

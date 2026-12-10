@@ -14,7 +14,8 @@ shopt -s nullglob
 SHARDS=("$SHARD_DIR"/shard_*.h5)
 if [ ${#SHARDS[@]} -gt 0 ]; then
   container_prefix
-  "${CX[@]}" python3 -m rka_py.datagen inspect "${SHARDS[@]}" --manifest "${MANIFEST:-$MANIFEST_SRC}"
+  "${CX[@]}" python3 -m rka_py.datagen inspect "${SHARDS[@]}" --manifest "${MANIFEST:-$MANIFEST_SRC}" \
+    || echo "(shard inspection failed - the live progress below is still valid)"
 else
   echo "no shards yet"
 fi

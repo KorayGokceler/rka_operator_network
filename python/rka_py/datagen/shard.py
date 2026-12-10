@@ -87,7 +87,15 @@ class ShardWriter:
         self.profile = profile
         self.path.parent.mkdir(parents=True, exist_ok=True)
         new = not self.path.exists()
-        self.f = h5py.File(self.path, "a")
+        # a reader (status.sh / inspect) may hold the file lock for a moment: retry instead of failing the task
+        for attempt in range(30):
+            try:
+                self.f = h5py.File(self.path, "a")
+                break
+            except BlockingIOError:
+                if attempt == 29:
+                    raise
+                time.sleep(2.0)
         self._topo: Optional[tuple[np.ndarray, Optional[dict]]] = None
         if new or "format" not in self.f.attrs:
             names = list(param_names or [p.name for p in PARAMS])

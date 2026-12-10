@@ -61,7 +61,13 @@ def inspect_shards(paths: Iterable[str | Path], manifest: str | Path | None = No
     nf = n_exc = 0
     ok_ids, failed_ids = set(), set()
     for p in paths:
-        with h5py.File(p, "r") as f:
+        try:
+            f = h5py.File(p, "r")
+        except OSError as e:   # a running task holds the shard open for writing (HDF5 file lock): skip it for now
+            rep["shards"].append({"file": p.name, "busy": True, "reason": str(e).split("(")[0].strip(),
+                                  "bytes": p.stat().st_size})
+            continue
+        with f:
             size += p.stat().st_size
             d = _topo_digest(f)
             digests.setdefault(d or "none", []).append(p.name)
@@ -137,7 +143,13 @@ def _fmt(rep: dict[str, Any]) -> str:
     out = [f"files: {rep['n_files']}   designs ok/failed: {rep['designs_ok']}/{rep['designs_failed']}   "
            f"unique: {rep['designs_unique']}   in several shards: {rep['designs_in_several_shards']}"]
     out.append("splits (split/status): " + ", ".join(f"{k}={v}" for k, v in rep["splits"].items()))
+    busy = [r for r in rep["shards"] if r.get("busy")]
+    if busy:
+        out.append(f"  {len(busy)} shard(s) open for writing by running tasks, not read now: "
+                   + ", ".join(r["file"] for r in busy[:8]) + (" ..." if len(busy) > 8 else ""))
     for row in rep["shards"]:
+        if row.get("busy"):
+            continue
         out.append(f"  {row['file']}: round {row['round']} ok={row.get('ok', 0)} failed={row.get('failed', 0)} "
                    f"incomplete={row['incomplete']} {row['bytes'] / 1e6:.1f} MB")
     if rep["n_unknowns"]:
