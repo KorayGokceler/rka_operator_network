@@ -52,8 +52,14 @@ From: ubuntu:22.04
 
     # ---- python stack (pip inside the image is fine: it is the image build, not /arf) ----
     export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-    pip3 install numpy scipy h5py gmsh matplotlib pytest
-    pip3 install --no-deps /opt/rka/src/python
+    # Ubuntu 22.04's pip 22.0 can build a PEP 621 project as "UNKNOWN-0.0.0" (metadata not read): upgrade first
+    python3 -m pip install --upgrade pip setuptools wheel
+    python3 -m pip install numpy scipy h5py gmsh matplotlib pytest
+    python3 -m pip install --no-deps /opt/rka/src/python
+    # fail HERE (not in %test) if the package is not importable; the source stays in the image as a fallback
+    # (PYTHONPATH in %environment), so a packaging problem can never hide the code
+    PYTHONPATH=/opt/rka/src/python python3 -c "import scipy.linalg, scipy.special, scipy.stats.qmc, h5py, gmsh, rka_py, rka_py.datagen, rka_py.geometry; print('python stack + rka_py import OK')"
+    python3 -m pip show rka_py | head -2
     # every shared library the compiled wheels still miss, in one list (the %test import stops at the first one)
     missing=$(find /usr/local/lib /usr/lib/python3 -name '*.so*' \( -path '*gmsh*' -o -path '*h5py*' -o -path '*scipy*' \) \
         -exec ldd {} \; 2>/dev/null | grep 'not found' | sort -u || true)
@@ -62,6 +68,7 @@ From: ubuntu:22.04
 %environment
     export PATH=/opt/rka/bin:$PATH
     export RKA_SOLVER_PATH=/opt/rka/bin/rka_solve
+    export PYTHONPATH=/opt/rka/src/python${PYTHONPATH:+:$PYTHONPATH}
     export PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
     export LC_ALL=C.UTF-8
 
