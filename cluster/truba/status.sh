@@ -8,7 +8,7 @@ source "$TRUBA_DIR/config.sh"
 echo "$OUT_DIR"
 N_ALL=$(n_designs "$MANIFEST_SRC")
 N_TASKS=$(( (N_ALL + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
-DONE=$(ls "$SHARD_DIR"/task_*.done 2> /dev/null | wc -l)
+DONE=$( (ls "$SHARD_DIR"/task_*.done 2> /dev/null || true) | wc -l)   # no marker yet: ls fails, pipefail must not exit
 echo "tasks done: $DONE / $N_TASKS   ($N_ALL designs, $DESIGNS_PER_TASK per task)"
 shopt -s nullglob
 SHARDS=("$SHARD_DIR"/shard_*.h5)
@@ -27,4 +27,5 @@ if command -v squeue > /dev/null; then
   squeue -u "$USER" -o "%.18i %.10P %.18j %.8T %.10M %.6C %R" || true
 fi
 # unfinished designs keep their per-frequency result files in work/: the next submit resumes there
-ls -d "$WORK_ROOT"/*/* 2> /dev/null | wc -l | xargs -I{} echo "design work directories (in progress / pending): {}"
+WDIRS=("$WORK_ROOT"/*/*)   # nullglob is on: empty when there is nothing yet
+echo "design work directories (in progress / pending): ${#WDIRS[@]}"
