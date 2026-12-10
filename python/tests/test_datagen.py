@@ -263,7 +263,7 @@ def test_end_to_end_tiny_run_selection_and_resume(tmp_path, solver):
     v, t = standin_aircraft(0.016)
     base = tmp_path / "base.npz"
     np.savez(base, v=v, t=t.astype(np.int32), info=json.dumps({"n_unknowns": 0}))
-    prof = tiny_profile(frequencies_hz=[2.5e9], mesh_edge_m=0.016, phi_step=60.0, coeff_every=3)
+    prof = tiny_profile(frequencies_hz=[1.5e9], mesh_edge_m=0.016, phi_step=60.0, coeff_every=3)
     pj = tmp_path / "profile.json"
     pj.write_text(json.dumps(prof.to_dict()))
     man = tmp_path / "man.json"
@@ -292,13 +292,22 @@ def test_end_to_end_tiny_run_selection_and_resume(tmp_path, solver):
         assert ss.read_design("d000001").mesh_quality["valid"]
     with h5py.File(shard, "r") as f:
         assert "triangles" not in f["designs/d000001"] and f["topology/triangles"].shape[0] == t.shape[0]
-    # selection round: extra frequency-0 excitations of the test design, polarization theta only (own shard)
+    # selection round (own shard, round 1): 3 excitations of the not-yet-run test design + one re-simulated excitation
+    # of d000000 -> the design appears in two shards and the readers merge by design id
     sel = tmp_path / "sel.json"
-    sel.write_text(json.dumps([{"design_id": "d000002", "frequency_index": 0, "excitation_indices": [0, 2, 4]}]))
+    sel.write_text(json.dumps([{"design_id": "d000002", "frequency_index": 0, "excitation_indices": [0, 2, 4]},
+                               {"design_id": "d000000", "frequency_index": 0, "excitation_indices": [1]}]))
     shard2 = tmp_path / "shards" / "round1.h5"
     assert cli.main(["run", *common, "--manifest", str(man), "--out", str(shard2), "--selection", str(sel),
                      "--round", "1", "--threads", "2"]) == 0
     with ShardSet([shard, shard2]) as ss:
         assert set(ss.design_ids()) == {"d000000", "d000001", "d000002"}
         md = ss.read_design("d000002")
-        assert md.mask.all()                       # d000002 is a test design: full in round 0? only the selection ran
+        assert md.mask.sum() == 3 and md.mask[0, [0, 2, 4]].all()            # mom hull: 3 phi x theta-pol
+        s = md.sigma.reshape(1, -1, 2)
+        assert np.isfinite(s[0, [0, 2, 4]]).all() and np.isnan(s[0, 1]).all()
+        m0 = ss.read_design("d000000")
+        assert m0.n_groups == 2 and m0.mask.all()
+        assert np.allclose(m0.sigma, ss.read_design("d000000").sigma, equal_nan=True)
+    rep = inspect_shards([shard, shard2], manifest=man)
+    assert rep["designs_in_several_shards"] == 1 and rep["missing_ids"] == []

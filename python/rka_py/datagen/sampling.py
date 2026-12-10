@@ -102,6 +102,9 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
             if len(got) == n_wanted:
                 rejected.extend(rej_local)
                 return np.array(got).reshape(-1, P)
+            if n_try > 64 * max(n_wanted, 8):
+                raise RuntimeError(f"the validity filter rejected {len(rej_local)} of {seen} design points: "
+                                   "the parameter ranges do not fit this base mesh / top frequency")
             n_try *= 2
 
     n_pool = n_train + n_val

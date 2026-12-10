@@ -1,0 +1,25 @@
+#!/bin/bash
+# Progress of the data generation: finished tasks, shard contents (counts, failures, timing), queue.
+#   bash cluster/truba/status.sh            (PROFILE=pilot ... / TEST_PILOT=1 ... for the other tags)
+set -euo pipefail
+TRUBA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export TRUBA_DIR
+source "$TRUBA_DIR/config.sh"
+echo "$OUT_DIR"
+N_ALL=$(n_designs "$MANIFEST_SRC")
+N_TASKS=$(( (N_ALL + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
+DONE=$(ls "$SHARD_DIR"/task_*.done 2> /dev/null | wc -l)
+echo "tasks done: $DONE / $N_TASKS   ($N_ALL designs, $DESIGNS_PER_TASK per task)"
+shopt -s nullglob
+SHARDS=("$SHARD_DIR"/shard_*.h5)
+if [ ${#SHARDS[@]} -gt 0 ]; then
+  container_prefix
+  "${CX[@]}" python3 -m rka_py.datagen inspect "${SHARDS[@]}" --manifest "${MANIFEST:-$MANIFEST_SRC}"
+else
+  echo "no shards yet"
+fi
+if command -v squeue > /dev/null; then
+  squeue -u "$USER" -o "%.18i %.10P %.18j %.8T %.10M %.6C %R" || true
+fi
+# unfinished designs keep their per-frequency result files in work/: the next submit resumes there
+ls -d "$WORK_ROOT"/*/* 2> /dev/null | wc -l | xargs -I{} echo "design work directories (in progress / pending): {}"
