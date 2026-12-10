@@ -333,6 +333,13 @@ def test_truba_dry_run_prints_sane_sbatch_commands():
     r = subprocess.run(["bash", str(REPO / "cluster/truba/submit_datagen.sh"), "pilot", "--dry-run"], capture_output=True,
                        text=True)
     assert r.returncode == 0 and "--array=0-2%3" in r.stderr                # pilot of the large profile: 3 tasks
+    # more tasks than MaxArraySize: chunks of indices with TASK_OFFSET, the next chunk after the previous one
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True,
+                       env=dict(os.environ, PROFILE="large", DESIGNS_PER_TASK="2", MAX_ARRAY="100"))
+    assert r.returncode == 0, r.stderr
+    cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
+    assert len(cmd) == 2 and "--array=0-99%8" in cmd[0] and "--array=0-19%8" in cmd[1]
+    assert "--dependency=afterany:" in cmd[1] and "offset 100" in r.stdout
 
 
 def test_committed_manifests_match_the_spec():

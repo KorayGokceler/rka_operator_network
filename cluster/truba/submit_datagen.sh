@@ -66,13 +66,26 @@ submit() {
   echo "  $n_all designs, $DESIGNS_PER_TASK per task, $n_tasks tasks, missing: ${#missing[@]}"
   echo "  per task: $CPUS cores ($PARTITION), --mem $MEM, wall $TIME; at most $MAX_PARALLEL tasks = $(( MAX_PARALLEL * CPUS )) cores of $CORE_LIMIT"
   [ ${#missing[@]} -gt 0 ] || { echo "  nothing to submit"; return; }
-  local ARRAY
-  ARRAY=$(ranges "${missing[@]}")
+  # Slurm rejects array indices >= MaxArraySize ("Invalid job array specification"): split the task list into
+  # chunks of at most MAX_ARRAY indices; chunk k runs tasks k*MAX_ARRAY ... as indices 0..MAX_ARRAY-1 with
+  # TASK_OFFSET=k*MAX_ARRAY, and starts after the previous chunk (afterany) so that MAX_PARALLEL holds overall
+  local max_array chunk off idx ARRAY dep="" JID
+  max_array=${MAX_ARRAY:-$( (scontrol show config 2> /dev/null || true) | awk '$1 == "MaxArraySize" {print $3}')}
+  [[ "$max_array" =~ ^[0-9]+$ ]] && [ "$max_array" -gt 0 ] || max_array=1001
   [ "$DRY" = 1 ] || mkdir -p "$LOG_DIR"
-  JID=$($SBATCH_CMD --parsable $(sbatch_common "$PARTITION") -c "$CPUS" --mem="$MEM" -t "$TIME" \
-        --array="${ARRAY}%${MAX_PARALLEL}" --job-name="rka_${PROFILE}" \
-        -o "$LOG_DIR/gen_%a_%A.out" --export=ALL "$TRUBA_DIR/gen_shard.sbatch")
-  echo "  job $JID (array $ARRAY, <= $MAX_PARALLEL at a time)"
+  for ((off = 0; off < n_tasks; off += max_array)); do
+    idx=()
+    for t in "${missing[@]}"; do
+      [ "$t" -ge "$off" ] && [ "$t" -lt $(( off + max_array )) ] && idx+=($(( t - off )))
+    done
+    [ ${#idx[@]} -gt 0 ] || continue
+    ARRAY=$(ranges "${idx[@]}")
+    JID=$(TASK_OFFSET=$off $SBATCH_CMD --parsable $(sbatch_common "$PARTITION") -c "$CPUS" --mem="$MEM" -t "$TIME" \
+          --array="${ARRAY}%${MAX_PARALLEL}" --job-name="rka_${PROFILE}" ${dep:+--dependency=afterany:$dep} \
+          -o "$LOG_DIR/gen_o${off}_%a_%A.out" --export=ALL "$TRUBA_DIR/gen_shard.sbatch")
+    echo "  job $JID (tasks $(( off + idx[0] ))-$(( off + idx[${#idx[@]} - 1] )): array $ARRAY + offset $off, <= $MAX_PARALLEL at a time${dep:+, after job $dep})"
+    dep=${JID%%;*}
+  done
 }
 
 case "$MODE" in

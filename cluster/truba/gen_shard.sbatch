@@ -12,7 +12,8 @@ command -v module > /dev/null && module purge || true      # no host modules lea
 container_prefix
 echo "SLURM_JOB_ID ${SLURM_JOB_ID:-?}  SLURM_NODELIST ${SLURM_NODELIST:-?}  task ${SLURM_ARRAY_TASK_ID:-?}"
 
-TASK=${SLURM_ARRAY_TASK_ID:?run as an array job}
+# array index + TASK_OFFSET: submit_datagen.sh splits long task lists into arrays of at most MaxArraySize indices
+TASK=$(( ${SLURM_ARRAY_TASK_ID:?run as an array job} + ${TASK_OFFSET:-0} ))
 N_ALL=$(n_designs "$MANIFEST")
 START=$(( TASK * DESIGNS_PER_TASK ))
 COUNT=$(( N_ALL - START )); [ "$COUNT" -gt "$DESIGNS_PER_TASK" ] && COUNT=$DESIGNS_PER_TASK
