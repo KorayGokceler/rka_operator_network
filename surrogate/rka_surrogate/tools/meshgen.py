@@ -55,3 +55,24 @@ def write_obj(path, vertices: np.ndarray, triangles: np.ndarray) -> Path:
         for t in triangles:
             fh.write(f"f {t[0] + 1} {t[1] + 1} {t[2] + 1}\n")
     return path
+
+
+def uv_sphere(n_unknowns: int, radius: float = 1.0):
+    """Closed, outward-oriented UV-sphere with ~n_unknowns RWG unknowns (N = 1.5 Nt, Nt = 2 n_lon (n_lat - 1));
+    any size (benchmarks). Poles are fan triangles; the mesh is only meant for timing / memory tests."""
+    nt = max(8, int(round(2.0 * n_unknowns / 3.0)))
+    n_lat = max(3, int(round(np.sqrt(nt / 2.0))) + 1)
+    n_lon = max(3, int(round(nt / (2.0 * (n_lat - 1)))))
+    th = np.linspace(0.0, np.pi, n_lat + 1)[1:-1]
+    ph = np.linspace(0.0, 2 * np.pi, n_lon, endpoint=False)
+    T, P = np.meshgrid(th, ph, indexing="ij")
+    ring = np.column_stack([np.sin(T).ravel() * np.cos(P).ravel(), np.sin(T).ravel() * np.sin(P).ravel(), np.cos(T).ravel()])
+    v = np.vstack([[0, 0, 1.0], ring, [0, 0, -1.0]]) * radius
+    ids = (1 + np.arange((n_lat - 1) * n_lon)).reshape(n_lat - 1, n_lon)
+    nxt = np.roll(ids, -1, axis=1)
+    tris = [np.column_stack([np.zeros(n_lon, int), ids[0], nxt[0]])]
+    a, b, c, d = ids[:-1].ravel(), nxt[:-1].ravel(), ids[1:].ravel(), nxt[1:].ravel()
+    tris += [np.column_stack([a, c, b]), np.column_stack([b, c, d])]
+    south = v.shape[0] - 1
+    tris.append(np.column_stack([np.full(n_lon, south), nxt[-1], ids[-1]]))
+    return v, np.concatenate(tris).astype(np.int32)

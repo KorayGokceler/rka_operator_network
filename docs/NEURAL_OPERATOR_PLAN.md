@@ -36,10 +36,10 @@ Bir parametrik çalışma (ör. M tasarım × A açı × F frekans) için **T = 
 | | Değer |
 |---|---|
 | Geometri | 240 = 200 eğitim havuzu (Sobol) + 20 test (aralık içi) + 20 OOD (aralık dışı) — PRIME kapalı kanal morphing, 5 parametre |
-| Frekans | 9: ölçek modeli 10.0–15.0 GHz, 0.625 GHz adım (tam ölçek ≈155–232 MHz); sabit ağ, 15 GHz'te λ/10 → N ≈ 155k |
+| Frekans | 9: ölçek modeli 10.0–15.0 GHz, 0.625 GHz adım (tam ölçek ≈155–232 MHz); sabit ağ, 15 GHz'te λ/10 (2 mm; ort. kenar λ/14, maks. λ/8) → **N = 66 513** (onaylandı) |
 | Uyarım | θ = 90°, φ 0–180° 1° adım × 2 polarizasyon = 362 / frekans; MLFMA + GMRES + SAI, tol 1e-3 |
-| Kaynak | TRUBA, 160 eşzamanlı çekirdek; T ≈ 13k çekirdek-saat ≈ 3.5 gün (kestirim; TRUBA pilotunda düzeltilecek) |
-| Depolama | σ ve F tüm uyarımlar; RWG katsayıları her 20. uyarımda (~50 GB, TRUBA'da); Colab için ≤ 15 GB'lık ince kopya |
+| Kaynak | TRUBA, 160 eşzamanlı çekirdek; T ≈ 7.4k çekirdek-saat ≈ 2 gün (uçakta 3.5× küre iterasyonu varsayımı; TRUBA pilotunda düzeltilecek) |
+| Depolama | σ ve F tüm uyarımlar; RWG katsayıları her 20. uyarımda, iki polarizasyon dönüşümlü (~22 GB, TRUBA'da); Colab için ≤ 15 GB'lık ince kopya |
 | Eğitim alt kümeleri | geometri 25/50/100/200 × frekans 9/5 (tek indeksler)/3 × uyarım %100/50/25/10; görülmeyen frekanslar (çift indeksler) bant içi interpolasyon testi |
 
 ## 1. Kavite reposunda ne var, ne öğrendik

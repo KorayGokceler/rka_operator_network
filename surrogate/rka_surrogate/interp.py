@@ -99,3 +99,21 @@ def interpolate_numpy(values: np.ndarray, idx: np.ndarray, w: np.ndarray) -> np.
     """values (T, ...) -> (N, ...) = sum_j w_nj values[idx_nj]."""
     shape = (w.shape[0], w.shape[1]) + (1,) * (values.ndim - 1)
     return (values[idx] * w.reshape(shape)).sum(axis=1)
+
+
+def fit_token_vectors(env: np.ndarray, nu: np.ndarray, idx: np.ndarray, w: np.ndarray, n_tokens: int, damp: float = 1e-4):
+    """Least-squares token vector envelope J~_t (T, 3) with  nu_n . sum_j w_nj J~[idx_nj] ~= env_n  (env (N,) real or
+    complex). Measures how well T tokens can represent a given coefficient envelope (representation error of the
+    token budget; the network can at best reach this)."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.linalg import lsqr
+
+    n, k = idx.shape
+    rows = np.repeat(np.arange(n), k * 3)
+    cols = (idx[:, :, None] * 3 + np.arange(3)[None, None, :]).reshape(-1)
+    vals = (w[:, :, None] * nu[:, None, :]).reshape(-1)
+    A = csr_matrix((vals, (rows, cols)), shape=(n, 3 * n_tokens))
+    solve = lambda b: lsqr(A, b, damp=damp, atol=1e-10, btol=1e-10, iter_lim=2000)[0].reshape(n_tokens, 3)   # noqa: E731
+    if np.iscomplexobj(env):
+        return solve(env.real) + 1j * solve(env.imag)
+    return solve(env)

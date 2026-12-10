@@ -547,6 +547,7 @@ def test_initial_guess(run_solver, meshes, tmp_path):
     pr = run_solver(job(mesh, method="mom", **cfg))
     assert pr.rc == 0, pr.stderr
     n_pert = pr.of("excitation_done")[0]["iterations"]
+    print("\nDENSE GMRES iterations: cold", n_cold, "| exact guess 0 | 5% perturbed guess", n_pert)
     assert 0 < n_pert < n_cold, (n_pert, n_cold)
 
     # excitation not listed in the file -> normal cold start; wrong width / missing file -> input error
@@ -562,3 +563,27 @@ def test_initial_guess(run_solver, meshes, tmp_path):
     assert bad.rc == 2 and bad.events[-1]["event"] == "error"
     cfg["solver"]["initial_guess"] = str(tmp_path / "nope.h5")
     assert run_solver(job(mesh, method="mom", **cfg)).rc == 2
+
+
+def test_initial_guess_mlfma(run_solver, meshes, tmp_path):
+    """The Krylov warm start also works through the MLFMA operator: a guess close to the solution needs fewer iterations."""
+    if not _mlfma_available(run_solver, meshes):
+        pytest.skip("MLFMA not built")
+    mesh = meshes["sphere_ka3"]
+    base = dict(method="mlfma", excitation=mono(0.0, pols=("theta",)),
+                solver={"type": "gmres", "tol": 1e-3, "preconditioner": "none", "restart": 100})
+    ref = run_solver(job(mesh, outputs={"save_currents": "none", "save_coefficients": True},
+                         **{**base, "solver": {**base["solver"], "tol": 1e-6}}))
+    assert ref.rc == 0, ref.stderr
+    with ResultFile(ref.output) as rf:
+        x = rf.coefficients(0)
+    cold = run_solver(job(mesh, **base))
+    n_cold = cold.of("excitation_done")[0]["iterations"]
+    rng = np.random.default_rng(1)
+    gp = tmp_path / "g.h5"
+    _write_guess(gp, [0], (x * (1.0 + 0.05 * (rng.standard_normal(x.size) + 1j * rng.standard_normal(x.size))))[None, :])
+    warm = run_solver(job(mesh, **{**base, "solver": {**base["solver"], "initial_guess": str(gp)}}))
+    assert warm.rc == 0, warm.stderr
+    n_warm = warm.of("excitation_done")[0]["iterations"]
+    print("\nMLFMA GMRES iterations: cold", n_cold, "| 5% perturbed guess", n_warm)
+    assert n_warm < n_cold

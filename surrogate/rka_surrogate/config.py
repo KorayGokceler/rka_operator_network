@@ -33,7 +33,13 @@ def parse_overrides(items) -> dict:
         if "=" not in it:
             raise ValueError(f"override must be key=value: {it!r}")
         k, v = it.split("=", 1)
-        out[k.strip()] = yaml.safe_load(v)
+        val = yaml.safe_load(v)
+        if isinstance(val, str):          # YAML 1.1 reads "3e-4" as a string
+            try:
+                val = float(val)
+            except ValueError:
+                pass
+        out[k.strip()] = val
     return out
 
 
