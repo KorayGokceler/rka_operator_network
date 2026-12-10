@@ -20,6 +20,18 @@ Sonuçları:
 - **Hibrit değer (garantili doğruluk):** tahmin edilen akım `solver.initial_guess` ile MLFMA'ya sıcak başlangıç
   verilir → sonuç MLFMA doğruluğunda, iterasyon sayısı azalır. Saf surrogate yeterince doğru olmasa bile kazanç vardır.
 
+### 0.1 Başarı ölçütü (deney protokolü)
+Bir parametrik çalışma (ör. M tasarım × A açı × F frekans) için **T = tümünün MLFMA ile çözüm süresi**.
+1. Bütçenin bir oranı ρ (ör. %10–30) kadar simülasyon yapılır. İki kaldıraç vardır:
+   - tasarımların bir kısmı (Sobol / aktif öğrenme),
+   - her tasarımın açılarının/frekanslarının bir kısmı (MLFMA'da her açı ayrı çözüm olduğu için gerçek tasarruf).
+2. Surrogate bu kısmi etiketlerle eğitilir (etiket maskesi); belirsizliğe göre (topluluk) bir sonraki tur seçilir
+   (birim maliyet başına en yüksek belirsizlik). Birkaç tur.
+3. Kalan her şey tahmin edilir. Doğruluk, ayrıca tam çözülmüş bir **test kümesiyle** ölçülür (bu kümenin maliyeti
+   bütçeye sayılmaz; yalnız değerlendirme içindir).
+4. Raporlanan: doğruluk (σ RMS dB / Austin ölçütü, sektör ortalaması hatası, Spearman) **bütçe oranına karşı** eğrisi ve
+   hedef doğrulukta **hızlanma = T / (T_sim + T_eğitim + T_tahmin)**.
+
 ## 1. Kavite reposunda ne var, ne öğrendik
 
 ### 1.1 Mimari (docs/28)
