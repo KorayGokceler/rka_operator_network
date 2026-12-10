@@ -16,8 +16,8 @@ import torch
 
 from .constants import C0
 
-DEFAULT_LOSS = dict(sigma=1.0, F=0.3, coef=0.3, sector=0.3, lobe_weight=1.0, floor_db=50.0, sector_deg=30.0,
-                    nose_theta_deg=90.0, nose_phi_deg=0.0, f_eps=1e-4)
+DEFAULT_LOSS = dict(sigma=1.0, F=0.3, coef=1.0, sector=0.3, lobe_weight=1.0, floor_db=50.0, sector_deg=30.0,
+                    nose_theta_deg=90.0, nose_phi_deg=0.0, f_eps=1e-2)
 
 
 def _lambda2(batch):

@@ -44,7 +44,7 @@ model:
 loss:
   sigma: 1.0
   F: 0.3
-  coef: 0.3
+  coef: 1.0
   sector: 0.3
   lobe_weight: 1.0
   floor_db: 50.0                 # sigma floor = max label - floor_db
