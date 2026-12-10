@@ -17,8 +17,6 @@ test = ["pytest"]
 where = ["."]
 include = ["rka_surrogate", "rka_surrogate.*"]
 
-[tool.setuptools.package-data]
-rka_surrogate = ["configs/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

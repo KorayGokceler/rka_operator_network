@@ -14,7 +14,7 @@ import numpy as np
 
 from .profiles import PROFILES, Profile, get_profile
 
-PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (60, 15, 20, 10), "xlarge": (60, 15, 20, 10)}
+PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20)}
 
 
 def _log(msg: str) -> None:
@@ -68,7 +68,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         def validate(params: dict[str, float]) -> bool:
             rep = check_design(morph.deform(params), bm.triangles, base=base_rep, lambda_min_m=p.lambda_min_m)
             return bool(rep["valid"])
-    m = plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin,
+    m = plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin, test_seed=args.test_seed,
                      frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
                      validate=validate)
     from .sampling import write_manifest as _w
@@ -191,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(sp: argparse.ArgumentParser) -> None:
-        sp.add_argument("--profile", default="pilot", help="pilot | large | xlarge | path to a profile JSON")
+        sp.add_argument("--profile", default="pilot", help="pilot | large | path to a profile JSON")
         sp.add_argument("--cache-dir", default=None, help="base-mesh / IGES cache (default $RKA_DATAGEN_CACHE or ./datagen_cache)")
         sp.add_argument("--cad", default=None, help="path of Closed-Duct_PRIME_model_s7.igs (default: download)")
         sp.add_argument("--base-mesh", default=None, help="a ready base-mesh .npz (skips the CAD pipeline)")
@@ -208,7 +208,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", type=int, default=0)
     for k in ("train", "val", "test", "ood"):
         sp.add_argument(f"--n-{k}", type=int, default=None)
-    sp.add_argument("--ood-margin", type=float, default=0.3)
+    sp.add_argument("--ood-margin", type=float, default=0.15, help="OOD box expansion (fraction of the range width)")
+    sp.add_argument("--test-seed", type=int, default=None)
     sp.add_argument("--frac-exc", type=float, default=1.0, help="fraction of excitations simulated for train/val designs")
     sp.add_argument("--frac-freq", type=float, default=1.0, help="fraction of frequencies simulated for train/val designs")
     sp.add_argument("--n-test-full", type=int, default=None, help="number of test designs simulated fully (default all)")
@@ -243,6 +244,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("shards", nargs="+")
     sp.set_defaults(fn=cmd_merge)
 
+    sub.add_parser("export", help="slim copy of shards for Drive/Colab (python -m rka_py.datagen export -h)")
+
     sp = sub.add_parser("render", help="render baseline + extreme designs to PNG")
     common(sp)
     sp.add_argument("--out-dir", required=True)
@@ -256,6 +259,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "export":                      # own parser (see export.py)
+        from .export import main as export_main
+        return export_main(argv[1:])
     args = build_parser().parse_args(argv)
     return int(args.fn(args) or 0)
 

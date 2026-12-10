@@ -175,8 +175,8 @@ class RcsOperator(nn.Module):
     def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat):
         """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b)."""
         B, E, T, _ = Jre.shape
-        Jr = Jre.permute(0, 2, 1, 3).reshape(B, T, E * 3)
-        Ji = Jim.permute(0, 2, 1, 3).reshape(B, T, E * 3)
+        Jr = Jre.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)       # the far-field part always runs in fp32/fp64
+        Ji = Jim.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)
         ar = torch.arange(B, device=Jre.device)[:, None, None]
         idx_all, w_all = batch["interp_idx"], batch["interp_w"]
         phase = self.cfg["phase_extraction"]
@@ -240,8 +240,9 @@ class RcsOperator(nn.Module):
                 cfn = fn
             chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * max(Q, 6 * ck)))
             rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
-            nvec = radiation_vector(cfn, quad, k.to(dtype), rh, chunk, c["grad_checkpoint"])
-            Fs.append(far_field_from_radiation(nvec, quad, k, theta[:, sl], phi[:, sl]))
+            with torch.autocast(device_type=dev.type, enabled=False):
+                nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"])
+                Fs.append(far_field_from_radiation(nvec, quad, k, theta[:, sl], phi[:, sl]))
             if store:
                 coeff = torch.complex(torch.cat([a for a, _ in store], dim=-1), torch.cat([b for _, b in store], dim=-1))
         F = torch.cat(Fs, dim=1)

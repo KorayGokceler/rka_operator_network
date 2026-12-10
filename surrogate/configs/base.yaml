@@ -1,0 +1,70 @@
+# Base configuration of the RCS operator training (python -m rka_surrogate.train --config configs/base.yaml --override key=value ...)
+exp_name: rcs_operator
+log_dir: training_logs
+seed: 0
+
+data:
+  shards: "data/*.h5"            # glob / list of shard files (docs/contracts/surrogate_dataset.md)
+  train_splits: [train]
+  val_splits: [val]
+  test_splits: [test]
+  token_budget: 2048             # tokens per design (null = every RWG is a token); model mesh != solver mesh
+  token_method: auto             # auto | fps | voxel
+  interp_k: 4                    # nearest tokens in the token -> RWG interpolation
+  knn: 8                         # token graph degree (when token_budget < N; otherwise the RWG adjacency is used)
+  sharp_deg: 30.0                # dihedral angle that makes an edge "sharp"
+  n_exc_per_item: 32             # labelled excitations sampled per training item
+  max_coef_exc: 2                # stored-coefficient excitations used per item (coefficient loss)
+  label_fraction: 1.0            # < 1: train with only this fraction of the excitation (angle) blocks labelled
+  label_block: 1                 # block size (angles) of the partial labels
+  label_seed: 0
+  mirror_augment: false          # xz-mirror (phi -> -phi) augmentation for mirror-symmetric designs
+  cache_dir: null                # npz cache of the per-design features (speeds up restarts on Colab)
+  batch_size: 2
+  num_workers: 0
+
+model:
+  dim: 128
+  n_blocks: 3                    # each block = global mass-aware linear attention + FFN, then local message passing
+  n_heads: 4
+  dropout: 0.0                   # > 0 enables MC-dropout uncertainty
+  rff_dim: 64
+  rff_body_scales: [0.1, 0.3, 1.0]     # RFF length scales in units of the body size L
+  rff_lambda_scales: [0.5, 2.0]        # RFF length scales in wavelengths (input x/L * kL / 2 pi)
+  head_dim: 128
+  head_layers: 2
+  cond_dim: 64
+  exc_chunk: 16                  # excitations processed at once (memory)
+  fine_chunk: null               # RWGs per far-field chunk (null = automatic from a ~64 MB budget)
+  grad_checkpoint: false         # recompute chunks in the backward pass (needed for N ~ 1e5..1e6)
+  po_residual: true              # J~ = J~_PO + network correction
+  phase_extraction: true         # I_n = exp(-j k khat.c_n) I~_n
+  rule_points: 6                 # triangle rule of the far-field integral (6 == rka_solve; 3 is faster at huge N)
+
+loss:
+  sigma: 1.0
+  F: 0.3
+  coef: 0.3
+  sector: 0.3
+  lobe_weight: 1.0
+  floor_db: 50.0                 # sigma floor = max label - floor_db
+  sector_deg: 30.0
+  nose_theta_deg: 90.0
+  nose_phi_deg: 0.0
+
+train:
+  max_epochs: 100
+  max_steps: -1
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  warmup_steps: 100
+  gradient_clip_val: 1.0
+  accelerator: auto
+  precision: "32-true"
+  log_every_n_steps: 10
+  check_val_every_n_epoch: 1
+  patience: 0                    # 0 = no early stopping
+  ensemble: 1                    # K models with different seeds (deep ensemble) -> run dirs <exp_name>/m0..m{K-1}
+
+metrics:
+  thresh_dbsm: -80.0             # Austin threshold

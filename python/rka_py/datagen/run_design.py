@@ -147,9 +147,10 @@ class DesignRunner:
         pols = [p.polarizations[j] for j in run.pol_idx]
         n_pol_l = len(pols)
         coeff_local = []
+        coeff_set = set(int(e) for e in p.coeff_excitations())
         for ia, i in enumerate(run.phi_idx):
             for ip_, j in enumerate(run.pol_idx):
-                if (i * p.n_pol + j) % p.coeff_every == 0:
+                if i * p.n_pol + j in coeff_set:
                     coeff_local.append(ia * n_pol_l + ip_)
         job: dict[str, Any] = {
             "mesh": {"file": str(mesh_file), "scale": 1.0},

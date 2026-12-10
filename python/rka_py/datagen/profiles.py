@@ -6,11 +6,11 @@ without the code that made it.  Built-in profiles
 ``pilot``   PRIME scale model (x0.0155), 2.5-5 GHz (5 frequencies), ONE mesh at lambda/10 of 5 GHz
             (edge 6 mm, N ~ 17.8k), dense MoM + direct LU: one factorisation per frequency serves all
             excitations.  Method development, the Austin comparison, GP / POD baselines.
-``large``   same geometry family, 15-30 GHz (scale model; = 0.29-0.58 GHz for the full-size aircraft),
-            ONE mesh at lambda/10 of 30 GHz (edge 1.0 mm, N ~ 207k), MLFMA + GMRES(50) tol 1e-3, SAI
-            preconditioner; phi 0-180 step 2 deg (91 x 2 pol = 182 excitations, each its own GMRES solve).
-            This is the regime the surrogate is meant to replace (N = 1e5 ... 1e6).
-``xlarge``  as ``large`` with the top frequency 40 GHz (edge 0.75 mm, N ~ 360k).
+``large``   same geometry family, 9 frequencies 10.0-15.0 GHz step 0.625 (scale model; 155-232 MHz for the
+            full-size aircraft), ONE mesh at lambda/10 of 15 GHz (edge 2.0 mm; N ~ 66k with the Gmsh/OCC
+            mesher of this CAD model - use ``--mesh-edge-mm 1.25`` for N ~ 155k), MLFMA + GMRES(50) tol 1e-3,
+            SAI preconditioner; phi 0-180 step 1 deg x 2 polarizations = 362 excitations per frequency
+            (each its own GMRES solve).  The regime the surrogate is meant to replace (MLFMA).
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class Profile:
     phi_stop: float = 180.0
     phi_step: float = 1.0
     polarizations: list[str] = field(default_factory=lambda: ["theta", "phi"])
-    coeff_every: int = 9          # RWG coefficients stored for global excitations e with e % coeff_every == 0
+    coeff_every: int = 10         # RWG coefficients stored for ~ n_exc / coeff_every excitations (see coeff_excitations)
     save_rwg: bool = True
     # resources / budgets (hints for run_design and for the sbatch templates)
     threads: int = 4
@@ -93,7 +93,21 @@ class Profile:
         return cls(**known)
 
     def coeff_excitations(self) -> np.ndarray:
-        return np.arange(0, self.n_exc, self.coeff_every, dtype=np.int32)
+        """Global excitation indices whose RWG coefficients are stored (j-th: ``k*j (+ j % n_pol)``).
+
+        "Every k-th excitation".  With a plain stride and an even k every stored excitation would have the same
+        polarization (e = k*j is even, polarization = e % 2), so for k divisible by the number of polarizations
+        the polarization alternates (e_j = k*j + j % n_pol): phi stays on a regular grid, both polarizations occur.
+        """
+        k, npol = int(self.coeff_every), self.n_pol
+        out, j = [], 0
+        while True:
+            e = k * j + (j % npol if k % npol == 0 else 0)
+            if e >= self.n_exc:
+                break
+            out.append(e)
+            j += 1
+        return np.asarray(out, dtype=np.int32)
 
     def excitation_angles(self) -> tuple[np.ndarray, np.ndarray]:
         """(theta_deg, phi_deg) of the Na angles (the contract's /theta_deg, /phi_deg attrs)."""
@@ -114,23 +128,13 @@ PROFILES: dict[str, Profile] = {
     ),
     "large": Profile(
         name="large", family="prime-morph5-large",
-        frequencies_hz=[15.0 * _GHZ, 18.75 * _GHZ, 22.5 * _GHZ, 26.25 * _GHZ, 30.0 * _GHZ],
-        mesh_edge_m=0.001, method="mlfma",
+        frequencies_hz=[(10.0 + 0.625 * i) * _GHZ for i in range(9)],
+        mesh_edge_m=0.002, method="mlfma",
         solver={"type": "gmres", "restart": 50, "tol": 1e-3, "max_iter": 400, "preconditioner": "auto"},
         mlfma={"digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single"},
-        phi_step=2.0, threads=16, cpus=16, mem_gb=48, time_limit="2-00:00:00", designs_per_task=1,
-        solve_timeout_s=36 * 3600, design_timeout_s=46 * 3600,
-        description="PRIME scale model 15-30 GHz, N~207k, MLFMA + GMRES(50) + SAI",
-    ),
-    "xlarge": Profile(
-        name="xlarge", family="prime-morph5-xlarge",
-        frequencies_hz=[20.0 * _GHZ, 25.0 * _GHZ, 30.0 * _GHZ, 35.0 * _GHZ, 40.0 * _GHZ],
-        mesh_edge_m=0.00075, method="mlfma",
-        solver={"type": "gmres", "restart": 50, "tol": 1e-3, "max_iter": 400, "preconditioner": "auto"},
-        mlfma={"digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single"},
-        phi_step=2.0, threads=16, cpus=16, mem_gb=96, time_limit="2-00:00:00", designs_per_task=1,
-        solve_timeout_s=40 * 3600, design_timeout_s=47 * 3600,
-        description="PRIME scale model 20-40 GHz, N~360k, MLFMA + GMRES(50) + SAI",
+        phi_step=1.0, coeff_every=20, threads=20, cpus=20, mem_gb=24, time_limit="1-00:00:00",
+        designs_per_task=4, solve_timeout_s=20 * 3600, design_timeout_s=23 * 3600,
+        description="PRIME scale model 10-15 GHz (9 freq), N~66k (2 mm mesh), MLFMA + GMRES(50) + SAI, 362 exc/freq",
     ),
 }
 

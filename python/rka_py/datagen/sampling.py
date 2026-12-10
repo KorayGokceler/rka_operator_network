@@ -53,14 +53,15 @@ def _subset(rng: np.random.Generator, n_freq: int, n_exc: int, frac_freq: float,
 
 
 def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: int = 45, n_ood: int = 30,
-                 seed: int = 0, ood_margin: float = 0.3, frac_exc: float = 1.0, frac_freq: float = 1.0,
+                 seed: int = 0, ood_margin: float = 0.15, test_seed: int | None = None, frac_exc: float = 1.0, frac_freq: float = 1.0,
                  n_test_full: int | None = None, validate: Callable[[dict[str, float]], bool] | None = None,
                  id_offset: int = 0) -> dict[str, Any]:
     """Build the manifest dict.
 
-    In-range designs: scrambled Sobol over the box [lo, hi]^P, split by design into train/val/test with a
-    seeded permutation (every split is then a space-filling subsample).  OOD designs: Sobol points of the box
-    expanded by ``ood_margin`` x width on each side, keeping only points OUTSIDE the original box.
+    Pool (train/val): scrambled Sobol (``seed``) over the box [lo, hi]^P, split by design with a seeded permutation.
+    Test: a SEPARATE scrambled Sobol sequence (``test_seed``, default seed + 1000) inside the same box.
+    OOD: Sobol points of the box expanded by ``ood_margin`` x width on each side (default 15 %), keeping only points
+    OUTSIDE the original box, i.e. beyond one or more bounds.  Ids run pool, test, ood.
     ``frac_exc`` / ``frac_freq`` give train/val designs a random subset of excitations / frequencies (seeded per
     design); test and ood designs are fully simulated; ``n_test_full`` limits the fully simulated test designs
     to the first n (the rest follow the train policy).  ``validate(params) -> bool`` (optional) rejects invalid
@@ -69,7 +70,6 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
     lo = np.array([p.lo for p in PARAMS])
     hi = np.array([p.hi for p in PARAMS])
     P = lo.size
-    n_in = n_train + n_val + n_test
     rejected: list[dict[str, Any]] = []
 
     verdicts: dict[tuple[float, ...], bool] = {}
@@ -104,37 +104,36 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
                 return np.array(got).reshape(-1, P)
             n_try *= 2
 
-    x_in = draw(n_in, seed, lo, hi, False)
+    n_pool = n_train + n_val
+    x_pool = draw(n_pool, seed, lo, hi, False)
+    x_test = draw(n_test, seed + 1000 if test_seed is None else test_seed, lo, hi, False) if n_test else np.zeros((0, P))
     w = hi - lo
-    x_ood = (draw(n_ood, seed + 1, lo - ood_margin * w, hi + ood_margin * w, True)
+    x_ood = (draw(n_ood, seed + 2000, lo - ood_margin * w, hi + ood_margin * w, True)
              if n_ood else np.zeros((0, P)))
     rng = np.random.default_rng(seed + 2)
-    perm = rng.permutation(n_in)
-    split_of = np.empty(n_in, dtype=object)
+    perm = rng.permutation(n_pool)
+    split_of = np.empty(n_pool, dtype=object)
     split_of[perm[:n_train]] = "train"
-    split_of[perm[n_train:n_train + n_val]] = "val"
-    split_of[perm[n_train + n_val:]] = "test"
+    split_of[perm[n_train:]] = "val"
     designs: list[dict[str, Any]] = []
-    k_test = 0
-    for i in range(n_in):
-        sp = str(split_of[i])
-        subset = None
-        if sp in ("train", "val"):
-            subset = _subset(np.random.default_rng([seed, 10, i]), profile.n_freq, profile.n_exc, frac_freq, frac_exc)
-        elif sp == "test":
-            if n_test_full is not None and k_test >= n_test_full:
-                subset = _subset(np.random.default_rng([seed, 10, i]), profile.n_freq, profile.n_exc,
-                                 frac_freq, frac_exc)
-            k_test += 1
-        designs.append({"id": f"d{id_offset + i:06d}", "params": x_in[i].tolist(), "split": sp, "valid": True,
-                        "labels": subset})
+
+    def add(x: np.ndarray, split: str, subset: dict[str, list[int]] | None) -> None:
+        designs.append({"id": f"d{id_offset + len(designs):06d}", "params": x.tolist(), "split": split,
+                        "valid": True, "labels": subset})
+
+    for i in range(n_pool):
+        add(x_pool[i], str(split_of[i]),
+            _subset(np.random.default_rng([seed, 10, i]), profile.n_freq, profile.n_exc, frac_freq, frac_exc))
+    for j in range(n_test):
+        full = n_test_full is None or j < n_test_full
+        add(x_test[j], "test", None if full else
+            _subset(np.random.default_rng([seed, 11, j]), profile.n_freq, profile.n_exc, frac_freq, frac_exc))
     for j in range(x_ood.shape[0]):
-        designs.append({"id": f"d{id_offset + n_in + j:06d}", "params": x_ood[j].tolist(), "split": "ood",
-                        "valid": True, "labels": None})
+        add(x_ood[j], "ood", None)
     return {
         "format": MANIFEST_FORMAT, "format_version": 1, "profile": profile.to_dict(),
         "param_names": list(PARAM_NAMES), "param_lo": lo.tolist(), "param_hi": hi.tolist(),
-        "seed": seed, "ood_margin": ood_margin,
+        "seed": seed, "test_seed": seed + 1000 if test_seed is None else test_seed, "ood_margin": ood_margin,
         "policy": {"frac_exc": frac_exc, "frac_freq": frac_freq, "n_test_full": n_test_full},
         "n_rejected": len(rejected), "rejected": rejected[:200],
         "designs": designs,
