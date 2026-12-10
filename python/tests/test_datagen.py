@@ -1,0 +1,304 @@
+"""Data generation: sampling, shard writer/reader/merge/export/inspect, and a tiny end-to-end run."""
+import json
+import subprocess
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+
+from rka_py.datagen.profiles import PROFILES, Profile, get_profile
+from rka_py.datagen.run_design import plan_solver_runs
+from rka_py.datagen.sampling import design_label_map, plan_designs, read_manifest, write_manifest
+from rka_py.datagen.shard import DesignRecord, ShardSet, ShardWriter, merge_shards
+from rka_py.datagen.inspect import inspect_shards
+from rka_py.datagen.export import export_shards
+from rka_py.geometry.morph import PARAMS
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def tiny_profile(**kw) -> Profile:
+    base = dict(name="tiny", frequencies_hz=[2.5e9, 3.0e9], phi_step=45.0, mesh_edge_m=0.012, threads=2,
+                coeff_every=3, retries=0)
+    base.update(kw)
+    return get_profile("pilot", **base)
+
+
+# ---------------------------------------------------------------------------------------------
+# profiles / sampling
+# ---------------------------------------------------------------------------------------------
+def test_profiles_match_the_spec():
+    p, L = PROFILES["pilot"], PROFILES["large"]
+    assert p.method == "mom" and p.solver["type"] == "direct" and p.n_freq == 5 and p.n_exc == 362
+    assert L.method == "mlfma" and L.solver["type"] == "gmres" and L.solver["preconditioner"] == "auto"
+    assert L.n_freq == 9 and L.frequencies_hz[0] == 10e9 and L.frequencies_hz[-1] == 15e9
+    assert L.n_phi == 181 and L.n_exc == 362 and L.coeff_every == 20
+    assert abs(L.mesh_edge_m - 299792458.0 / 15e9 / 10) < 1e-4          # lambda/10 of the top frequency
+    ce = L.coeff_excitations()
+    assert 18 <= ce.size <= 19 and set(ce % 2) == {0, 1}                  # both polarizations, phi every 10 deg
+    assert np.all(np.diff(ce // 2) == 10) is np.True_ or set(np.diff(ce // 2)) == {10}
+
+
+def test_sampling_is_deterministic_and_well_formed():
+    prof = tiny_profile()
+    m1 = plan_designs(prof, 8, 2, 3, 2, seed=5)
+    m2 = plan_designs(prof, 8, 2, 3, 2, seed=5)
+    m3 = plan_designs(prof, 8, 2, 3, 2, seed=6)
+    assert m1 == m2 and m1 != m3
+    ids = [d["id"] for d in m1["designs"]]
+    assert ids == sorted(set(ids)) and len(ids) == 15
+    cnt = {s: sum(d["split"] == s for d in m1["designs"]) for s in ("train", "val", "test", "ood")}
+    assert cnt == {"train": 8, "val": 2, "test": 3, "ood": 2}
+    lo, hi = np.array(m1["param_lo"]), np.array(m1["param_hi"])
+    for d in m1["designs"]:
+        x = np.array(d["params"])
+        inside = np.all((x >= lo) & (x <= hi))
+        assert inside == (d["split"] != "ood")
+        assert np.all(x >= lo - 0.15 * (hi - lo) - 1e-12) and np.all(x <= hi + 0.15 * (hi - lo) + 1e-12)
+    # test designs come from a separate sequence
+    pool = {tuple(d["params"]) for d in m1["designs"] if d["split"] in ("train", "val")}
+    assert not pool & {tuple(d["params"]) for d in m1["designs"] if d["split"] == "test"}
+    assert m1["param_names"] == [p.name for p in PARAMS]
+
+
+def test_sampling_validity_filter_and_subsets(tmp_path):
+    prof = tiny_profile()
+    rej = lambda p: p["sweep_deg"] >= 0         # valid = positive sweep: rejects half of the box  # noqa: E731
+    m = plan_designs(prof, 6, 0, 2, 0, seed=1, validate=rej, frac_exc=0.5, frac_freq=0.5)
+    assert all(d["params"][0] >= 0 for d in m["designs"]) and m["n_rejected"] > 0
+    tr = [d for d in m["designs"] if d["split"] == "train"]
+    lm = design_label_map(tr[0], prof)
+    assert len(lm) == 1 and len(next(iter(lm.values()))) == int(np.ceil(0.5 * prof.n_exc))
+    te = [d for d in m["designs"] if d["split"] == "test"]
+    assert all(d["labels"] is None for d in te)                     # test designs are simulated fully
+    assert len(design_label_map(te[0], prof)) == prof.n_freq
+    f = tmp_path / "m.json"
+    write_manifest(f, m)
+    assert read_manifest(f) == json.loads(f.read_text())
+
+
+def test_plan_solver_runs():
+    # direct solver: one run over the phi x pol hull
+    runs = plan_solver_runs([0, 3, 4], 2, "mom")
+    assert len(runs) == 1 and runs[0].phi_idx == [0, 1, 2] and runs[0].pol_idx == [0, 1]
+    # iterative solver: exact Cartesian blocks, no wasted solves
+    runs = plan_solver_runs([0, 1, 2, 5], 2, "mlfma")      # (phi0: th, ph) (phi1: th) (phi2: ph)
+    got = sorted(e for r in runs for e in r.global_excitations(2))
+    assert got == [0, 1, 2, 5] and len(runs) == 3
+    assert plan_solver_runs([], 2, "mlfma") == []
+
+
+# ---------------------------------------------------------------------------------------------
+# shard writer / reader
+# ---------------------------------------------------------------------------------------------
+def fake_record(prof: Profile, did: str, split="train", seed=0, mask=None, rwg_shift=0, n=40, round_=0):
+    rng = np.random.default_rng(seed)
+    nf, na, npol = prof.n_freq, prof.n_phi, prof.n_pol
+    shape = (nf, na, npol, 2)
+    m = np.ones((nf, na * npol), np.uint8) if mask is None else mask
+    m4 = m.reshape(nf, na, npol)[..., None].astype(bool)
+
+    def lab(x):
+        return np.where(np.broadcast_to(m4, shape), x, np.nan).astype(np.float32)
+    tri = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]], np.int32)
+    rwg = {k: (np.arange(n, dtype=np.int32) + rwg_shift) % 7 for k in
+           ("edge_v0", "edge_v1", "tri_plus", "tri_minus", "vert_plus", "vert_minus")}
+    cidx = prof.coeff_excitations()
+    coeff = rng.normal(size=(nf, cidx.size, n)) + 1j * rng.normal(size=(nf, cidx.size, n))
+    return DesignRecord(
+        did, rng.uniform(-1, 1, 5), split, "ok", round=round_, n_unknowns=n, solver_method="mom",
+        mesh_quality={"valid": True}, vertices=rng.normal(size=(4, 3)), triangles=tri, rwg=rwg,
+        sigma=lab(rng.uniform(size=shape)), ff_re=lab(rng.normal(size=shape)), ff_im=lab(rng.normal(size=shape)),
+        mask=m, t_exc=np.where(m, 0.01, np.nan).astype(np.float32), setup_seconds=np.full(nf, 1.5, np.float32),
+        solve_seconds=np.full(nf, 2.0), max_rel_residual=np.full(nf, 1e-4),
+        n_iterations=np.where(m, 12, -1).astype(np.int32), coeff_exc_index=cidx,
+        coeff_loader=lambda fi, e: coeff[fi, int(np.where(cidx == e)[0][0])])
+
+
+def test_shard_contract_roundtrip(tmp_path):
+    prof = tiny_profile()
+    path = tmp_path / "s.h5"
+    r1, r2 = fake_record(prof, "d000000", seed=1), fake_record(prof, "d000001", "val", seed=2)
+    r3 = fake_record(prof, "d000002", "test", seed=3, rwg_shift=1)             # different RWG ordering -> own topology
+    with ShardWriter(path, prof) as w:
+        assert w.write_design(r1) == "shared"
+        assert w.write_design(r2) == "shared"
+        assert w.write_design(r3) == "own"
+        w.write_design(DesignRecord("d000003", np.zeros(5), "train", "failed", "boom"))
+        with pytest.raises(ValueError):
+            w.write_design(r1)                                                    # append-only
+    with h5py.File(path, "r") as f:
+        a = f.attrs
+        assert a["format"] == "rka-surrogate" and int(a["format_version"]) == 1
+        assert [x.decode() for x in a["param_names"]] == [p.name for p in PARAMS]
+        assert a["param_lo"].shape == (5,) and a["frequencies_hz"].shape == (2,) and a["phi_deg"].shape == (5,)
+        assert [x.decode() for x in a["polarizations"]] == ["theta", "phi"]
+        for key in ("family", "base_geometry", "generator_version", "created_at"):
+            assert key in a
+        assert f["topology/triangles"].dtype == np.int32 and f["topology/rwg/edge_v0"].shape == (40,)
+        g = f["designs/d000000"]
+        assert g["sigma_m2"].shape == (2, 5, 2, 2) and g["sigma_m2"].dtype == np.float32
+        assert g["far_field_re"].shape == g["far_field_im"].shape == (2, 5, 2, 2)
+        assert g["label_mask"].shape == (2, 10) and g["label_mask"].dtype == np.uint8
+        assert g["solve_seconds_per_exc"].shape == (2, 10) and g["setup_seconds"].shape == (2,)
+        nc = g["coeff_exc_index"].shape[0]
+        assert g["coeff_re"].shape == (2, nc, 40) and g["coeff_re"].dtype == np.float32
+        assert g["vertices"].dtype == np.float32
+        for key in ("params", "split", "status", "n_unknowns", "solver_method", "solve_seconds", "max_rel_residual",
+                    "mesh_quality"):
+            assert key in g.attrs
+        assert "triangles" not in g and "triangles" in f["designs/d000002"] and "rwg" in f["designs/d000002"]
+        assert f["designs/d000003"].attrs["status"] == "failed" and "sigma_m2" not in f["designs/d000003"]
+    # reopening: resumable, has_design
+    with ShardWriter(path, prof) as w:
+        assert w.has_design("d000001") and not w.has_design("d000009")
+    ss = ShardSet([path])
+    md = ss.read_design("d000000", with_coeff=True)
+    assert md.status == "ok" and md.coeff.shape == (2, len(prof.coeff_excitations()), 40)
+    assert np.allclose(md.coeff[0, 0].real, r1.coeff_loader(0, 0).real.astype(np.float32))
+    assert ss.read_design("d000003").status == "failed"
+    ss.close()
+
+
+def test_interrupted_design_is_rewritten(tmp_path):
+    prof = tiny_profile()
+    path = tmp_path / "s.h5"
+    with ShardWriter(path, prof) as w:
+        w.f.require_group("designs/d000000").attrs["writing"] = 1               # simulated crash mid-write
+    with ShardWriter(path, prof) as w:
+        assert not w.has_design("d000000")
+        w.write_design(fake_record(prof, "d000000"))
+        assert w.has_design("d000000")
+
+
+def test_merge_rule_latest_round_wins_and_coeff_union(tmp_path):
+    prof = tiny_profile()
+    nf, ne = prof.n_freq, prof.n_exc
+    m_a = np.zeros((nf, ne), np.uint8); m_a[0, :6] = 1
+    m_b = np.zeros((nf, ne), np.uint8); m_b[0, 4:8] = 1; m_b[1, :2] = 1          # overlaps at exc 4, 5
+    ra, rb = fake_record(prof, "d000000", seed=1, mask=m_a, round_=0), fake_record(prof, "d000000", seed=2, mask=m_b, round_=1)
+    pa, pb = tmp_path / "a.h5", tmp_path / "b.h5"
+    with ShardWriter(pa, prof, round_index=0) as w:
+        w.write_design(ra)
+    with ShardWriter(pb, prof, round_index=1) as w:
+        w.write_design(rb)
+    with ShardSet([pb, pa]) as ss:                                                # order of the list is irrelevant
+        md = ss.read_design("d000000", with_coeff=True)
+        assert md.n_groups == 2 and md.mask[0, :8].all() and md.mask[1, :2].all() and md.mask.sum() == 10
+        sig_a = ra.sigma.reshape(nf, -1, 2)[0]
+        sig_b = rb.sigma.reshape(nf, -1, 2)[0]
+        s = md.sigma.reshape(nf, -1, 2)
+        assert np.array_equal(s[0, 0], sig_a[0]) and np.array_equal(s[0, 5], sig_b[5])    # exc 5 labelled twice: round 1 wins
+        assert np.array_equal(s[0, 7], sig_b[7]) and np.isnan(s[0, 9]).all()
+        assert md.coeff is not None and set(md.coeff_exc_index) == set(prof.coeff_excitations())
+    out = tmp_path / "merged.h5"
+    assert merge_shards([pa, pb], out)["ok"] == 1
+    with ShardSet([out]) as ss2:
+        m2 = ss2.read_design("d000000")
+        assert m2.mask.sum() == 10 and ss2.read_design("d000000").n_groups == 1
+    rep = inspect_shards([pa, pb])
+    assert rep["designs_unique"] == 1 and rep["designs_in_several_shards"] == 1 and rep["topology_consistent"]
+
+
+def test_inspect_and_export(tmp_path):
+    prof = tiny_profile()
+    p = tmp_path / "s.h5"
+    with ShardWriter(p, prof) as w:
+        for i in range(3):
+            w.write_design(fake_record(prof, f"d{i:06d}", seed=i, n=2000))
+        w.write_design(DesignRecord("d000009", np.zeros(5), "train", "failed", "timeout"))
+    rep = inspect_shards([p])
+    assert rep["designs_ok"] == 3 and rep["designs_failed"] == 1 and rep["failures"][0]["reason"] == "timeout"
+    assert rep["label_coverage_mean"] == 1.0 and rep["seconds_per_excitation"]["mean"] == pytest.approx(0.01, rel=1e-3)
+    out = tmp_path / "drive"
+    r = export_shards([p], out, coeff_freqs=[1], coeff_every=2, log=lambda m: None)
+    assert r["bytes_out"] < r["bytes_in"]
+    with ShardSet([out / "s.h5"]) as ss:
+        md = ss.read_design("d000001", with_coeff=True)
+        assert md.coeff.shape[0] == 2 and md.coeff.shape[1] == len(prof.coeff_excitations()[::2])
+        assert np.isnan(md.coeff[0]).all() and np.isfinite(md.coeff[1]).all()     # only frequency 1 kept
+        assert md.mask.all() and np.isfinite(md.sigma).all()                      # labels untouched
+    # automatic frequency choice honours the size cap
+    r2 = export_shards([p], tmp_path / "drive2", max_gb=1e-6, log=lambda m: None)
+    assert len(r2["coeff_freqs"]) == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# end to end (needs rka_solve with save_rwg / save_coefficients)
+# ---------------------------------------------------------------------------------------------
+def _find_solver(tmp_path_factory):
+    import os
+    cands = [os.environ.get("RKA_SOLVER_PATH")] + sorted(
+        (str(p) for p in (REPO / "build").glob("*/apps/rka_solve/rka_solve")), key=lambda s: -Path(s).stat().st_mtime)
+    probe = tmp_path_factory.mktemp("probe")
+    from rka_py.geometry import generate, load_mesh
+    generate("plate", {}, 0.05, str(probe / "p.msh"))
+    job = {"mesh": {"file": str(probe / "p.msh")}, "frequency_hz": 1e9, "method": "mom", "solver": {"type": "direct"},
+           "excitation": {"mode": "monostatic", "theta_deg": 0, "phi_deg": 0, "polarizations": ["theta"]},
+           "outputs": {"save_currents": "none", "save_coefficients": [0], "save_rwg": True}}
+    (probe / "j.json").write_text(json.dumps(job))
+    for c in cands:
+        if c and Path(c).is_file():
+            r = subprocess.run([c, "--config", str(probe / "j.json"), "--output", str(probe / "o.h5")],
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                return c
+    return None
+
+
+@pytest.fixture(scope="module")
+def solver(tmp_path_factory):
+    s = _find_solver(tmp_path_factory)
+    if s is None:
+        pytest.skip("no rka_solve with outputs.save_rwg / save_coefficients available")
+    return s
+
+
+def test_end_to_end_tiny_run_selection_and_resume(tmp_path, solver):
+    pytest.importorskip("gmsh")
+    from rka_py.datagen import cli
+    from rka_py.datagen.standin import standin_aircraft
+
+    v, t = standin_aircraft(0.016)
+    base = tmp_path / "base.npz"
+    np.savez(base, v=v, t=t.astype(np.int32), info=json.dumps({"n_unknowns": 0}))
+    prof = tiny_profile(frequencies_hz=[2.5e9], mesh_edge_m=0.016, phi_step=60.0, coeff_every=3)
+    pj = tmp_path / "profile.json"
+    pj.write_text(json.dumps(prof.to_dict()))
+    man = tmp_path / "man.json"
+    common = ["--profile", str(pj), "--base-mesh", str(base)]
+    assert cli.main(["plan", *common, "--out", str(man), "--n-train", "2", "--n-val", "0", "--n-test", "1", "--n-ood", "0"]) == 0
+    shard = tmp_path / "shards" / "s0.h5"
+    env = {"RKA_SOLVER_PATH": solver}
+    import os
+    os.environ.update(env)
+    run = ["run", *common, "--manifest", str(man), "--out", str(shard), "--threads", "2"]
+    assert cli.main(run + ["--count", "2"]) == 0
+    # resume: nothing is solved again
+    assert cli.main(run + ["--count", "2"]) == 0
+    with ShardSet([shard]) as ss:
+        assert ss.design_ids() == ["d000000", "d000001"]
+        md = ss.read_design("d000000", with_coeff=True)
+        n = md.n_unknowns
+        assert md.status == "ok" and n > 500 and md.mask.all() and np.isfinite(md.sigma).all()
+        assert md.rwg is not None and md.rwg["edge_v0"].shape == (n,)
+        assert md.vertices.shape[0] == v.shape[0] and np.array_equal(md.triangles, t)         # topology kept
+        ce = prof.coeff_excitations()
+        assert np.array_equal(md.coeff_exc_index, ce) and np.isfinite(md.coeff).all()
+        assert np.all(md.t_exc[md.mask.astype(bool)] >= 0) and np.isfinite(md.setup_seconds).all()
+        assert (md.sigma >= 0).all()
+        # both designs share the topology (second has no own copy)
+        assert ss.read_design("d000001").mesh_quality["valid"]
+    with h5py.File(shard, "r") as f:
+        assert "triangles" not in f["designs/d000001"] and f["topology/triangles"].shape[0] == t.shape[0]
+    # selection round: extra frequency-0 excitations of the test design, polarization theta only (own shard)
+    sel = tmp_path / "sel.json"
+    sel.write_text(json.dumps([{"design_id": "d000002", "frequency_index": 0, "excitation_indices": [0, 2, 4]}]))
+    shard2 = tmp_path / "shards" / "round1.h5"
+    assert cli.main(["run", *common, "--manifest", str(man), "--out", str(shard2), "--selection", str(sel),
+                     "--round", "1", "--threads", "2"]) == 0
+    with ShardSet([shard, shard2]) as ss:
+        assert set(ss.design_ids()) == {"d000000", "d000001", "d000002"}
+        md = ss.read_design("d000002")
+        assert md.mask.all()                       # d000002 is a test design: full in round 0? only the selection ran

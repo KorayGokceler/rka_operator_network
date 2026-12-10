@@ -152,7 +152,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             else:
                 n_fail += 1
     _log(f"done: ok {n_ok}, failed {n_fail}, already present {n_skip}, pending {n_pending}")
-    return 0
+    return 75 if n_pending else 0        # EX_TEMPFAIL: unfinished (wall-time budget); re-run the same command
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:

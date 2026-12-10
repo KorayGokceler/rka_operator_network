@@ -1,0 +1,91 @@
+#!/bin/bash
+# Submit the data generation of one profile as an array job over its MISSING tasks (re-run to resume: finished tasks
+# have a task_NNNNN.done marker and are skipped; unfinished ones continue at the finished frequency of their design).
+#
+#   bash cluster/truba/submit_datagen.sh prepare             # copy the manifest, build the base mesh (srun debug)
+#   bash cluster/truba/submit_datagen.sh run [--dry-run]     # array job over the missing tasks
+#   TEST_PILOT=1 bash cluster/truba/submit_datagen.sh run    # pilot of the large profile: 3 designs x 1 frequency x all excitations
+#   bash cluster/truba/submit_datagen.sh select sel.json 1   # active-learning round 1 (list of {design_id, frequency_index, excitation_indices})
+#   PROFILE=pilot bash cluster/truba/submit_datagen.sh run   # the 18k MoM family
+#   CPUS=20 MAX_PARALLEL=8 MEM=32G TIME=2-00:00:00 DESIGNS_PER_TASK=2 bash ...  # any config.sh variable
+set -euo pipefail
+TRUBA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export TRUBA_DIR
+MODE=${1:-run}; shift || true
+DRY=0; EXTRA=()
+for a in "$@"; do [ "$a" = --dry-run ] && DRY=1 || EXTRA+=("$a"); done
+if [ "$DRY" = 1 ]; then export DRY_RUN=1 SBATCH_CMD="$TRUBA_DIR/dry_sbatch.sh"; fi
+if [ "$MODE" = pilot ]; then export TEST_PILOT=1 PROFILE=${PROFILE:-large}; MODE=run; fi
+[ "${TEST_PILOT:-0}" = 1 ] && [ "$MODE" = run ] && export GEN_PILOT_SELECTION=1
+if [ "${TEST_PILOT:-0}" = 1 ]; then   # one design per task, 3 tasks, shorter limit
+  export DESIGNS_PER_TASK=${DESIGNS_PER_TASK:-1} TIME=${TIME:-0-04:00:00} MAX_PARALLEL=${MAX_PARALLEL:-3}
+fi
+source "$TRUBA_DIR/config.sh"
+PILOT_FREQ=${PILOT_FREQ:-4}    # frequency index of the pilot (4 = mid band of the large profile, 12.5 GHz)
+
+ranges() {   # 0 1 2 5 6 9 -> 0-2,5-6,9   (compact --array list)
+  local out="" a b x
+  a=$1; b=$1; shift
+  for x in "$@"; do
+    if [ "$x" -eq $(( b + 1 )) ]; then b=$x; else out+="${out:+,}$([ "$a" = "$b" ] && echo "$a" || echo "$a-$b")"; a=$x; b=$x; fi
+  done
+  out+="${out:+,}$([ "$a" = "$b" ] && echo "$a" || echo "$a-$b")"
+  echo "$out"
+}
+
+prepare() {
+  [ "$DRY" = 1 ] && { echo "[dry-run] would: mkdir $OUT_DIR/{shards,work,logs}, copy $MANIFEST_SRC -> $MANIFEST, build the base mesh in $CACHE_DIR (srun -p debug)"; return; }
+  mkdir -p "$SHARD_DIR" "$WORK_ROOT" "$LOG_DIR" "$CACHE_DIR"
+  [ -f "$MANIFEST_SRC" ] || { echo "manifest $MANIFEST_SRC not found (python -m rka_py.datagen plan ...)" >&2; exit 1; }
+  cp -n "$MANIFEST_SRC" "$MANIFEST"
+  container_prefix
+  # base mesh (heals the IGES model, ~25 s; needs the IGES file in $CACHE_DIR or internet to download it)
+  srun $(sbatch_common debug) -N 1 -n 1 -c 4 --time=0:30:00 --job-name=rka_base \
+    "${CX[@]}" python3 -m rka_py.datagen base --profile "$PROFILE" --cache-dir "$CACHE_DIR" > /dev/null
+  if [ "${GEN_PILOT_SELECTION:-0}" = 1 ]; then
+    "${CX[@]}" python3 - <<PY
+import json
+n = json.load(open("$MANIFEST"))["profile"]
+ne = (int(round((n["phi_stop"] - n["phi_start"]) / n["phi_step"])) + 1) * len(n["polarizations"])
+ds = [d["id"] for d in json.load(open("$MANIFEST"))["designs"]][: ${PILOT_DESIGNS:-3}]
+json.dump([{"design_id": d, "frequency_index": $PILOT_FREQ, "excitation_indices": list(range(ne))} for d in ds],
+          open("$OUT_DIR/pilot_selection.json", "w"))
+print("pilot selection:", ds, "frequency index $PILOT_FREQ,", ne, "excitations")
+PY
+  fi
+}
+
+submit() {
+  local n_all n_tasks missing=() t sel_args=()
+  n_all=$(n_designs "$MANIFEST_SRC")
+  n_tasks=$(( (n_all + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
+  for ((t = 0; t < n_tasks; t++)); do
+    [ -f "$SHARD_DIR/task_$(printf '%05d' "$t").done" ] || missing+=("$t")
+  done
+  echo "profile $PROFILE  TAG $TAG → $OUT_DIR"
+  echo "  $n_all designs, $DESIGNS_PER_TASK per task, $n_tasks tasks, missing: ${#missing[@]}"
+  echo "  per task: $CPUS cores ($PARTITION), --mem $MEM, wall $TIME; at most $MAX_PARALLEL tasks = $(( MAX_PARALLEL * CPUS )) cores of $CORE_LIMIT"
+  [ ${#missing[@]} -gt 0 ] || { echo "  nothing to submit"; return; }
+  local ARRAY
+  ARRAY=$(ranges "${missing[@]}")
+  [ "$DRY" = 1 ] || mkdir -p "$LOG_DIR"
+  JID=$($SBATCH_CMD --parsable $(sbatch_common "$PARTITION") -c "$CPUS" --mem="$MEM" -t "$TIME" \
+        --array="${ARRAY}%${MAX_PARALLEL}" --job-name="rka_${PROFILE}" \
+        -o "$LOG_DIR/gen_%a_%A.out" --export=ALL "$TRUBA_DIR/gen_shard.sbatch")
+  echo "  job $JID (array $ARRAY, <= $MAX_PARALLEL at a time)"
+}
+
+case "$MODE" in
+  prepare) prepare ;;
+  run)     prepare; submit ;;
+  select)  # active-learning round: tasks over the designs named in the selection file
+    SELFILE=${EXTRA[0]:?usage: submit_datagen.sh select sel.json ROUND}; ROUND=${EXTRA[1]:-1}
+    TAG=${TAG}_round$ROUND; OUT_DIR=$DATA_ROOT/$TAG; SHARD_DIR=$OUT_DIR/shards; WORK_ROOT=$OUT_DIR/work; LOG_DIR=$OUT_DIR/logs; MANIFEST=$OUT_DIR/manifest.json
+    echo "round $ROUND: selection $SELFILE -> $OUT_DIR/pilot_selection.json, shards of this round go to $SHARD_DIR (merge by design id)"
+    [ "$DRY" = 1 ] || { mkdir -p "$OUT_DIR"; cp "$SELFILE" "$OUT_DIR/pilot_selection.json"; }
+    export TEST_PILOT=1 TAG ROUND GEN_PILOT_SELECTION=0
+    # tasks run over the UNIQUE designs named in the selection (same order as `run --selection`)
+    PILOT_DESIGNS=$(grep -o '"design_id": *"[^"]*"' "$SELFILE" | sort -u | wc -l)
+    prepare; submit ;;
+  *) echo "usage: submit_datagen.sh prepare|run|pilot|select [--dry-run]" >&2; exit 2 ;;
+esac

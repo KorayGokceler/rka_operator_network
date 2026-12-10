@@ -79,6 +79,8 @@ class ShardInfo:
     pols: list
     family: str
     param_names: list
+    param_lo: np.ndarray = None
+    param_hi: np.ndarray = None
 
 
 def read_shard_info(path: str) -> ShardInfo:
@@ -89,7 +91,9 @@ def read_shard_info(path: str) -> ShardInfo:
             raise ValueError(f"{path}: not an rka-surrogate shard (format={fmt!r})")
         return ShardInfo(path, np.asarray(a["frequencies_hz"], dtype=np.float64), np.asarray(a["theta_deg"], dtype=np.float64),
                          np.asarray(a["phi_deg"], dtype=np.float64), _strs(a["polarizations"]), _str(a.get("family", "")),
-                         _strs(a["param_names"]) if "param_names" in a else [])
+                         _strs(a["param_names"]) if "param_names" in a else [],
+                         np.asarray(a["param_lo"], dtype=np.float64) if "param_lo" in a else None,
+                         np.asarray(a["param_hi"], dtype=np.float64) if "param_hi" in a else None)
 
 
 @dataclass

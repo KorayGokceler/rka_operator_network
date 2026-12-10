@@ -1,0 +1,86 @@
+# TRUBA data-generation settings - sourced by every script in cluster/truba/.
+# Edit this file (or export the variables before calling a script) - nothing else needs changing.
+USER=${USER:-$(id -un)}
+# Modelled on the owner's rf_cavity_neural_operator/cluster/truba/config.sh (same rules, see docs/DATA_GENERATION.md §TRUBA).
+
+# ── paths ──────────────────────────────────────────────────────────────────
+if [ -z "${REPO_DIR:-}" ] && [ -n "${TRUBA_DIR:-}" ] && [ -f "$TRUBA_DIR/../../CMakeLists.txt" ]; then
+  REPO_DIR=$(cd "$TRUBA_DIR/../.." && pwd)
+fi
+REPO_DIR=${REPO_DIR:-$HOME/rka_operator_network}
+# big files live on scratch (NOT $HOME) - but scratch files are DELETED after 30 days: run collect.sh regularly
+DATA_ROOT=${DATA_ROOT:-/arf/scratch/$USER/rka_surrogate}
+# TRUBA rejects jobs whose working directory is not under /arf/scratch ("Lutfen islerinizi /arf/scratch/ dizini
+# altinda calistiriniz"): every srun / sbatch gets --chdir here, from whichever directory the command runs
+JOB_CWD=${JOB_CWD:-/arf/scratch/$USER/rka_run}
+# one .sif in $HOME (scratch would purge it); built by setup_env.sh from cluster/truba/rka.def
+CONTAINER=${CONTAINER:-$HOME/containers/rka.sif}
+APPTAINER=${APPTAINER:-apptainer}
+EXTRA_BIND=${EXTRA_BIND:-}             # more comma-separated host paths to mount in the container
+BACKUP_DIR=${BACKUP_DIR:-$HOME/rka_surrogate_backup}   # collect.sh target (home: 2 TB quota, no purge)
+
+# ── which dataset ───────────────────────────────────────────────────────────
+PROFILE=${PROFILE:-large}              # pilot (18k MoM, method development) | large (9 freq, MLFMA) - datagen/profiles.py
+MANIFEST_SRC=${MANIFEST_SRC:-$REPO_DIR/cluster/truba/manifests/${PROFILE}_v1.json}   # committed manifest (plan output)
+TEST_PILOT=${TEST_PILOT:-0}            # 1: "pilot of the large profile": 3 designs x 1 frequency x all excitations
+if [ -z "${TAG:-}" ]; then             # one TAG = one consistent dataset; change it when the manifest / profile changes
+  TAG=${PROFILE}_v1
+  [ "$TEST_PILOT" = 1 ] && TAG=${TAG}_pilot
+fi
+
+# ── SLURM (check the current limits: `sinfo`, `lssrv`; TRUBA docs "Kuyruk Bilgisi") ──
+# Concurrent-core limit of a standard user: 160.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per
+# core: 8 tasks x 20 cores = exactly 160.  (orfoz needs >= 56 cores per job: 2 tasks = 112 of the 160 cores.)
+case "$PROFILE" in
+  pilot) _P=barbun; _C=20; _M=8;  _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
+  *)     _P=barbun; _C=20; _M=8;  _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
+esac
+PARTITION=${PARTITION:-$_P}
+CPUS=${CPUS:-$_C}                      # cores per task = OpenMP threads of rka_solve (OMP_NUM_THREADS = CPUS)
+MAX_PARALLEL=${MAX_PARALLEL:-$_M}      # array tasks at the same time; MAX_PARALLEL x CPUS must be <= 160
+MEM=${MEM:-$_MEM}                      # --mem per task (large needs more than pilot per design; see docs budget table)
+TIME=${TIME:-$_T}                      # wall time per task; the job is resumable at frequency level (re-submit)
+DESIGNS_PER_TASK=${DESIGNS_PER_TASK:-$_DPT}
+PROCS_PER_TASK=${PROCS_PER_TASK:-1}    # >1: several datagen processes per task, THREADS = CPUS / PROCS (better when the
+                                       # thread scaling of MLFMA is poor beyond ~10 threads; measure in the pilot)
+TIME_MARGIN_MIN=${TIME_MARGIN_MIN:-20}  # the run stops starting solver runs this long before the wall time ends
+ACCOUNT=${ACCOUNT:-}                   # -A <account> if your project needs one (empty: none)
+CORE_LIMIT=${CORE_LIMIT:-160}
+if [ $(( MAX_PARALLEL * CPUS )) -gt "$CORE_LIMIT" ]; then
+  echo "config.sh: MAX_PARALLEL x CPUS = $(( MAX_PARALLEL * CPUS )) exceeds the concurrent core limit $CORE_LIMIT (AssocGrpCpuLimit)" >&2
+  return 2 2>/dev/null || exit 2
+fi
+
+# ── derived ──────────────────────────────────────────────────────────────────
+OUT_DIR=$DATA_ROOT/$TAG
+SHARD_DIR=$OUT_DIR/shards
+WORK_ROOT=$OUT_DIR/work
+LOG_DIR=$OUT_DIR/logs
+CACHE_DIR=${CACHE_DIR:-$DATA_ROOT/cache}   # base mesh / IGES cache (shared by tags)
+MANIFEST=$OUT_DIR/manifest.json
+TRUBA_DIR=${TRUBA_DIR:-$REPO_DIR/cluster/truba}
+SBATCH_CMD=${SBATCH_CMD:-sbatch}       # dry_sbatch.sh swaps in a printer (DRY_RUN=1)
+
+# container_prefix: fills the array CX with the command that runs a program inside the image.
+# The repo, the data root and the cache are bound explicitly (scratch is not mounted by default); PYTHONPATH puts the
+# bound repo's python/ in front of the image's copy so datagen code changes need no image rebuild.
+container_prefix() {
+  local bind=$REPO_DIR,$DATA_ROOT,$CACHE_DIR
+  if [ -n "$EXTRA_BIND" ]; then bind+=,$EXTRA_BIND; fi
+  # apptainer refuses to bind a host path that does not exist (first TRUBA setup of the cavity project)
+  if [ "${DRY_RUN:-0}" != 1 ]; then mkdir -p "$DATA_ROOT" "$CACHE_DIR"; fi
+  CX=("$APPTAINER" exec --env "PYTHONPATH=$REPO_DIR/python" --env "MPLCONFIGDIR=/tmp/mplconfig-$USER" \
+      --bind "$bind" --pwd "$REPO_DIR" "$CONTAINER")
+}
+
+sbatch_common() {   # common sbatch / srun flags: partition, account, scratch working directory
+  [ "${DRY_RUN:-0}" = 1 ] || mkdir -p "$JOB_CWD"
+  echo "-p $1 ${ACCOUNT:+-A $ACCOUNT} --chdir=$JOB_CWD"
+}
+
+n_designs() {   # number of designs in the manifest (the pilot-of-large uses the first PILOT_DESIGNS only)
+  local n
+  n=$(grep -c '"id": "d' "$1" 2> /dev/null || echo 0)
+  if [ "$TEST_PILOT" = 1 ]; then n=${PILOT_DESIGNS:-3}; fi
+  echo "$n"
+}

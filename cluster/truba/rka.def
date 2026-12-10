@@ -1,0 +1,102 @@
+# Apptainer image of the RKA data-generation stack: rka_solve (C++ MoM + MLFMA, built from this repo) + python
+# package rka_py (+ gmsh wheel for the CAD / mesh pipeline).
+# TRUBA forbids conda / pip installs under /arf and application development on the cluster (docs: TRUBA reference):
+# everything is built ONCE, reproducibly, into one .sif (one inode) on a `debug` compute node or any Linux box, and
+# the cluster only RUNS it.  Build from the repo root (the %files below are relative to it):
+#   apptainer build --fakeroot rka.sif cluster/truba/rka.def
+# (cluster/truba/setup_env.sh does exactly this under srun -p debug).
+#
+# The repo's python/ directory is ALSO bound at run time (config.sh container_prefix, PYTHONPATH) so datagen code
+# changes need no rebuild; only a change of the C++ solver does (setup_env.sh FORCE=1).
+Bootstrap: docker
+From: ubuntu:22.04
+
+%files
+    CMakeLists.txt /opt/rka/src/CMakeLists.txt
+    core /opt/rka/src/core
+    apps /opt/rka/src/apps
+    python /opt/rka/src/python
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    # build toolchain + libraries of rka_solve (Eigen >= 3.4, HDF5, nlohmann_json; googletest only so that the
+    # optional unit tests can be built inside the image)
+    apt-get install -y --no-install-recommends \
+        build-essential cmake g++ ninja-build ca-certificates curl \
+        libeigen3-dev libhdf5-dev nlohmann-json3-dev libgtest-dev \
+        python3 python3-pip python3-dev
+    # shared libraries the gmsh wheel loads but a bare Ubuntu image lacks (lessons of the rfcav image, TRUBA builds of
+    # 2026-11-02: libGL.so.1 is NOT pulled in by libglu1-mesa; libquadmath / libgfortran by the numeric wheels):
+    #   GL: libgl1 libglx0 libglvnd0 libopengl0 libglu1-mesa     X11: libx11-6 libxext6 libxfixes3 libxrender1
+    #   libxcursor1 libxft2 libxinerama1 libsm6 libice6          runtime: libgomp1 libgfortran5 libquadmath0
+    apt-get install -y --no-install-recommends \
+        libgl1 libglx0 libglvnd0 libopengl0 libglu1-mesa \
+        libx11-6 libxext6 libxfixes3 libxrender1 libxcursor1 libxft2 libxinerama1 libsm6 libice6 \
+        libgomp1 libgfortran5 libquadmath0
+    rm -rf /var/lib/apt/lists/*
+
+    # ---- rka_solve: Release, MLFMA included (core/mlfma is built when present), NO -march=native ----
+    # x86-64-v3 = AVX2 + FMA: every TRUBA CPU (Xeon 6248R / 6338 / Platinum 8480+, EPYC 7742) has it, the image runs on
+    # all of them, unlike a build on a node with -march=native.
+    test -f /opt/rka/src/core/mlfma/CMakeLists.txt || { echo "core/mlfma missing: refusing to build a MoM-only solver"; exit 1; }
+    cmake -S /opt/rka/src -B /opt/rka/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRKA_NATIVE=OFF \
+        -DRKA_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="-march=x86-64-v3 -mtune=generic"
+    cmake --build /opt/rka/build --target rka_solve -j "$(nproc)"
+    mkdir -p /opt/rka/bin
+    cp /opt/rka/build/apps/rka_solve/rka_solve /opt/rka/bin/rka_solve
+    # is MLFMA linked in?  (a MoM-only binary rejects "method":"mlfma")
+    grep -q "RKA_HAVE_MLFMA" /opt/rka/build/compile_commands.json || { echo "rka_solve was built WITHOUT MLFMA"; exit 1; }
+    rm -rf /opt/rka/build
+
+    # ---- python stack (pip inside the image is fine: it is the image build, not /arf) ----
+    export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+    pip3 install numpy scipy h5py gmsh matplotlib pytest
+    pip3 install --no-deps /opt/rka/src/python
+    # every shared library the compiled wheels still miss, in one list (the %test import stops at the first one)
+    missing=$(find /usr/local/lib /usr/lib/python3 -name '*.so*' \( -path '*gmsh*' -o -path '*h5py*' -o -path '*scipy*' \) \
+        -exec ldd {} \; 2>/dev/null | grep 'not found' | sort -u || true)
+    if [ -n "$missing" ]; then echo "MISSING SHARED LIBRARIES:"; echo "$missing"; fi
+
+%environment
+    export PATH=/opt/rka/bin:$PATH
+    export RKA_SOLVER_PATH=/opt/rka/bin/rka_solve
+    export PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+    export LC_ALL=C.UTF-8
+
+%runscript
+    exec "$@"
+
+%test
+    set -e
+    rka_solve --version
+    python3 - <<'PY'
+import json, os, subprocess, tempfile
+import numpy as np, scipy, h5py, gmsh
+from rka_py.geometry import generate
+from rka_py.io.results import ResultFile
+d = tempfile.mkdtemp()
+generate("sphere", {"radius": 0.05}, 0.008, d + "/s.msh")
+for method, solver in (("mom", {"type": "direct"}), ("mlfma", {"type": "gmres", "preconditioner": "auto"})):
+    job = {"mesh": {"file": d + "/s.msh"}, "frequency_hz": 3e9, "method": method, "solver": solver,
+           "excitation": {"mode": "monostatic", "theta_deg": 90, "phi_deg": [0, 90], "polarizations": ["theta"]},
+           "outputs": {"save_currents": "none", "save_coefficients": [0], "save_rwg": True}}
+    json.dump(job, open(d + "/j.json", "w"))
+    subprocess.run(["rka_solve", "--config", d + "/j.json", "--output", d + "/o.h5", "--threads", "2"], check=True,
+                   capture_output=True)
+    with ResultFile(d + "/o.h5") as r:
+        print(method, "N =", r.meta["n_unknowns"], "method used:", r.meta["method"], "rwg:", r.has_rwg,
+              "coefficients:", r.available_coefficients())
+        assert r.meta["method"] == method and r.has_rwg
+print("rka image OK: gmsh", gmsh.__version__, "scipy", scipy.__version__)
+PY
+
+%labels
+    Project rka_operator_network
+    Purpose TRUBA surrogate data generation (rka_solve MoM/MLFMA + rka_py)
+
+%help
+    Run a command of the project inside the container (bind the repo and the data root):
+      apptainer exec --bind $REPO,$DATA rka.sif python3 -m rka_py.datagen run --manifest ... --out ...
+    cluster/truba/config.sh builds this command line (container_prefix).
