@@ -1,0 +1,264 @@
+"""``python -m rka_py.datagen`` command line: plan | run | inspect | merge | base | render | budget."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .profiles import PROFILES, Profile, get_profile
+
+PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (60, 15, 20, 10), "xlarge": (60, 15, 20, 10)}
+
+
+def _log(msg: str) -> None:
+    print(f"{time.strftime('%H:%M:%S')} {msg}", file=sys.stderr, flush=True)
+
+
+def _profile(args: argparse.Namespace) -> Profile:
+    ov = {}
+    if getattr(args, "mesh_edge_mm", None):
+        ov["mesh_edge_m"] = args.mesh_edge_mm * 1e-3
+    if getattr(args, "threads", None):
+        ov["threads"] = args.threads
+    return get_profile(args.profile, **ov)
+
+
+def _base(args: argparse.Namespace, profile: Profile):
+    from .basemesh import build_base_mesh, load_base_mesh
+
+    if getattr(args, "base_mesh", None):
+        return load_base_mesh(args.base_mesh)
+    return build_base_mesh(profile, args.cache_dir, getattr(args, "cad", None), log=_log)
+
+
+# ---------------------------------------------------------------------------------------------
+def cmd_base(args: argparse.Namespace) -> int:
+    from .basemesh import build_base_mesh
+
+    p = _profile(args)
+    bm = build_base_mesh(p, args.cache_dir, args.cad, force=args.force, log=_log)
+    print(json.dumps(bm.info, indent=1))
+    return 0
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    from ..geometry.meshcheck import check_design
+    from ..geometry.morph import AircraftMorph
+    from .sampling import plan_designs, write_manifest
+
+    p = _profile(args)
+    d = PLAN_DEFAULTS.get(p.name, PLAN_DEFAULTS["pilot"])
+    n_train, n_val, n_test, n_ood = (args.n_train if args.n_train is not None else d[0],
+                                     args.n_val if args.n_val is not None else d[1],
+                                     args.n_test if args.n_test is not None else d[2],
+                                     args.n_ood if args.n_ood is not None else d[3])
+    validate = None
+    if not args.no_validate:
+        bm = _base(args, p)
+        morph = AircraftMorph(bm.vertices, bm.triangles)
+        base_rep = check_design(bm.vertices, bm.triangles, lambda_min_m=p.lambda_min_m)
+
+        def validate(params: dict[str, float]) -> bool:
+            rep = check_design(morph.deform(params), bm.triangles, base=base_rep, lambda_min_m=p.lambda_min_m)
+            return bool(rep["valid"])
+    m = plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin,
+                     frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
+                     validate=validate)
+    from .sampling import write_manifest as _w
+    _w(args.out, m)
+    n = len(m["designs"])
+    cnt: dict[str, int] = {}
+    for dd in m["designs"]:
+        cnt[dd["split"]] = cnt.get(dd["split"], 0) + 1
+    _log(f"manifest {args.out}: {n} designs {cnt}, rejected by validity: {m['n_rejected']}")
+    return 0
+
+
+def _selection_map(path: str | Path) -> dict[str, dict[int, set[int]]]:
+    sel = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(sel, dict) and "selection" in sel:
+        sel = sel["selection"]
+    out: dict[str, dict[int, set[int]]] = {}
+    for item in sel:
+        out.setdefault(str(item["design_id"]), {}).setdefault(int(item["frequency_index"]), set()).update(
+            int(e) for e in item["excitation_indices"])
+    return out
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    from .run_design import DesignRunner
+    from .sampling import design_label_map, read_manifest
+    from .shard import ShardWriter
+
+    man = read_manifest(args.manifest)
+    p = Profile.from_dict(man["profile"])
+    if args.threads:
+        p.threads = args.threads
+    by_id = {d["id"]: d for d in man["designs"]}
+    if args.selection:
+        sel = _selection_map(args.selection)
+        missing = [d for d in sel if d not in by_id]
+        if missing:
+            raise SystemExit(f"selection references designs not in the manifest: {missing[:5]}")
+        ids = sorted(sel)
+        label_maps = {d: {f: sorted(es) for f, es in sel[d].items()} for d in ids}
+    else:
+        ids = [d["id"] for d in man["designs"]]
+        label_maps = {d: design_label_map(by_id[d], p) for d in ids}
+    if args.designs:
+        keep = set(args.designs.split(","))
+        ids = [d for d in ids if d in keep]
+    ids = ids[args.start:args.start + args.count] if args.count is not None else ids[args.start:]
+    out = Path(args.out)
+    work = Path(args.work_dir) if args.work_dir else out.parent / ("work_" + out.stem)
+    bm = _base(args, p)
+    runner = DesignRunner(p, bm.vertices, bm.triangles, work, solver=args.solver, threads=args.threads,
+                          keep_work=args.keep_work, log=_log, validate_geometry=not args.no_validate)
+    deadline = time.monotonic() + args.time_budget_h * 3600 if args.time_budget_h else None
+    _log(f"profile {p.name}: N={bm.info.get('n_unknowns', '?')}, {len(ids)} designs, shard {out}, work {work}, "
+         f"threads {runner.threads}, solver {runner.solver}")
+    n_ok = n_fail = n_skip = n_pending = 0
+    with ShardWriter(out, p, round_index=args.round, manifest_seed=int(man.get("seed", 0)),
+                     param_names=man["param_names"], param_lo=man["param_lo"], param_hi=man["param_hi"]) as w:
+        for k, did in enumerate(ids):
+            if w.has_design(did):
+                n_skip += 1
+                continue
+            if deadline is not None and time.monotonic() > deadline:
+                n_pending += len(ids) - k
+                _log("wall-time budget used up; remaining designs stay pending (re-run the same command to resume)")
+                break
+            d = by_id[did]
+            t0 = time.monotonic()
+            res = runner.run_design(did, d["params"], d["split"], label_maps[did], deadline=deadline,
+                                    round_index=args.round)
+            if res.status == "pending":
+                n_pending += 1
+                _log(f"[{k + 1}/{len(ids)}] {did}: PENDING ({res.reason}); work files kept")
+                break
+            topo = w.write_design(res.record)
+            if res.status == "ok":
+                n_ok += 1
+                _log(f"[{k + 1}/{len(ids)}] {did}: ok in {time.monotonic() - t0:.1f} s "
+                     f"(runs {res.runs_done}, resumed {res.runs_skipped}, topology {topo})")
+                runner.cleanup(did)
+            else:
+                n_fail += 1
+    _log(f"done: ok {n_ok}, failed {n_fail}, already present {n_skip}, pending {n_pending}")
+    return 0
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    from .inspect import main as imain
+
+    return imain(args.shards + (["--manifest", args.manifest] if args.manifest else []) + (["--json"] if args.json else []))
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
+    from .shard import merge_shards
+
+    print(json.dumps(merge_shards(args.shards, args.out)))
+    return 0
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    from ..geometry.morph import AircraftMorph
+    from ..geometry.morph_plot import render_extremes
+
+    p = _profile(args)
+    bm = _base(args, p)
+    files = render_extremes(args.out_dir, AircraftMorph(bm.vertices, bm.triangles))
+    print("\n".join(str(f) for f in files))
+    return 0
+
+
+def cmd_budget(args: argparse.Namespace) -> int:
+    from .budget import budget_table
+
+    print(budget_table(get_profile(args.profile), n_unknowns=args.n_unknowns))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="python -m rka_py.datagen", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def common(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--profile", default="pilot", help="pilot | large | xlarge | path to a profile JSON")
+        sp.add_argument("--cache-dir", default=None, help="base-mesh / IGES cache (default $RKA_DATAGEN_CACHE or ./datagen_cache)")
+        sp.add_argument("--cad", default=None, help="path of Closed-Duct_PRIME_model_s7.igs (default: download)")
+        sp.add_argument("--base-mesh", default=None, help="a ready base-mesh .npz (skips the CAD pipeline)")
+        sp.add_argument("--mesh-edge-mm", type=float, default=None, help="override the profile's mesh edge (mm)")
+
+    sp = sub.add_parser("base", help="build / cache the base mesh of a profile")
+    common(sp)
+    sp.add_argument("--force", action="store_true")
+    sp.set_defaults(fn=cmd_base)
+
+    sp = sub.add_parser("plan", help="write the manifest (designs, splits, excitation subsets)")
+    common(sp)
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--seed", type=int, default=0)
+    for k in ("train", "val", "test", "ood"):
+        sp.add_argument(f"--n-{k}", type=int, default=None)
+    sp.add_argument("--ood-margin", type=float, default=0.3)
+    sp.add_argument("--frac-exc", type=float, default=1.0, help="fraction of excitations simulated for train/val designs")
+    sp.add_argument("--frac-freq", type=float, default=1.0, help="fraction of frequencies simulated for train/val designs")
+    sp.add_argument("--n-test-full", type=int, default=None, help="number of test designs simulated fully (default all)")
+    sp.add_argument("--no-validate", action="store_true", help="do not reject geometrically invalid designs")
+    sp.set_defaults(fn=cmd_plan)
+
+    sp = sub.add_parser("run", help="simulate a slice of the manifest (or a selection) into one shard")
+    common(sp)
+    sp.add_argument("--manifest", required=True)
+    sp.add_argument("--out", required=True, help="shard file (append-only, resumable)")
+    sp.add_argument("--start", type=int, default=0)
+    sp.add_argument("--count", type=int, default=None)
+    sp.add_argument("--designs", default=None, help="comma list of design ids (within the slice)")
+    sp.add_argument("--selection", default=None, help="JSON list of {design_id, frequency_index, excitation_indices}")
+    sp.add_argument("--round", type=int, default=0, help="round number stored in the shard (merge order)")
+    sp.add_argument("--threads", type=int, default=None)
+    sp.add_argument("--solver", default=None, help="rka_solve path (default $RKA_SOLVER_PATH / PATH)")
+    sp.add_argument("--work-dir", default=None)
+    sp.add_argument("--keep-work", action="store_true")
+    sp.add_argument("--time-budget-h", type=float, default=None, help="stop starting solver runs after this many hours")
+    sp.add_argument("--no-validate", action="store_true", help="skip the geometry validity checks")
+    sp.set_defaults(fn=cmd_run)
+
+    sp = sub.add_parser("inspect", help="counts, failures, timing statistics of shards")
+    sp.add_argument("shards", nargs="+")
+    sp.add_argument("--manifest")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_inspect)
+
+    sp = sub.add_parser("merge", help="merge shards (several rounds) into one file")
+    sp.add_argument("--out", required=True)
+    sp.add_argument("shards", nargs="+")
+    sp.set_defaults(fn=cmd_merge)
+
+    sp = sub.add_parser("render", help="render baseline + extreme designs to PNG")
+    common(sp)
+    sp.add_argument("--out-dir", required=True)
+    sp.set_defaults(fn=cmd_render)
+
+    sp = sub.add_parser("budget", help="print the cost / storage model of a profile")
+    sp.add_argument("--profile", default="pilot")
+    sp.add_argument("--n-unknowns", type=int, default=None)
+    sp.set_defaults(fn=cmd_budget)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.fn(args) or 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

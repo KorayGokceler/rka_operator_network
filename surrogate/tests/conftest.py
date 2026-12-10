@@ -76,3 +76,14 @@ def plate_result(solve):
            "excitation": {"mode": "monostatic", "theta_deg": [0, 20, 40], "phi_deg": 0, "polarizations": ["theta", "phi"]},
            "outputs": {"save_currents": "none", "save_coefficients": True, "save_rwg": True}}
     return solve(v, t, cfg), v, t
+
+
+@pytest.fixture(scope="session")
+def tiny_shard(solver_bin, tmp_path_factory):
+    """Synthetic shard: 5 small icospheres / ellipsoids (N = 480), 2 frequencies, phi sweep 0..180 step 20, 2 pols."""
+    from rka_surrogate.tools.synthetic import make_synthetic_shard
+    d = tmp_path_factory.mktemp("shard")
+    path = d / "tiny.h5"
+    make_synthetic_shard(path, solver_bin, d / "work", n_designs=5, freqs_hz=(0.9e9, 1.3e9), coeff_every=5,
+                         splits=["train", "train", "train", "val", "test"])
+    return path

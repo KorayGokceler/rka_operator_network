@@ -1,0 +1,280 @@
+"""RcsOperator: geometry -> trunk (once per design & frequency) -> excitation head -> token current envelope ->
+sparse interpolation to all RWGs -> exact phase -> far-field integral -> sigma.
+
+    batch (see data.py)
+      tokens (T <= budget, subset of the N solver RWGs): static features only, mass weight = area
+      trunk   : multi-scale RFF(x/L, x/lambda) + MLP encoder + n_blocks x [mass-aware linear attention + FFN
+                (global)  ->  local message passing (token graph)], every block FiLM-conditioned on kL
+      head    : per excitation, FiLM(khat_i, e, pol, kL) on the trunk embedding + local incidence features
+                (n.khat, tangential e, tangential khat, PO envelope 2 n x H_inc / eta0-normalised, lit flag)
+                -> tangential envelope correction  dJ~ (2 complex components in the token's local frame)
+      J~_tok  = J~_PO (optional, `po_residual`) + dJ~            [non-dimensional: eta0 J~ / |E0|, PO amplitude 2]
+      I~_n    = nu_n . sum_j w_nj J~_tok(idx_nj)                  (fixed sparse interpolation, interp.py)
+      I_n     = exp(-j k khat_i . c_n) I~_n                       (phase extraction, physics.py; optional)
+      F       = -(j k eta0/4 pi)(I - r r) sum_n I_n sum_q wf_nq exp(+jk r.r_q)      (farfield.py, exact)
+      sigma   = 4 pi |F|^2,  sigma_norm = sigma / lambda^2        (the quantity the losses work with)
+
+The last layer of the head is zero-initialised, so an untrained model equals the (collocation) PO baseline.
+"""
+from __future__ import annotations
+
+import math
+from copy import deepcopy
+from typing import Optional
+
+import torch
+import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
+
+from .constants import ETA0, C0
+from .farfield import DEFAULT_ELEMENTS, far_field_from_radiation, radiation_vector, sph_vectors
+from .layers import (FiLM, FrequencyEmbedding, LocalMessagePassing, MassAwareBlock, MLPEncoder, MultiScaleRFF,
+                     mass_weights)
+from .physics import incident_vectors, po_envelope
+from .features import FEATURE_NAMES
+from .rwg import RWG_KEYS, rwg_quadrature
+
+DEFAULT_MODEL = dict(
+    dim=128, n_blocks=3, n_heads=4, dropout=0.0,
+    rff_dim=64, rff_body_scales=[0.1, 0.3, 1.0], rff_lambda_scales=[0.5, 2.0],   # unit: L (body) / wavelength
+    head_dim=128, head_layers=2, cond_dim=64,
+    exc_chunk=16, fine_chunk=None, grad_checkpoint=False,
+    po_residual=True, phase_extraction=True, rule_points=6,
+)
+_IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
+
+
+def tangent_frame(n: torch.Tensor):
+    """Deterministic orthonormal tangent vectors (t1, t2) of unit normals n (..., 3); n x t1 = t2."""
+    ax = torch.zeros_like(n)
+    use_x = n[..., 0].abs() < 0.9
+    ax[..., 0] = use_x.to(n.dtype)
+    ax[..., 1] = (~use_x).to(n.dtype)
+    t1 = torch.cross(n, ax, dim=-1)
+    t1 = t1 / t1.norm(dim=-1, keepdim=True).clamp(min=1e-12)
+    return t1, torch.cross(n, t1, dim=-1)
+
+
+class RcsOperator(nn.Module):
+    def __init__(self, **cfg):
+        super().__init__()
+        c = deepcopy(DEFAULT_MODEL)
+        unknown = set(cfg) - set(c)
+        if unknown:
+            raise ValueError(f"unknown model options {sorted(unknown)}")
+        c.update(cfg)
+        self.cfg = c
+        D = c["dim"]
+        self.n_feat = len(FEATURE_NAMES) + 5          # static + derived (wavelength-relative) features
+        banks = []
+        if c["rff_body_scales"]:
+            banks.append(("body", MultiScaleRFF(3, c["rff_dim"], c["rff_body_scales"])))
+        if c["rff_lambda_scales"]:
+            banks.append(("lambda", MultiScaleRFF(3, c["rff_dim"], c["rff_lambda_scales"])))
+        self.rff_kind = [k for k, _ in banks]
+        self.rffs = nn.ModuleList([m for _, m in banks])
+        in_dim = sum(m.out_dim for m in self.rffs) + self.n_feat
+        self.encoder = MLPEncoder(in_dim, D)
+        self.freq = FrequencyEmbedding(D)
+        self.blocks = nn.ModuleList([MassAwareBlock(D, c["n_heads"], c["dropout"]) for _ in range(c["n_blocks"])])
+        self.mps = nn.ModuleList([LocalMessagePassing(D, c["dropout"]) for _ in range(c["n_blocks"])])
+        self.films = nn.ModuleList([nn.ModuleList([FiLM(D, D) for _ in range(3)]) for _ in range(c["n_blocks"])])
+        self.norm = nn.LayerNorm(D)
+        # excitation head
+        cd = c["cond_dim"]
+        self.exc_cond = nn.Sequential(nn.Linear(8 + D, cd), nn.GELU(), nn.Linear(cd, cd))
+        self.exc_film = FiLM(cd, D)
+        H = c["head_dim"]
+        layers, d = [], D + 8
+        for _ in range(c["head_layers"]):
+            layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
+            d = H
+        self.head = nn.Sequential(*layers)
+        self.head_out = nn.Linear(d, 4)
+        nn.init.zeros_(self.head_out.weight)
+        nn.init.zeros_(self.head_out.bias)
+
+    # ------------------------------------------------------------------------------------------ helpers
+    def mc_dropout(self, enabled: bool = True) -> None:
+        """Keep Dropout layers active in eval mode (Monte-Carlo dropout uncertainty)."""
+        for m in self.modules():
+            if isinstance(m, nn.Dropout):
+                m.train(enabled)
+
+    @staticmethod
+    def wavenumber(batch):
+        return 2.0 * math.pi * batch["freq_hz"].to(torch.float64) / C0           # (B,)
+
+    # ------------------------------------------------------------------------------------------ trunk
+    def encode(self, batch) -> torch.Tensor:
+        """Trunk embedding h (B, T, D): once per (design, frequency)."""
+        k = self.wavenumber(batch)
+        kL = (k * batch["L"].to(torch.float64)).to(torch.float32)              # (B,)
+        feat, x, mask = batch["tok_feat"], batch["tok_x"], batch["tok_mask"]
+        two_pi = 2.0 * math.pi
+        sc = (kL / two_pi)[:, None]                                            # L / lambda
+        f = lambda name: feat[..., _IDX[name]]                                  # noqa: E731
+        derived = torch.stack([
+            torch.log1p(f("d_sharp") * sc), torch.log1p(f("len") * sc), torch.log1p(f("sqrtSupport") * sc),
+            torch.log(batch["tok_w"].clamp(min=1e-9) * mask.sum(1, keepdim=True)),
+            torch.log(kL.clamp(min=1e-3))[:, None].expand_as(f("len"))], dim=-1)
+        rff = []
+        for kind, m in zip(self.rff_kind, self.rffs):
+            rff.append(m(x if kind == "body" else x * (kL / two_pi)[:, None, None]))
+        h = self.encoder(torch.cat(rff + [feat, derived], dim=-1)) * mask.unsqueeze(-1).to(feat.dtype)
+        cond = self.freq(kL)
+        w = mass_weights(batch["tok_w"], mask)
+        ckpt = self.cfg["grad_checkpoint"] and self.training and torch.is_grad_enabled()
+        for blk, mp, fl in zip(self.blocks, self.mps, self.films):
+            film = [tuple(t[:, None, :] for t in fl[i](cond)) for i in range(3)]
+            if ckpt:
+                h = checkpoint(blk.attn_part, h, mask, w, film[:2], use_reentrant=False)
+                h = checkpoint(blk.ffn_part, h, mask, film[:2], use_reentrant=False)
+                h = checkpoint(mp, h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2],
+                               use_reentrant=False)
+            else:
+                h = blk(h, mask, w, film[:2])
+                h = mp(h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2])
+        return self.norm(h) * mask.unsqueeze(-1).to(h.dtype)
+
+    # ------------------------------------------------------------------------------------------ head
+    def _token_currents(self, h, batch, khat, e, pol, kL_emb):
+        """Token current envelope for E excitations: returns (Jre, Jim) (B, E, T, 3) in A/m (phase extracted).
+        khat, e (B, E, 3); pol (B, E)."""
+        c = self.cfg
+        n = batch["tok_n"][:, None]                                            # (B,1,T,3)
+        t1, t2 = tangent_frame(n)
+        kh, ee = khat[:, :, None, :], e[:, :, None, :]
+        ndk = (n * kh).sum(-1)
+        po = po_envelope(n, kh, ee) * (ETA0 / 2.0)                              # (B,E,T,3), |.| = 1 on lit facets
+        dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
+        lf = torch.stack([ndk, dot(ee, t1), dot(ee, t2), dot(kh, t1), dot(kh, t2), dot(po, t1), dot(po, t2),
+                          (ndk < 0).to(ndk.dtype)], dim=-1)                     # (B,E,T,8)
+        onehot = torch.nn.functional.one_hot(pol.long(), 2).to(khat.dtype)
+        cond = self.exc_cond(torch.cat([khat, e, onehot, kL_emb[:, None, :].expand(-1, khat.shape[1], -1)], dim=-1))
+        g, b = self.exc_film(cond)                                              # (B,E,D)
+        z = h[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
+        out = self.head_out(self.head(torch.cat([z, lf], dim=-1)))              # (B,E,T,4)
+        a_re = out[..., 0:2]
+        a_im = out[..., 2:4]
+        if c["po_residual"]:
+            po2 = 2.0 * torch.stack([dot(po, t1), dot(po, t2)], dim=-1)         # eta0 * J_PO in the local frame
+            if c["phase_extraction"]:
+                a_re = a_re + po2
+            else:   # envelope carries the full phase exp(-jk khat.x): add the PO current with its phase
+                k = self.wavenumber(batch).to(po2.dtype)[:, None, None]
+                xm = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).to(po2.dtype)
+                arg = -k * (kh * xm[:, None]).sum(-1)
+                a_re = a_re + po2 * torch.cos(arg)[..., None]
+                a_im = a_im + po2 * torch.sin(arg)[..., None]
+        Jre = (a_re[..., 0:1] * t1 + a_re[..., 1:2] * t2) / ETA0
+        Jim = (a_im[..., 0:1] * t1 + a_im[..., 1:2] * t2) / ETA0
+        return Jre, Jim
+
+    # ------------------------------------------------------------------------------------------ fine coefficients
+    def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat):
+        """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b)."""
+        B, E, T, _ = Jre.shape
+        Jr = Jre.permute(0, 2, 1, 3).reshape(B, T, E * 3)
+        Ji = Jim.permute(0, 2, 1, 3).reshape(B, T, E * 3)
+        ar = torch.arange(B, device=Jre.device)[:, None, None]
+        idx_all, w_all = batch["interp_idx"], batch["interp_w"]
+        phase = self.cfg["phase_extraction"]
+
+        def fn(a, b):
+            idx = idx_all[:, a:b].long()
+            w = w_all[:, a:b, :, None].to(Jr.dtype)
+            nu = quad.nu[:, a:b, None, :].to(Jr.dtype)
+            outs = []
+            for J in (Jr, Ji):
+                g = (J[ar, idx] * w).sum(2).reshape(B, b - a, E, 3)             # (B,c,E,3)
+                outs.append((g * nu).sum(-1).permute(0, 2, 1))                 # (B,E,c)
+            er, ei = outs
+            if phase:
+                arg = -k.to(er.dtype)[:, None, None] * torch.einsum("bcx,bex->bec", quad.mid[:, a:b].to(er.dtype), khat)
+                cs, sn = torch.cos(arg), torch.sin(arg)
+                er, ei = er * cs - ei * sn, er * sn + ei * cs
+            return er, ei
+
+        return fn
+
+    # ------------------------------------------------------------------------------------------ forward
+    def forward(self, batch, return_coefficients: bool = True):
+        """Returns dict: F complex (B,K,2), sigma (B,K,2) [m^2], sigma_norm = sigma/lambda^2, and (if the batch has
+        coefficient labels) coeff complex (B,Kc,N) for the first Kc excitations (data.py puts them first)."""
+        c = self.cfg
+        dev = batch["tok_feat"].device
+        dtype = batch["tok_feat"].dtype
+        h = self.encode(batch)
+        B, K = batch["exc_theta"].shape
+        k = self.wavenumber(batch)
+        kL = (k * batch["L"].to(torch.float64)).to(dtype)
+        kL_emb = self.freq(kL)
+        theta, phi = torch.deg2rad(batch["exc_theta"].to(dtype)), torch.deg2rad(batch["exc_phi"].to(dtype))
+        khat_all, e_all = incident_vectors(theta, phi, batch["exc_pol"])
+        rwg = {key: batch[f"rwg_{key}"].long() for key in RWG_KEYS}
+        quad = rwg_quadrature(batch["verts"], batch["tris"].long(), rwg, batch["rwg_mask"], c["rule_points"], dtype=dtype)
+        N, Q = quad.pts.shape[1], quad.pts.shape[2]
+        kc = int(batch["coef_re"].shape[1]) if (return_coefficients and "coef_re" in batch) else 0
+        ck = int(batch["interp_idx"].shape[2])
+        ckpt = c["grad_checkpoint"] and self.training and torch.is_grad_enabled()
+        Fs, coeff = [], None
+        ech = max(int(c["exc_chunk"]), kc)
+        for s0 in range(0, K, ech):
+            sl = slice(s0, min(K, s0 + ech))
+            kh, ee, pl = khat_all[:, sl], e_all[:, sl], batch["exc_pol"][:, sl]
+            E = kh.shape[1]
+            if ckpt:
+                Jre, Jim = checkpoint(self._token_currents, h, batch, kh, ee, pl, kL_emb, use_reentrant=False)
+            else:
+                Jre, Jim = self._token_currents(h, batch, kh, ee, pl, kL_emb)
+            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh)
+            store = []
+            if s0 == 0 and kc > 0:
+                def capture(a, b, _fn=fn, _store=store):
+                    r = _fn(a, b)
+                    _store.append((r[0][:, :kc], r[1][:, :kc]))
+                    return r
+                cfn = capture
+            else:
+                cfn = fn
+            chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * max(Q, 6 * ck)))
+            rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
+            nvec = radiation_vector(cfn, quad, k.to(dtype), rh, chunk, c["grad_checkpoint"])
+            Fs.append(far_field_from_radiation(nvec, quad, k, theta[:, sl], phi[:, sl]))
+            if store:
+                coeff = torch.complex(torch.cat([a for a, _ in store], dim=-1), torch.cat([b for _, b in store], dim=-1))
+        F = torch.cat(Fs, dim=1)
+        Fc = F.to(torch.complex64) if dtype == torch.float32 else F
+        sigma = 4.0 * math.pi * (Fc.real ** 2 + Fc.imag ** 2)
+        lam2 = (2.0 * math.pi / k).to(sigma.dtype) ** 2
+        out = {"F": Fc, "sigma": sigma, "sigma_norm": sigma / lam2[:, None, None]}
+        if coeff is not None:
+            out["coeff"] = coeff
+        return out
+
+    @torch.no_grad()
+    def predict_coefficients(self, batch, chunk_exc: int = 8):
+        """Fine RWG coefficients (B, K, N) complex64 on the CPU for all excitations of the batch (export_guess)."""
+        dtype = batch["tok_feat"].dtype
+        h = self.encode(batch)
+        k = self.wavenumber(batch)
+        kL_emb = self.freq((k * batch["L"].to(torch.float64)).to(dtype))
+        theta, phi = torch.deg2rad(batch["exc_theta"].to(dtype)), torch.deg2rad(batch["exc_phi"].to(dtype))
+        khat_all, e_all = incident_vectors(theta, phi, batch["exc_pol"])
+        rwg = {key: batch[f"rwg_{key}"].long() for key in RWG_KEYS}
+        quad = rwg_quadrature(batch["verts"], batch["tris"].long(), rwg, batch["rwg_mask"], self.cfg["rule_points"], dtype=dtype)
+        B, K = theta.shape
+        N = quad.pts.shape[1]
+        res = torch.zeros(B, K, N, dtype=torch.complex64)
+        for s0 in range(0, K, chunk_exc):
+            sl = slice(s0, min(K, s0 + chunk_exc))
+            kh, ee = khat_all[:, sl], e_all[:, sl]
+            Jre, Jim = self._token_currents(h, batch, kh, ee, batch["exc_pol"][:, sl], kL_emb)
+            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh)
+            step = max(1024, DEFAULT_ELEMENTS // max(1, B * kh.shape[1] * 24))
+            for a in range(0, N, step):
+                b = min(N, a + step)
+                cr, ci = fn(a, b)
+                res[:, sl, a:b] = torch.complex(cr, ci).cpu()
+        return res

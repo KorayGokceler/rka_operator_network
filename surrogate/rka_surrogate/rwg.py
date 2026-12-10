@@ -109,10 +109,11 @@ def rwg_geometry(vertices: np.ndarray, triangles: np.ndarray, rwg: dict[str, np.
 # ------------------------------------------------------------------------------------------------ torch quadrature
 class RwgQuadrature:
     """Per-RWG quadrature data on a padded batch. pts, wf: (B, N, 2Q, 3); length/mid: (B, N, ...).
-    Points are stored relative to `center` (B,1,1,3): r = pts + center."""
+    Points are stored relative to `center` (B,1,1,3): r = pts + center. `mid` is in absolute coordinates, `nu` (B,N,3)
+    is the in-plane unit vector across the edge pointing T+ -> T- (I_n ~ J . nu_n)."""
 
-    def __init__(self, pts, wf, mid, length, center):
-        self.pts, self.wf, self.mid, self.length, self.center = pts, wf, mid, length, center
+    def __init__(self, pts, wf, mid, length, center, nu=None):
+        self.pts, self.wf, self.mid, self.length, self.center, self.nu = pts, wf, mid, length, center, nu
 
     @property
     def n(self) -> int:
@@ -147,8 +148,13 @@ def rwg_quadrature(vertices: torch.Tensor, triangles: torch.Tensor, rwg: dict[st
         p = v[ar, rwg[vert_key]]                                                  # (B,N,3)
         wf_l.append(sgn * 0.5 * w[None, None, :, None] * length[:, :, None, None] * (r - p[:, :, None, :]))
         pts_l.append(r)
+    tdir = (p1 - p0) / length.clamp(min=1e-300)[..., None]
+    d = mid - v[ar, rwg["vert_plus"]]
+    d = d - (d * tdir).sum(-1, keepdim=True) * tdir
+    nu = d / d.norm(dim=-1, keepdim=True).clamp(min=1e-300)
     pts = torch.cat(pts_l, dim=2) - center
     wf = torch.cat(wf_l, dim=2)
     if mask is not None:
         wf = wf * mask[:, :, None, None].to(wf.dtype)
-    return RwgQuadrature(pts.to(out_dtype), wf.to(out_dtype), mid.to(out_dtype), length.to(out_dtype), center)
+    return RwgQuadrature(pts.to(out_dtype), wf.to(out_dtype), mid.to(out_dtype), length.to(out_dtype), center,
+                         nu.to(out_dtype))

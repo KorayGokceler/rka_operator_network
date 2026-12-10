@@ -1,0 +1,195 @@
+"""Network building blocks.
+
+Adapted from rf_cavity_neural_operator@48c60b6 src/models/layers.py: RandomFourierFeatures, MLPEncoder, LinearAttention,
+mass_weights (now takes the token weights directly), MassAwareBlock (+ optional FiLM modulation). New here:
+MultiScaleRFF, FiLM, FrequencyEmbedding and LocalMessagePassing (sparse, scatter-based, no torch_geometric).
+"""
+from __future__ import annotations
+
+import math
+from typing import Sequence
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+# --------------------------------------------------------------------------------------------- copied layers
+class RandomFourierFeatures(nn.Module):
+    """Random Fourier Features (Rahimi & Recht 2007) of the Gaussian kernel
+    k(x, y) = exp(-|x - y|^2 / (2 l^2)):  phi(x) = sqrt(2/D) [cos(Bx), sin(Bx)],  B_ij ~ N(0, 1/l^2).
+    B is sampled once and frozen (a buffer)."""
+
+    def __init__(self, in_dim, out_dim, length_scale=0.1):
+        super().__init__()
+        if out_dim % 2 != 0:
+            raise ValueError(f"out_dim must be even (split into sin/cos), got {out_dim}.")
+        self.in_dim, self.out_dim, self.length_scale = in_dim, out_dim, length_scale
+        self.register_buffer('B', torch.randn(in_dim, out_dim // 2) / length_scale)
+        self.register_buffer('scale', torch.tensor((2.0 / out_dim) ** 0.5))
+
+    def forward(self, x):
+        proj = x @ self.B
+        return self.scale * torch.cat([torch.cos(proj), torch.sin(proj)], dim=-1)
+
+
+class MLPEncoder(nn.Module):
+    def __init__(self, in_dim, out_dim):
+        super().__init__()
+        self.net = nn.Sequential(nn.Linear(in_dim, out_dim), nn.LayerNorm(out_dim), nn.GELU(),
+                                 nn.Linear(out_dim, out_dim))
+
+    def forward(self, x):
+        return self.net(x)
+
+
+class LinearAttention(nn.Module):
+    """Linear attention with the ELU+1 kernel. Optional key weights w [B, N_k] make it mass-aware
+    (NEO): kv = sum w phi(k) v^T, z = sum w phi(k), a quadrature of a global integral operator; with sum w = 1
+    over the valid nodes it does not depend on how the domain is discretised."""
+
+    def __init__(self, embed_dim, num_heads, dropout=0.0):
+        super().__init__()
+        self.num_heads = num_heads
+        self.head_dim = embed_dim // num_heads
+        self.q_proj = nn.Linear(embed_dim, embed_dim)
+        self.k_proj = nn.Linear(embed_dim, embed_dim)
+        self.v_proj = nn.Linear(embed_dim, embed_dim)
+        self.out_proj = nn.Linear(embed_dim, embed_dim)
+        self.dropout = nn.Dropout(dropout)
+        self.eps = 1e-6
+
+    def forward(self, query, key, value, mask=None, weights=None):
+        b, n_q, d = query.shape
+        n_k = key.shape[1]
+        q = self.q_proj(query).view(b, n_q, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        k = self.k_proj(key).view(b, n_k, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        v = self.v_proj(value).view(b, n_k, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        q, k = F.elu(q) + 1.0, F.elu(k) + 1.0
+        kw = None                                                  # key factor: mask and quadrature weight
+        if mask is not None:
+            kw = mask.view(b, 1, -1, 1).to(k.dtype)
+            v = v * kw
+        if weights is not None:                                    # enters kv and sum k alike
+            w = weights.view(b, 1, -1, 1).to(k.dtype)
+            kw = w if kw is None else w * kw
+        if kw is not None:
+            k = k * kw
+        kv = torch.einsum('bhnd,bhne->bhde', k, v)
+        z = torch.einsum('bhnd,bhde->bhne', q, kv)
+        z_norm = torch.einsum('bhnd,bhmd->bhn', q, k.sum(dim=2, keepdim=True)).unsqueeze(-1)
+        out = (z / (z_norm + self.eps)).permute(0, 2, 1, 3).contiguous().reshape(b, n_q, d)
+        return self.dropout(self.out_proj(out))
+
+
+def mass_weights(area: torch.Tensor | None, mask: torch.Tensor) -> torch.Tensor:
+    """Quadrature weights [B, N]: node area normalised to sum w = 1 over the valid nodes (uniform when `area` is
+    None); padding gets 0. (Adapted: the source version read batch['Area'].)"""
+    m = mask.to(torch.float32 if area is None else area.dtype)
+    w = m if area is None else area.clamp(min=0.0) * m
+    return w / w.sum(dim=1, keepdim=True).clamp(min=1e-30)
+
+
+class MassAwareBlock(nn.Module):
+    """Pre-LN residual block: x += A_w(LN x);  x += FFN(LN x). `film` = optional (gamma, beta) pairs [B, 1, D]
+    modulating the two LayerNorm outputs (frequency conditioning, added in this package)."""
+
+    def __init__(self, dim, n_heads, dropout=0.0):
+        super().__init__()
+        self.norm1, self.norm2 = nn.LayerNorm(dim), nn.LayerNorm(dim)
+        self.attn = LinearAttention(dim, n_heads, dropout)
+        self.ffn = nn.Sequential(nn.Linear(dim, 4 * dim), nn.GELU(), nn.Dropout(dropout),
+                                 nn.Linear(4 * dim, dim), nn.Dropout(dropout))
+
+    def forward(self, x, mask, weights, film=None):
+        return self.ffn_part(self.attn_part(x, mask, weights, film), mask, film)
+
+    def attn_part(self, x, mask, weights, film=None):
+        h = self.norm1(x)
+        if film is not None:
+            h = h * (1.0 + film[0][0]) + film[0][1]
+        return x + self.attn(h, h, h, mask=mask, weights=weights)
+
+    def ffn_part(self, x, mask, film=None):
+        h = self.norm2(x)
+        if film is not None:
+            h = h * (1.0 + film[1][0]) + film[1][1]
+        return (x + self.ffn(h)) * mask.unsqueeze(-1).to(x.dtype)
+
+
+# --------------------------------------------------------------------------------------------- new layers
+class MultiScaleRFF(nn.Module):
+    """Concatenation of RFFs with several length scales. Each scale gets out_dim / n_scales features.
+    `scales` are length scales in the unit of the input coordinates; the caller decides the unit (body size L or
+    wavelength, see model.py)."""
+
+    def __init__(self, in_dim: int, out_dim: int, scales: Sequence[float]):
+        super().__init__()
+        n = len(scales)
+        per = 2 * max(1, (out_dim // n) // 2)
+        self.out_dim = per * n
+        self.rffs = nn.ModuleList([RandomFourierFeatures(in_dim, per, float(s)) for s in scales])
+
+    def forward(self, x):
+        return torch.cat([r(x) for r in self.rffs], dim=-1)
+
+
+class FiLM(nn.Module):
+    """cond [..., C] -> (gamma, beta) [..., D]; zero-initialised so the layer starts as the identity."""
+
+    def __init__(self, cond_dim: int, dim: int):
+        super().__init__()
+        self.proj = nn.Linear(cond_dim, 2 * dim)
+        nn.init.zeros_(self.proj.weight)
+        nn.init.zeros_(self.proj.bias)
+
+    def forward(self, cond):
+        g, b = self.proj(cond).chunk(2, dim=-1)
+        return g, b
+
+
+class FrequencyEmbedding(nn.Module):
+    """Embedding of the dimensionless kL: [log kL, sin/cos(2^j log kL) ..., kL/100] -> MLP -> out_dim."""
+
+    def __init__(self, out_dim: int, n_freq: int = 6):
+        super().__init__()
+        self.register_buffer('om', 2.0 ** torch.arange(n_freq).float() * 0.5)
+        self.mlp = nn.Sequential(nn.Linear(2 + 2 * n_freq, out_dim), nn.GELU(), nn.Linear(out_dim, out_dim))
+
+    def forward(self, kL):                                           # kL [B]
+        lg = torch.log(kL.clamp(min=1e-3))[:, None]
+        x = torch.cat([lg, kL[:, None] / 100.0, torch.sin(lg * self.om), torch.cos(lg * self.om)], dim=-1)
+        return self.mlp(x)
+
+
+class LocalMessagePassing(nn.Module):
+    """Sparse message passing on a token graph: m_ij = MLP([h_i, h_j, geometry_ij]); h_j += MLP([LN h_j, mean_i m_ij]).
+    h [B, T, D] is flattened to [B*T, D]; edge_index [2, E] (src, dst) holds indices into the flattened axis (the
+    collate function offsets them per design, padded tokens have no edges). geometry_ij = (x_i - x_j)/spacing, its
+    norm and n_i . n_j. Implemented with index_add_ (scatter), memory O(E*D)."""
+
+    def __init__(self, dim: int, dropout: float = 0.0):
+        super().__init__()
+        self.norm = nn.LayerNorm(dim)
+        self.msg = nn.Sequential(nn.Linear(2 * dim + 5, dim), nn.GELU(), nn.Linear(dim, dim))
+        self.upd = nn.Sequential(nn.Linear(2 * dim, dim), nn.GELU(), nn.Dropout(dropout), nn.Linear(dim, dim))
+
+    def forward(self, h, x, n, spacing, edge_index, mask, film=None):
+        B, T, D = h.shape
+        hn = self.norm(h)
+        if film is not None:
+            hn = hn * (1.0 + film[0]) + film[1]
+        hf = hn.reshape(B * T, D)
+        if edge_index.numel() == 0:
+            return h
+        src, dst = edge_index[0], edge_index[1]
+        xf, nf = x.reshape(B * T, 3), n.reshape(B * T, 3)
+        sp = spacing[:, None].expand(B, T).reshape(B * T)
+        rel = (xf[src] - xf[dst]) / sp[dst, None]
+        geo = torch.cat([rel, rel.norm(dim=-1, keepdim=True), (nf[src] * nf[dst]).sum(-1, keepdim=True)], dim=-1)
+        m = self.msg(torch.cat([hf[src], hf[dst], geo], dim=-1))
+        agg = torch.zeros_like(hf).index_add_(0, dst, m)
+        deg = torch.zeros(B * T, dtype=hf.dtype, device=hf.device).index_add_(0, dst, torch.ones_like(dst, dtype=hf.dtype))
+        agg = agg / deg.clamp(min=1.0)[:, None]
+        out = self.upd(torch.cat([hf, agg], dim=-1)).reshape(B, T, D)
+        return h + out * mask.unsqueeze(-1).to(h.dtype)
