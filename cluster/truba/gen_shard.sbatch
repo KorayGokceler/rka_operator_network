@@ -27,6 +27,32 @@ THREADS=$(( CORES / PROCS_PER_TASK )); [ "$THREADS" -ge 1 ] || THREADS=1
 # the solver's OpenMP threads = cores of the process; one BLAS thread outside the solver
 export OMP_NUM_THREADS=$THREADS OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_PROC_BIND=close OMP_PLACES=cores PYTHONUNBUFFERED=1
 
+# Several processes per task: each must get its OWN cores. With OMP_PROC_BIND=close every process would otherwise
+# start its places at the first core of the task, i.e. PROCS_PER_TASK processes pile onto the same THREADS cores
+# (measured on orfoz: 4 x 14 threads on 14 cores -> 35x slower). Split the task's cpuset and pin each part with
+# taskset; without taskset (or a too small cpuset) drop the binding and let the kernel spread the threads.
+cpu_list() {   # cpuset of this shell, expanded: "0-3,8" -> "0 1 2 3 8"
+  local spec part a b i out=()
+  spec=$(taskset -cp $$ 2> /dev/null | sed 's/.*: //') || return 0
+  IFS=, read -ra parts <<< "$spec"
+  for part in "${parts[@]}"; do
+    part=${part%%:*}
+    if [[ $part == *-* ]]; then a=${part%-*}; b=${part#*-}; for ((i = a; i <= b; i++)); do out+=("$i"); done
+    elif [ -n "$part" ]; then out+=("$part"); fi
+  done
+  echo "${out[*]}"
+}
+PIN=0
+if [ "$PROCS_PER_TASK" -gt 1 ]; then
+  read -ra TASK_CPUS <<< "$(command -v taskset > /dev/null && cpu_list || true)"
+  if [ "${#TASK_CPUS[@]}" -ge $(( PROCS_PER_TASK * THREADS )) ]; then
+    PIN=1
+  else
+    echo "no cpuset split possible (taskset missing or ${#TASK_CPUS[@]} cpus < $PROCS_PER_TASK x $THREADS): thread binding off" >&2
+    unset OMP_PROC_BIND OMP_PLACES
+  fi
+fi
+
 # wall-time budget of the datagen process (hours): TIME (D-HH:MM:SS) minus the margin; no solver run is started
 # that cannot finish, the design stays pending and the next submission resumes at the finished frequency
 IFS='-:' read -r _d _h _m _s <<< "$TIME"
@@ -43,7 +69,8 @@ PER=$(( (COUNT + PROCS_PER_TASK - 1) / PROCS_PER_TASK ))
 run_part() {
   local attempt rc
   for attempt in 1 2 3 4; do
-    "${CX[@]}" python3 -m rka_py.datagen run "$@"
+    if [ -n "${PIN_CPUS:-}" ]; then taskset -c "$PIN_CPUS" "${CX[@]}" python3 -m rka_py.datagen run "$@"
+    else "${CX[@]}" python3 -m rka_py.datagen run "$@"; fi
     rc=$?
     if [ "$rc" -ne 255 ] || [ "$attempt" -eq 4 ]; then return "$rc"; fi
     echo "$(date -Is) task $TASK: container start failed (rc=255) on $(hostname), retry $attempt/3 in 60 s" >&2
@@ -56,8 +83,10 @@ for ((p = 0; p < PROCS_PER_TASK; p++)); do
   [ $(( p * PER )) -ge "$COUNT" ] && break
   [ $(( p * PER + c )) -gt "$COUNT" ] && c=$(( COUNT - p * PER ))
   out=$(printf '%s/shard_%05d_p%d.h5' "$SHARD_DIR" "$TASK" "$p")
-  echo "$(date -Is) task $TASK part $p: designs $s … $(( s + c - 1 )) of $N_ALL on $(hostname), $THREADS threads, budget ${BUDGET_H} h → $out"
-  run_part --manifest "$MANIFEST" --cache-dir "$CACHE_DIR" \
+  pin=""
+  if [ "$PIN" = 1 ]; then pin=$(IFS=,; echo "${TASK_CPUS[*]:$(( p * THREADS )):$THREADS}"); fi
+  echo "$(date -Is) task $TASK part $p: designs $s … $(( s + c - 1 )) of $N_ALL on $(hostname), $THREADS threads${pin:+ on cpus $pin}, budget ${BUDGET_H} h → $out"
+  PIN_CPUS=$pin run_part --manifest "$MANIFEST" --cache-dir "$CACHE_DIR" \
       --out "$out" --start "$s" --count "$c" --threads "$THREADS" --work-dir "$WORK_ROOT/t${TASK}_p$p" \
       --time-budget-h "$BUDGET_H" --round "${ROUND:-0}" ${SEL[@]+"${SEL[@]}"} &
   pids+=($!)
