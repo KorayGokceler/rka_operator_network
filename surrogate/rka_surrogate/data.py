@@ -29,7 +29,7 @@ from .rwg import RWG_KEYS, build_rwg_topology
 DEFAULT_DATA = dict(
     shards="data/*.h5", splits=["train"], token_budget=None, token_method="auto", knn=8, interp_k=4, sharp_deg=30.0,
     n_exc_per_item=32, max_coef_exc=2, label_fraction=1.0, label_block=1, label_seed=0, mirror_augment=False,
-    cache_dir=None, freq_indices=None, batch_size=1, num_workers=0, preload=True,
+    cache_dir=None, freq_indices=None, design_ids=None, batch_size=1, num_workers=0, preload=True,
 )
 
 
@@ -194,6 +194,8 @@ class RcsDataset(torch.utils.data.Dataset):
                 if _str(g.attrs.get("status", "ok")) != "ok" or ("vertices" not in g) or ("sigma_m2" not in g and not self.allow_unlabeled):
                     continue
                 if _str(g.attrs.get("split", "train")) not in self.splits:
+                    continue
+                if self.cfg.get("design_ids") and did not in self.cfg["design_ids"]:
                     continue
                 if "sigma_m2" in g:
                     sig = np.asarray(g["sigma_m2"], dtype=np.float64).reshape(info.freqs.size, E, 2)

@@ -60,6 +60,11 @@ Modül haritası: `rwg.py` (topoloji + kuadratür, C++ ile aynı sıra/kural) ·
 | Token temsil hatası, küre ka=3.1 (N=1920): T/N = 0.25 / 0.12 | σ RMS **0.002 / 0.011 dB**, katsayı bağıl hatası %1.2 / %2.5 |
 | Aynı, "alt-örneklenmiş kuadratür" (uzak alanı yalnız token RWG'lerinde) | σ RMS 1.9–2.9 dB → **kullanılmıyor**, uzak alan ince kuadratürde |
 
+Uçtan uca duman testi (5 elipsoid/küre N=480, 2 frekans, `rka_solve` ile çözülmüş sentetik shard, CPU): tek tasarıma aşırı
+uyum (800 adım, 44 s) σ RMS **0.89 dB**, sektör hatası 0.28 dB; 3 tasarımla 600–700 adım: eğitim kaybı 0.92 → 0.42, görülmemiş val
+tasarımında σ RMS ≈ 2.5–3.8 dB (%60 kısmi etiketle de düşer); GP / MLP temel modelleri aynı veride 4.8 / 3.6 dB (5 tasarımda anlamsız, yalnız
+boru hattı doğrulaması).
+
 ## 3. Ölçekleme (N = 50 bin … 1 milyon)
 
 Uzak alan `[B, E, N]` tensörünü hiç oluşturmaz: RWG ekseninde parçalanır (`fine_chunk`, varsayılan ~64 MB bütçe), geri
@@ -99,7 +104,7 @@ başına dakikalar. `rule_points: 3` uzak alan maliyetini yarıya indirir (çöz
 `coeff_re/coeff_im (Nexc, N)` → GMRES/BiCGStab başlangıç vektörü (listelenmeyen uyarımlar eski davranış; `direct` yok sayar).
 Yazıcı: `python -m rka_surrogate.export_guess --run <run> --result eski_sonuc.h5 --out guess.h5` ya da
 `--shard S --design ID --freq-index i --job-config job.json`. Mükemmel tahmin 0 iterasyon verir; %5 bozulmuş tahmin soğuk
-başlangıçtan az iterasyon alır (entegrasyon testi).
+başlangıçtan az iterasyon alır (entegrasyon testi, küre N≈270/1080: yoğun GMRES 13 → 11, MLFMA GMRES 15 → 10 iterasyon).
 
 ## 6. Colab'da eğitim
 

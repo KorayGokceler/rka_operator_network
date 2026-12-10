@@ -36,3 +36,22 @@ def test_smoke_training_overfits_and_generalises(tiny_shard, tmp_path):
     print("SMOKE final", {k: round(v, 4) for k, v in hist[-1].items() if k.startswith(("train/sigma", "train/F", "train/coef", "val/"))})
     assert np.isfinite(hist[-1]["train/sigma"]) and hist[-1]["train/sigma"] < 0.2      # < ~4 dB rms on the (floored) dB error
     assert os.path.isfile(os.path.join(run, "run_meta.json")) and find_checkpoint(run).endswith(".ckpt")
+
+
+def test_overfits_a_single_design(tiny_shard, tmp_path):
+    """Lightning loop on ONE solved ellipsoid (2 frequencies x 20 excitations): sigma RMS error (co-pol, > -80 dBsm) < 1.5 dB."""
+    from rka_surrogate.data import RcsDataset
+    from rka_surrogate.evaluate import evaluate_predictions
+    from rka_surrogate.inference import Ensemble
+    torch.set_num_threads(2)
+    cfg = _cfg(tiny_shard, tmp_path, **{"data.design_ids": ["d000000"], "data.batch_size": 2, "model.dim": 64, "model.rff_dim": 32,
+                                        "model.head_dim": 64, "train.max_steps": 800, "train.lr": 2e-3, "train.check_val_every_n_epoch": 100000})
+    run = str(tmp_path / "overfit")
+    train_one(cfg, 0, run)
+    ens = Ensemble([run])
+    dc = dict(ens.cfg["data"], label_fraction=1.0)
+    ds = RcsDataset(str(tiny_shard), dc, splits=["train"], mode="eval", with_coefficients=False)
+    assert len(ds.designs) == 1
+    m = evaluate_predictions(ds, ens.predict(ds))
+    print("\nOVERFIT one design: sigma rms %.2f dB, sector err %.2f dB" % (m["rms_db"], m["sector_err_db"]))
+    assert m["rms_db"] < 1.5
