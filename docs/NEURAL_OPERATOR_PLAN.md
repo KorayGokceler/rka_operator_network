@@ -191,3 +191,22 @@ Neden böyle:
 Faz 0 ve Faz 1 paralel başlatılabilir:
 1. `surrogate/` altyapısı + torch uzak alan/PO operatörü + testler.
 2. PRIME morphing prototipi (bölge ayrımı, 5 parametre, uç değer görüntüleri, kalite raporu) + pilot veri üretimi.
+
+## 7. İleride (kenarda bekleyen fikirler)
+
+### 7.1 Fiziksel rezidü ile güven göstergesi (kararlaştırıldı, sonraya bırakıldı)
+Tahmin edilen akım I için MoM denkleminin bağıl rezidüsü **r = ‖Z·I_tahmin − V‖ / ‖V‖**, referans çözüm olmadan,
+**tek bir MLFMA matris-vektör çarpımıyla** hesaplanır (tam GMRES çözümünün ~1/40'ı). CFIE iyi koşullu olduğundan
+rezidü akım hatasının güvenilir bir göstergesidir (kesin sınır için ‖Z⁻¹‖ kararlılık sabiti gerekir).
+- Gereken: `rka_solve`'a "yalnız rezidü" modu (verilen katsayılar için ‖Zx − b‖/‖b‖, çözüm yok; `initial_guess`
+  dosya biçimini kullanır).
+- Kullanım: (a) referanssız güven skoru; (b) rezidü → σ hatası ilişkisinin conformal kalibrasyonu;
+  (c) **"güven ya da çöz" kuralı**: rezidü/belirsizlik eşiği aşılırsa o tasarım, tahmin sıcak başlangıç verilerek
+  MLFMA ile çözülür; (d) aktif öğrenmede seçim kriteri.
+- İlgili literatür: a posteriori sertifikalı PINN hata sınırları (arXiv 2210.03426, 2502.20336), fizik rezidüsüyle
+  kendini denetleyen surrogate'lar (arXiv 2607.10333).
+
+### 7.2 Diğer UQ katmanları (değerlendirilecek)
+- Deep ensemble (5 model) → göreli belirsizlik (Faz 3'te var).
+- Split conformal kalibrasyon → kapsam garantili aralık (arXiv 2606.09923, 2608.28515).
+- Eğitim kümesine gizil uzayda uzaklık → OOD uyarısı (SimAI'nin eski yöntemine benzer).
