@@ -311,3 +311,49 @@ def test_end_to_end_tiny_run_selection_and_resume(tmp_path, solver):
         assert np.allclose(m0.sigma, ss.read_design("d000000").sigma, equal_nan=True)
     rep = inspect_shards([shard, shard2], manifest=man)
     assert rep["designs_in_several_shards"] == 1 and rep["missing_ids"] == []
+
+
+# ---------------------------------------------------------------------------------------------
+# TRUBA scripts and small helpers
+# ---------------------------------------------------------------------------------------------
+def test_truba_dry_run_prints_sane_sbatch_commands():
+    import os
+    env = dict(os.environ, PROFILE="large")
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
+    assert len(cmd) == 1
+    c = cmd[0]
+    assert "--chdir=/arf/scratch/" in c and "-c 20" in c and "--array=0-59%8" in c and "-t 1-00:00:00" in c
+    assert "-p barbun" in c and "gen_shard.sbatch" in c and "--mem=24G" in c
+    # the concurrent-core guard of config.sh
+    bad = subprocess.run(["bash", "-c", f"source {REPO}/cluster/truba/config.sh"], capture_output=True, text=True,
+                         env=dict(os.environ, MAX_PARALLEL="9", CPUS="20", TRUBA_DIR=str(REPO / "cluster/truba")))
+    assert bad.returncode != 0 and "160" in bad.stderr
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/submit_datagen.sh"), "pilot", "--dry-run"], capture_output=True,
+                       text=True)
+    assert r.returncode == 0 and "--array=0-2%3" in r.stderr                # pilot of the large profile: 3 tasks
+
+
+def test_committed_manifests_match_the_spec():
+    m = read_manifest(REPO / "cluster/truba/manifests/large_v1.json")
+    cnt = {s: sum(d["split"] == s for d in m["designs"]) for s in ("train", "val", "test", "ood")}
+    assert cnt == {"train": 200, "val": 0, "test": 20, "ood": 20}
+    assert Profile.from_dict(m["profile"]).to_dict() == PROFILES["large"].to_dict()
+    lo, hi = np.array(m["param_lo"]), np.array(m["param_hi"])
+    w = hi - lo
+    for d in m["designs"]:
+        x = np.array(d["params"])
+        assert np.all(x >= lo - 0.15 * w - 1e-12) and np.all(x <= hi + 0.15 * w + 1e-12)
+        assert np.all((x >= lo) & (x <= hi)) == (d["split"] != "ood") and d["labels"] is None
+    p = read_manifest(REPO / "cluster/truba/manifests/pilot_v1.json")
+    assert len(p["designs"]) == 330
+
+
+def test_austin_error_metric():
+    from rka_py.datagen.baseline import austin_error
+    phi = np.linspace(0, 180, 181)
+    ref = -20 + 5 * np.cos(np.radians(phi) * 4)
+    assert austin_error(phi, ref, phi, ref) == 0.0
+    assert austin_error(phi, ref + 1.5, phi, ref) == pytest.approx(1.5)
+    assert austin_error(phi, np.full_like(ref, -300.0), phi, ref) <= 80.0        # floored at max(ref) - 80 dB
