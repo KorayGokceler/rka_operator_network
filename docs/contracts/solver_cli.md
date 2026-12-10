@@ -42,7 +42,11 @@ rka_solve --config job.json --output result.h5 [--threads N]
     "theta_deg": { "start": 0, "stop": 180, "step": 1 },
     "phi_deg": 0
   },
-  "outputs": { "save_currents": "first", "save_coefficients": false }  // currents: none|first|all
+  "outputs": {
+    "save_currents": "first",          // none | first | all   (triangle-centroid J for display)
+    "save_coefficients": false,        // false | true(=all) | {"every": k} | [excitation indices]
+    "save_rwg": false                  // write the RWG topology (/mesh/rwg) — needed by the surrogate
+  }
 }
 ```
 

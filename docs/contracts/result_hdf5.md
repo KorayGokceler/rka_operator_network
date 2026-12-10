@@ -27,7 +27,14 @@ Written by `rka_solve` (C++, core/io) and by `backend/mock_solver.py`; read by t
 /currents/excitation_index  i32 (Ns,)  which excitations have saved currents
 /currents/triangle_J_re f64 (Ns, Nt, 3) surface current vector at triangle centroids (A/m), real
 /currents/triangle_J_im f64 (Ns, Nt, 3) imaginary part
-/currents/coefficients_re, coefficients_im  f64 (Ns, N)   optional RWG coefficients
+/currents/coefficients_re, coefficients_im  f64 (Nc, N)   RWG coefficients (A) of the excitations listed in
+                        /currents/coefficient_excitation_index i32 (Nc,)   (outputs.save_coefficients; may differ from
+                        /currents/excitation_index, which belongs to the triangle_J datasets)
+/mesh/rwg/edge_v0, edge_v1     i32 (N,)  vertices of the RWG edge (0-based, into /mesh/vertices)
+/mesh/rwg/tri_plus, tri_minus  i32 (N,)  T+ / T- triangles (current flows T+ -> T-)
+/mesh/rwg/vert_plus, vert_minus i32 (N,) free vertices of T+ / T-
+                        (only with outputs.save_rwg; the ordering IS the unknown ordering of the solve.
+                         /mesh/vertices and /mesh/triangles are the mesh actually solved, after orientation fixes.)
 ```
 
 Groups that are not produced (e.g. `/currents` with save_currents = none) are simply absent.
