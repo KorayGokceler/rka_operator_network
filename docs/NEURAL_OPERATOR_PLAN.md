@@ -6,6 +6,20 @@ Kaynak: [`KorayGokceler/rf_cavity_neural_operator`](https://github.com/KorayGokc
 
 ---
 
+## 0. Hedef rejim: MLFMA'nın yerine geçmek (büyük N)
+
+Surrogate'ın asıl kullanım yeri **bilinmeyen sayısının büyük olduğu (N ≈ 100 bin – 1 milyon) ve her açının ayrı bir
+MLFMA/GMRES çözümü gerektirdiği** problemlerdir. 18k'lık MoM ailesi yalnızca yöntemi geliştirmek için pilottur.
+Sonuçları:
+- **Eğitim verisi MLFMA'dan gelir** (TRUBA, `large` profili): pahalı → az tasarım, seyrek açı (2°), çok sadakatli
+  eğitim (bol PO + az MLFMA). Elektriksel boyutta dışa genelleme güvenilmez: eğitim, hedef boyutta yapılır.
+- **Token azaltma:** faz çıkarımından sonra akım zarfı λ ölçeğinde yavaş değişir → ağ **seyrek bir model ağında**
+  (λ/3–λ/5 ya da sabit token bütçesi) çalışır, sabit seyrek bir interpolasyon operatörü zarfı N ince RWG katsayısına
+  taşır. Gövdenin maliyeti N'den bağımsızlaşır.
+- **Uzak alan** büyük N'de parça parça (chunked) hesaplanır.
+- **Hibrit değer (garantili doğruluk):** tahmin edilen akım `solver.initial_guess` ile MLFMA'ya sıcak başlangıç
+  verilir → sonuç MLFMA doğruluğunda, iterasyon sayısı azalır. Saf surrogate yeterince doğru olmasa bile kazanç vardır.
+
 ## 1. Kavite reposunda ne var, ne öğrendik
 
 ### 1.1 Mimari (docs/28)
