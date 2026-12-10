@@ -137,7 +137,7 @@ class RcsLightning(pl.LightningModule):
                               thresh_dbsm=self.cfg.get("metrics", {}).get("thresh_dbsm", -80.0),
                               sector_deg=self.cfg["loss"].get("sector_deg", 30.0),
                               nose_theta_deg=self.cfg["loss"].get("nose_theta_deg", 90.0),
-                              nose_phi_deg=self.cfg["loss"].get("nose_phi_deg", 0.0))
+                              nose_phi_deg=self.cfg["loss"].get("nose_phi_deg", 180.0))
             for k in ("rms_db", "rms_db_all", "sector_err_db", "spearman"):
                 if np.isfinite(m[k]):
                     self.log(f"val/{k}", float(m[k]), prog_bar=(k == "rms_db"))

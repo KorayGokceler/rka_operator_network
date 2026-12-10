@@ -38,7 +38,7 @@ def total_costs(shards, splits) -> float:
 
 
 def evaluate_predictions(ds: RcsDataset, pred: dict, thresh_dbsm: float = -80.0, sector_deg: float = 30.0,
-                         nose=(90.0, 0.0)) -> dict:
+                         nose=(90.0, 180.0)) -> dict:
     """Metrics of a prediction dict (Ensemble.predict / baselines) against the labels of the (eval-mode) dataset."""
     label = np.stack([ds.designs[d]["sigma"][f] for d, f in ds.items])
     mask = np.stack([ds.designs[d]["mask"][f] for d, f in ds.items])

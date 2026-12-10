@@ -14,7 +14,7 @@ def dbsm(sigma) -> np.ndarray:
     return 10.0 * np.log10(np.maximum(np.asarray(sigma, dtype=np.float64), 10.0 ** (DB_FLOOR / 10.0)))
 
 
-def sector_flags(theta_deg, phi_deg, nose_theta_deg=90.0, nose_phi_deg=0.0, sector_deg=30.0) -> np.ndarray:
+def sector_flags(theta_deg, phi_deg, nose_theta_deg=90.0, nose_phi_deg=180.0, sector_deg=30.0) -> np.ndarray:
     th, ph = np.deg2rad(theta_deg), np.deg2rad(phi_deg)
     nt, np_ = math.radians(nose_theta_deg), math.radians(nose_phi_deg)
     cosd = np.sin(th) * math.sin(nt) * np.cos(ph - np_) + np.cos(th) * math.cos(nt)
@@ -22,7 +22,7 @@ def sector_flags(theta_deg, phi_deg, nose_theta_deg=90.0, nose_phi_deg=0.0, sect
 
 
 def sigma_metrics(pred, label, mask, theta_deg, phi_deg, pol, group=None, thresh_dbsm=-80.0, sector_deg=30.0,
-                  nose_theta_deg=90.0, nose_phi_deg=0.0) -> dict:
+                  nose_theta_deg=90.0, nose_phi_deg=180.0) -> dict:
     """pred, label: sigma in m^2, (n_items, E, 2); mask (n_items, E) labelled excitations; theta/phi/pol (E,) (or
     (n_items, E)); group (n_items,) ids of items that are compared for the rank correlation (e.g. same frequency).
 

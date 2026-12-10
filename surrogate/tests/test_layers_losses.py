@@ -100,7 +100,7 @@ def test_metrics():
     n, E = 8, 12
     label = 10 ** rng.uniform(-9, 0, (n, E, 2))
     pol = np.tile([0, 1], E // 2)
-    phi = np.repeat(np.arange(E // 2) * 15.0, 2)
+    phi = np.repeat(180.0 - np.arange(E // 2) * 15.0, 2)          # around the PRIME nose (phi = 180 deg)
     th = np.full(E, 90.0)
     m = sigma_metrics(label, label, np.ones((n, E), bool), th, phi, pol)
     assert m["rms_db"] == 0 and m["sector_err_db"] == 0

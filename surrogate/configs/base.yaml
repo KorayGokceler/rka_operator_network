@@ -50,7 +50,7 @@ loss:
   floor_db: 50.0                 # sigma floor = max label - floor_db
   sector_deg: 30.0
   nose_theta_deg: 90.0
-  nose_phi_deg: 0.0
+  nose_phi_deg: 180.0          # PRIME: nose at -x, so the wave from phi=180 deg hits the nose first (phi=0 is tail-on)
 
 train:
   max_epochs: 100
