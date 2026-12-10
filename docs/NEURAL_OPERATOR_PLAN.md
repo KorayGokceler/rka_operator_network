@@ -48,10 +48,19 @@ Kod **kopyalanıp** `surrogate/` altına alınır (kaynak commit not edilir); ka
 
 ## 2. RKA operatörünün tasarımı
 
+> **Rayleigh–Ritz yok.** Kavitede Ritz, kaynaksız bir **özdeğer** problemi (frekans + mod) olduğu için vardı. RKA
+> kaynaklı bir **saçılma** problemi: gelen dalga bilinir, aranan yüzey akımıdır. Ağ akımı **doğrudan** tahmin eder;
+> sonrasındaki tek adım RKA'nın tanımı olan uzak alan integralidir (akımların ağırlıklı toplamı — çözücü,
+> iterasyon ya da özdeğer yok).
+>
+> **Akım temsili (karar):** RWG katsayıları — çözücünün bilinmeyenleri; token = RWG kenarı. Etiket doğrudan
+> çözücüden gelir, uzak alan çözücüdeki aynı RWG kuadratür tablosuyla hesaplanır, tahmin GMRES'e sıcak başlangıç
+> olarak verilebilir.
+
 ### 2.1 Neyi öğreniyoruz
 Tasarım keşfinde istenen çıktı **σ_θθ, σ_φφ (φ, f)**. Ama σ'yı doğrudan tahmin etmek zordur: açıya ve frekansa göre
-çok hızlı salınır (girişim lobları, derin sıfırlar). Kavite reposundaki fikri uyarlıyoruz:
-**ağ yüzey akımını tahmin eder, RKA sabit ve kesin bir fiziksel operatörle hesaplanır.**
+çok hızlı salınır (girişim lobları, derin sıfırlar). Bu yüzden **ağ yüzey akımını doğrudan tahmin eder, RKA akımdan
+uzak alan integraliyle (RKA'nın tanımı) hesaplanır.** (σ'yı doğrudan tahmin eden model Faz 2'de referans olarak kalır.)
 
 ```
 yüzey ağı → token: üçgen kuadratür noktaları (3–7/üçgen)
@@ -61,7 +70,7 @@ yüzey ağı → token: üçgen kuadratür noktaları (3–7/üçgen)
   → uyarım başlığı (uyarım başına, hafif): FiLM(k̂ᵢ, ê, kL) ile koşullanmış MLP
        girdiler: gövde gömmesi h_q, n̂·k̂ᵢ (aydınlık/gölge), ê ve k̂ᵢ'nin yerel teğet bileşenleri
        çıktı: zarf akımı j̃(r_q) ∈ ℂ³ (teğet)
-  → FİZİKSEL KATMAN (sabit, kesin, GPU'da matrissiz):
+  → UZAK ALAN İNTEGRALİ (RKA'nın tanımı; öğrenilen parametre yok, türevlenebilir, GPU'da ucuz):
        J(r) = e^{−jk k̂ᵢ·r} · [ j̃_PO(r) + Δj̃(r) ]           (faz çıkarımı + PO artığı)
        F(r̂) = −(jkη₀/4π) (I − r̂r̂) Σ_q w_q J(r_q) e^{+jk r̂·r_q}   (CONVENTIONS.md uzak alanı)
        σ = 4π |F_p|²
