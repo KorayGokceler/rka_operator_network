@@ -182,7 +182,7 @@ def cmd_render(args: argparse.Namespace) -> int:
 def cmd_budget(args: argparse.Namespace) -> int:
     from .budget import budget_table
 
-    print(budget_table(get_profile(args.profile), n_unknowns=args.n_unknowns))
+    print(budget_table(get_profile(args.profile), n_unknowns=args.n_unknowns, iter_factor=args.iter_factor))
     return 0
 
 
@@ -254,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("budget", help="print the cost / storage model of a profile")
     sp.add_argument("--profile", default="pilot")
     sp.add_argument("--n-unknowns", type=int, default=None)
+    sp.add_argument("--iter-factor", type=float, default=None, help="aircraft GMRES iterations / sphere iterations (default 2, 3.5, 5)")
     sp.set_defaults(fn=cmd_budget)
     return ap
 

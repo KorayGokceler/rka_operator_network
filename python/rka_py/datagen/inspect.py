@@ -56,7 +56,7 @@ def inspect_shards(paths: Iterable[str | Path], manifest: str | Path | None = No
     digests: dict[str, list[str]] = {}
     own_topo = 0
     unknowns: list[float] = []
-    setup, texc, wall, iters, resid, cover = [], [], [], [], [], []
+    setup, texc, wall, iters, resid, cover, peak = [], [], [], [], [], [], []
     size = 0
     nf = n_exc = 0
     ok_ids, failed_ids = set(), set()
@@ -95,6 +95,7 @@ def inspect_shards(paths: Iterable[str | Path], manifest: str | Path | None = No
                 it = g["n_iterations"][()]
                 iters.append(it[m & (it >= 0)])
                 resid.append(np.asarray(g.attrs["max_rel_residual"]))
+                peak.append(float(g.attrs.get("peak_memory_bytes", 0)))
             rep["shards"].append(row)
     cat = lambda xs: np.concatenate([np.ravel(x) for x in xs]) if xs else np.array([])  # noqa: E731
     rep.update({
@@ -109,6 +110,7 @@ def inspect_shards(paths: Iterable[str | Path], manifest: str | Path | None = No
         "solver_wall_seconds_per_freq": _stats(cat(wall)),
         "iterations": _stats(cat(iters)),
         "max_rel_residual": _stats(cat(resid)),
+        "peak_memory_bytes": _stats(np.array(peak)) if peak else None,
         "bytes_total": size,
         "bytes_per_ok_design": (size / status["ok"]) if status["ok"] else None,
         "topology_digests": {k: v for k, v in digests.items()},
@@ -144,7 +146,7 @@ def _fmt(rep: dict[str, Any]) -> str:
         out.append(f"label coverage (simulated fraction of freq x excitation): {rep['label_coverage_mean']:.3f}")
     for key, title in (("setup_seconds_per_freq", "setup s / frequency"), ("seconds_per_excitation", "s / excitation"),
                        ("solver_wall_seconds_per_freq", "solver wall s / frequency"), ("iterations", "iterations"),
-                       ("max_rel_residual", "max residual")):
+                       ("max_rel_residual", "max residual"), ("peak_memory_bytes", "peak memory [B]")):
         s = rep[key]
         if s:
             out.append(f"{title}: n={s['n']} mean={s['mean']:.4g} median={s['median']:.4g} p95={s['p95']:.4g} max={s['max']:.4g}")

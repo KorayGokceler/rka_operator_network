@@ -85,7 +85,7 @@ class RcsOperator(nn.Module):
         self.exc_cond = nn.Sequential(nn.Linear(8 + D, cd), nn.GELU(), nn.Linear(cd, cd))
         self.exc_film = FiLM(cd, D)
         H = c["head_dim"]
-        layers, d = [], D + 8
+        layers, d = [], D + 11
         for _ in range(c["head_layers"]):
             layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
             d = H
@@ -148,8 +148,11 @@ class RcsOperator(nn.Module):
         ndk = (n * kh).sum(-1)
         po = po_envelope(n, kh, ee) * (ETA0 / 2.0)                              # (B,E,T,3), |.| = 1 on lit facets
         dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
+        xn = batch["tok_x"][:, None]                                            # (B,1,T,3) position / L
+        hh = torch.cross(kh, ee, dim=-1)
         lf = torch.stack([ndk, dot(ee, t1), dot(ee, t2), dot(kh, t1), dot(kh, t2), dot(po, t1), dot(po, t2),
-                          (ndk < 0).to(ndk.dtype)], dim=-1)                     # (B,E,T,8)
+                          (ndk < 0).to(ndk.dtype),
+                          dot(xn, kh), dot(xn, ee), dot(xn, hh)], dim=-1)       # (B,E,T,11): incidence-frame coordinates
         onehot = torch.nn.functional.one_hot(pol.long(), 2).to(khat.dtype)
         cond = self.exc_cond(torch.cat([khat, e, onehot, kL_emb[:, None, :].expand(-1, khat.shape[1], -1)], dim=-1))
         g, b = self.exc_film(cond)                                              # (B,E,D)

@@ -82,14 +82,15 @@ def wall_days(total_core_hours: float, cores: int = 160, efficiency: float = 1.0
     return total_core_hours / (cores * efficiency) / 24.0
 
 
-def budget_table(profile: Profile, n_unknowns: int | None = None, n_designs: int | None = None) -> str:
+def budget_table(profile: Profile, n_unknowns: int | None = None, n_designs: int | None = None,
+                 iter_factor: float | None = None) -> str:
     """Markdown table for the docs: one row per scenario."""
     default_n = {"pilot": 17796, "large": 66000}.get(profile.name, 66000)
-    ns = [n_unknowns] if n_unknowns else ([default_n] if profile.name == "pilot" else [66000, 155000])
+    ns = [n_unknowns] if n_unknowns else ([default_n] if profile.name == "pilot" else [66513, 155000])
     nd = n_designs or (300 if profile.name == "pilot" else 240)
     rows = ["| N | iterations (assumed) | s/excitation | setup s/freq | full design wall [h] | core-h/design | total core-h | wall on 160 cores [days] | peak mem [GB] | GB/design | GB total |",
             "|---|---|---|---|---|---|---|---|---|---|---|"]
-    facs = [1.0] if profile.method == "mom" else [2.0, 3.5, 5.0]
+    facs = [1.0] if profile.method == "mom" else ([iter_factor] if iter_factor else [2.0, 3.5, 5.0])
     for n in ns:
         for fct in facs:
             e = estimate(profile, n, iter_factor=fct, n_designs=nd)

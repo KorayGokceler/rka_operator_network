@@ -103,6 +103,7 @@ class _Acc:
     setup: np.ndarray
     wall: np.ndarray
     resid: np.ndarray
+    peak: float = 0.0
     sources: dict[tuple[int, int], tuple[str, int]] = field(default_factory=dict)
 
 
@@ -373,6 +374,7 @@ class DesignRunner:
             acc.t_exc[fi, e] = r["seconds"]
             acc.nit[fi, e] = r["iterations"]
             acc.resid[fi] = np.nanmax([acc.resid[fi], r["residual"]])
+        acc.peak = max(acc.peak, float(info.get("peak_memory_bytes", 0)))
         acc.setup[fi] = (0.0 if not np.isfinite(acc.setup[fi]) else acc.setup[fi]) + info["setup_seconds"]
         acc.wall[fi] = (0.0 if not np.isfinite(acc.wall[fi]) else acc.wall[fi]) + info["total_seconds"]
         for r in info["rows"]:
@@ -399,7 +401,7 @@ class DesignRunner:
             rwg=solved_rwg, sigma=acc.sigma, ff_re=acc.ff_re, ff_im=acc.ff_im, mask=acc.mask, t_exc=acc.t_exc,
             setup_seconds=acc.setup, solve_seconds=acc.wall, max_rel_residual=acc.resid, n_iterations=acc.nit,
             coeff_exc_index=np.asarray(cidx, dtype=np.int32), coeff_loader=loader,
-            extra_attrs={"solver_vertex_dev_m": dv},
+            extra_attrs={"solver_vertex_dev_m": dv, "peak_memory_bytes": int(acc.peak)},
         )
         return rec
 
