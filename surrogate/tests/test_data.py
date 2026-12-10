@@ -55,3 +55,18 @@ def test_mirror_symmetry_and_label_transform(sphere_result):
         Fm = mirror_labels(F[i], pol)
         np.testing.assert_allclose(np.abs(Fm), np.abs(F[i]))
         np.testing.assert_allclose(np.diag(Fm[:, [0, 1]]), np.diag(F[i]), atol=1e-12)    # co-pol F_tt, F_pp unchanged
+
+
+def test_mirror_rule_against_solver(solve):
+    """Far field of the mirrored excitation (theta, -phi) of a y-symmetric body equals the sign-flipped original."""
+    from rka_py.io import ResultFile
+    from rka_surrogate.tools.meshgen import icosphere
+    v, t = icosphere(0.08, 2, (1.2, 0.9, 1.0))
+    assert mirror_symmetric(v)
+    cfg = {"frequency_hz": 1.2e9, "excitation": {"mode": "monostatic", "theta_deg": [70.0], "phi_deg": [40.0, -40.0],
+                                                  "polarizations": ["theta", "phi"]}}
+    with ResultFile(solve(v, t, cfg)) as rf:
+        F = rf.far_field()                              # (2, 2, 2): [angle, tx, rx]
+        sig = rf.sigma_m2()
+    np.testing.assert_allclose(mirror_labels(F[0], np.array([0, 1])), F[1], rtol=2e-2, atol=2e-2 * np.abs(F).max())
+    np.testing.assert_allclose(sig[0], sig[1], rtol=3e-2, atol=3e-2 * sig.max())
