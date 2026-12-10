@@ -1,0 +1,148 @@
+# RKA Neural Operator — Uyarlama Planı
+
+Kaynak: [`KorayGokceler/rf_cavity_neural_operator`](https://github.com/KorayGokceler/rf_cavity_neural_operator)
+(commit `48c60b6`). Hedef: geometriden **monostatik RKA haritasını** σ_pp(φ, f) tahmin eden, tasarım keşfinde
+(Pareto taraması, duyarlılık, tolerans) tam dalga çözücünün yerine geçen bir operatör ağı.
+
+---
+
+## 1. Kavite reposunda ne var, ne öğrendik
+
+### 1.1 Mimari (docs/28)
+```
+CAD → eğri tet ağı → token: tet başına 14 kuadratür noktası, 9 özellik (x, y, z, duvara uzaklık, duvar yönü,
+hacim ağırlığı, burulma fonksiyonu)
+  → gövde: RFF(x) + MLP + 4 × kütle-farkında lineer dikkat bloğu (MassAwareBlock, ağırlık = kuadratür ağırlığı)
+  → başlık: her noktada m = 24 vektör alanı ψ_j
+  → SABİT doğrusal harita: V = C·P·ψ  (HCurl p2 serbestlik dereceleri, duvar = 0)
+  → fiziksel çözüm katmanı: gradyan izdüşümü + Rayleigh–Ritz → frekans + alan
+```
+Ana fikir: **ağ fiziksel olarak serbest bir şey üretir, son adım sabit ve kesin bir fiziksel operatördür**.
+Böylece fiziksel kısıtlar (PEC, min-max sınırı) yapı gereği sağlanır.
+
+### 1.2 Pilot sonuçlarından dersler (docs/39)
+| Bulgu | RKA'ya etkisi |
+|---|---|
+| Kütle normunda hata %8, **enerji normunda %25**: ağ alanın kaba şeklini öğreniyor, kenar/duvar yakınındaki **ince yapıyı** öğrenemiyor. Sebep: lineer dikkat düşük ranklı küresel bilgi taşıyor. | RKA'da kenar kırınımı, uç, kuyruk-gövde köşesi tam olarak "ince yapı". **İlk günden yerel katman** (ağ grafında mesaj geçirme) + çok ölçekli RFF. |
+| Veri yolu darboğazı: FEM operatörleri her örnek için CPU'da yeniden kuruluyor, GPU %40 boşta. | Bizim fiziksel katmanımız (uzak alan integrali) **matrissiz ve GPU'da ucuz**; ön hesap yok. |
+| Değer önerisi beklenenden zayıf (~3–5×), çünkü ağ üretimi + operatör kurulumu baskın. | Morphing ile ağ üretimi **milisaniye**; tam dalga çözüm dakikalar–saatler → gerçek kazanç 10³–10⁵×. Ölçülecek. |
+| OOD ailelerde belirgin kötü. | Parametre uzayının dışında ayrı test seti; belirsizlik tahmini (topluluk) şart. |
+| Yedek değer: model alt uzayı FE çözücüsüne sıcak başlangıç. | Tahmin edilen akım **GMRES başlangıç tahmini** olur → MLFMA iterasyonlarını düşürür. Model yeterince doğru olmasa bile hızlandırıcı. |
+
+### 1.3 Doğrudan alınacak bileşenler
+| Bileşen | Dosya | Kullanım |
+|---|---|---|
+| RFF, LinearAttention (kütle ağırlıklı), MassAwareBlock, mass_weights | `src/models/layers.py` | Gövdenin aynısı (ağırlık = üçgen alanı × kuadratür ağırlığı) |
+| Gradyan kontrol noktası deseni | `eigenspace_operator_field.embed` | Büyük ağlarda bellek ÷2.5 |
+| Lightning modülü iskeleti, ilerleme/kontrol noktası, adım profili | `src/training/*` | Eğitim altyapısı |
+| YAML config + `--override` | `src/config.py`, `train.py` | Aynı kullanım |
+| Çok sadakatli eğitim (LF/HF ağırlıkları) | docs/34, config | PO (LF) + tam dalga (HF) karışık veri |
+| TRUBA SLURM betikleri, ajan iş akışı (AGENTS.md, docs/31 devir belgesi) | `cluster/truba/`, docs/32 | Büyük veri üretimi ve eğitim |
+| Web arayüzündeki eğitim/veri seti sayfaları | `src/service/`, `web/` | İleride bizim arayüze "Eğitim" sekmesi |
+
+Alınmayacaklar: H(curl) uzayları, Rayleigh–Ritz, Kp/CG, NGSolve/netgen bağımlılıkları (kaviteye özgü).
+Kod **kopyalanıp** `surrogate/` altına alınır (kaynak commit not edilir); kavite reposuna bağımlılık eklenmez
+(NGSolve vb. ağır bağımlılıklar gereksiz).
+
+---
+
+## 2. RKA operatörünün tasarımı
+
+### 2.1 Neyi öğreniyoruz
+Tasarım keşfinde istenen çıktı **σ_θθ, σ_φφ (φ, f)**. Ama σ'yı doğrudan tahmin etmek zordur: açıya ve frekansa göre
+çok hızlı salınır (girişim lobları, derin sıfırlar). Kavite reposundaki fikri uyarlıyoruz:
+**ağ yüzey akımını tahmin eder, RKA sabit ve kesin bir fiziksel operatörle hesaplanır.**
+
+```
+yüzey ağı → token: üçgen kuadratür noktaları (3–7/üçgen)
+  özellikler: konum, normal n̂, eğrilik, yerel kenar boyu, en yakın keskin kenara uzaklık + dihedral açı,
+              alan ağırlığı
+  → gövde (geometri başına BİR kez): RFF (çok ölçekli) + MLP + [lineer dikkat ↔ yerel mesaj geçirme] blokları
+  → uyarım başlığı (uyarım başına, hafif): FiLM(k̂ᵢ, ê, kL) ile koşullanmış MLP
+       girdiler: gövde gömmesi h_q, n̂·k̂ᵢ (aydınlık/gölge), ê ve k̂ᵢ'nin yerel teğet bileşenleri
+       çıktı: zarf akımı j̃(r_q) ∈ ℂ³ (teğet)
+  → FİZİKSEL KATMAN (sabit, kesin, GPU'da matrissiz):
+       J(r) = e^{−jk k̂ᵢ·r} · [ j̃_PO(r) + Δj̃(r) ]           (faz çıkarımı + PO artığı)
+       F(r̂) = −(jkη₀/4π) (I − r̂r̂) Σ_q w_q J(r_q) e^{+jk r̂·r_q}   (CONVENTIONS.md uzak alanı)
+       σ = 4π |F_p|²
+```
+
+Neden böyle:
+- **Faz çıkarımı:** akımın hızlı salınan kısmı (gelen dalganın fazı) analitik olarak bilinir. Ağ yalnız yavaş
+  değişen zarfı öğrenir; açıdaki hızlı salınımlar uzak alan integralinde **kesin** olarak oluşur.
+- **PO artığı:** j̃_PO = 2 n̂ × H_inc (aydınlık tarafta), gölgede 0. Aynasal yansımaları zaten doğru verir. Ağ yalnız
+  düzeltmeyi (kenar kırınımı, sürünen/ilerleyen dalga, çoklu yansıma) öğrenir. Bu, kaviteden aldığımız ders 1 ile
+  uyumlu: düzeltmeler **yerel**, bu yüzden yerel katman şart.
+- **Fiziksel tutarlılık:** σ her zaman geçerli bir akım dağılımından gelir; uyarımlar arası tutarlılık (karşılıklılık)
+  ve frekans ölçeklemesi yapı gereği daha iyi korunur.
+- **Ağdan bağımsızlık:** model ağı (modelin kullandığı ağ) çözücü ağından ayrıdır (kavitedeki "model mesh"/"label mesh"
+  ayrımı). σ etiketi ağdan bağımsızdır; akım etiketleri model ağına izdüşürülür.
+
+### 2.2 Kayıp fonksiyonu
+| Terim | Açıklama |
+|---|---|
+| L_σ | dBsm'de σ hatası, taban = maks − 50 dB, lob bölgeleri ağırlıklı (Austin −80 dB eşik ölçütüne uyumlu). Tüm uyarımlarda. |
+| L_F | karmaşık uzak alan F'nin bağıl hatası (faz bilgisi daha güçlü denetim verir) |
+| L_J | akım zarfının bağıl L2 hatası — yalnız etiketinde akım saklanan uyarım alt kümesinde |
+| L_sektör | tasarım hedefi: burun ±30° sektör ortalaması (dB) — sıralama doğruluğunu doğrudan iyileştirir |
+
+### 2.3 Çok sadakatli veri (kavite docs/34 deseni)
+- **LF:** PO (ms/tasarım) — sınırsız veri, ön eğitim.
+- **HF:** MoM/MLFMA etiketleri — ince ayar ve doğrulama.
+- Örnek başına sadakat bayrağı ve ağırlıkları (kavitedeki `fidelity_weights`).
+
+---
+
+## 3. Veri
+
+### 3.1 Geometri ailesi (karar: PRIME morphing)
+- Temel: Austin PRIME (kapalı kanal ile başla; açık kanal kavite fiziği nedeniyle ikinci aşama).
+- 5 parametre (FFD/RBF morphing): kanat ok açısı, kanat açıklığı, dikey kuyruk yatıklığı, burun uzunluğu, gövde
+  genişliği. Sabit ağ yapısı (aynı düğüm/üçgen bağlantısı) → akımlar tasarımlar arasında birebir karşılaştırılabilir.
+- Geçerlilik kontrolleri: kendi kendini kesme, üçgen kalitesi, λ/10 koşulu (gerekirse Gmsh ile yeniden ağ).
+- Örnekleme: Sobol; bölünme tasarım bazında 70/15/15 + aralık dışı (OOD) test seti.
+
+### 3.2 Etiketler (rka_solve)
+- Bant: ölçek modelinde 2.5–5 GHz (tam ölçekte VHF) → N ≈ 5–20 bin, yoğun MoM + LU (tüm açılar tek ayrıştırmayla).
+- Uyarım: θ = 90°, φ 0–180° adım 1°, 2 polarizasyon; 5 frekans (pilotta ölçülüp gerekirse artırılır).
+- Saklanacak: σ ve karmaşık F tüm uyarımlarda (küçük); **akımlar yalnız ~36 uyarımda** (tümü tasarım başına
+  GB'larca olur).
+- Biçim: geometri başına bir grup, H5 parçaları (kavite reposundaki parça düzeni): parametreler, model ağı, kuadratür
+  verisi, özellikler, σ/F, akım alt kümesi, çözücü meta verisi (N, süre, rezidü).
+
+### 3.3 Bütçe (kestirim, pilotta ölçülecek; 8 vCPU)
+| İş | Süre |
+|---|---|
+| Pilot: 30 tasarım × 5 frekans | ~1–2 saat |
+| Tam veri: 300 tasarım | ~10–20 saat (TRUBA'da paralel: saatler) |
+| Eğitim (Colab GPU / TRUBA) | saatler |
+| Tasarım keşfi, 5 000 değerlendirme: tam dalga | ~2–4 hafta |
+| Aynı keşif: surrogate | dakikalar |
+
+---
+
+## 4. Fazlar ve kabul ölçütleri
+
+| Faz | İş | Kabul ölçütü |
+|---|---|---|
+| **0. Altyapı** | `surrogate/` paketi: kavite reposundan gövde katmanları + eğitim iskeleti; PyTorch uzak alan operatörü (faz çıkarımlı); PO akımı; H5 veri seti şeması | Torch uzak alanı C++ `FarFieldEvaluator` ile 1e-6 uyumlu; PO plakada analitik formüle uyuyor; kopyalanan katmanların birim testleri geçiyor |
+| **1. Geometri + veri** | PRIME morphing (5 parametre), geçerlilik kontrolleri, toplu veri üretim betiği (kaldığı yerden devam, paralel) | Morph'lanmış ağlar kapalı/manifold; pilot 30 tasarım çözüldü, süre ve bellek ölçüldü; temel PRIME sonucu Austin ölçümüyle ≲ 1 dB |
+| **2. Referans modeller** | PO'nun tek başına hatası; GP / POD+GP (literatürdeki Taj et al. yöntemi); MLP | Her birinin test hatası raporlandı → operatör modelin geçmesi gereken çıta |
+| **3. Operatör model** | Gövde + yerel katman + uyarım başlığı + fiziksel katman; kayıplar; çok sadakatli eğitim | Test: sektör ortalaması hatası ≤ 1 dB, örüntü hatası (Austin ölçütü) ≤ 2 dB, sıralama (Spearman) ≥ 0.9; referans modellerden daha iyi |
+| **4. Değer** | Hız ölçümü (morph + tahmin vs çözücü); OOD testi; **sıcak başlangıç**: tahmin edilen akımla GMRES iterasyon azalması | Hızlanma ≥ 10³×; OOD bozulması raporlandı; sıcak başlangıç iterasyonu ölçülebilir şekilde düşürüyor |
+| **5. Entegrasyon** | Backend'de "Surrogate tahmini" ucu, arayüzde anlık RKA + belirsizlik bandı; NSGA-II Pareto taraması; Pareto tasarımlarının çözücüyle doğrulanması | Uçtan uca demo; Pareto tasarımlarında surrogate–çözücü farkı ≤ 1 dB |
+
+## 5. Riskler
+- **Hızlı açısal salınım / derin sıfırlar:** faz çıkarımı + dB tabanı + lob ağırlıklı kayıp.
+- **İnce yapı (kenarlar):** kavite pilotundaki enerji normu sorununun RKA karşılığı → yerel katmanlar, keskin kenar
+  özellikleri, PO artığı.
+- **Akım etiketi boyutu:** alt küme saklama; ana denetim σ/F üzerinden.
+- **Çoklu yansıma / kavite (açık kanal):** PO artığı yetmeyebilir; ilk faz kapalı kanalla.
+- **Morph aralığı:** büyük deformasyonda ağ kalitesi → yeniden ağ, sabit bağlantı varsayımı bozulur (model ağı
+  ayrımı bunu tolere eder).
+- **GPU:** eğitim için Colab GPU ya da TRUBA gerekir (bu makinede GPU yok).
+
+## 6. İlk adım
+Faz 0 ve Faz 1 paralel başlatılabilir:
+1. `surrogate/` altyapısı + torch uzak alan/PO operatörü + testler.
+2. PRIME morphing prototipi (bölge ayrımı, 5 parametre, uç değer görüntüleri, kalite raporu) + pilot veri üretimi.
