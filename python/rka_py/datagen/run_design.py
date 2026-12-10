@@ -170,6 +170,8 @@ class DesignRunner:
 
     def _execute(self, job: dict[str, Any], name: str, ddir: Path, timeout: float, budget_bound: bool) -> dict[str, Any]:
         job_path, tmp_out, log_path = ddir / f"{name}.job.json", ddir / f"{name}.tmp.h5", ddir / f"{name}.log"
+        # live progress for status.sh: one JSON line per finished excitation (+ mesh/setup/done), flushed at once
+        progress_path = ddir / f"{name}.progress.jsonl"
         job_path.write_text(json.dumps(job), encoding="utf-8")
         env = dict(os.environ)
         env["OMP_NUM_THREADS"] = str(self.threads)
@@ -178,7 +180,7 @@ class DesignRunner:
         events: list[dict[str, Any]] = []
         killed = threading.Event()
         t0 = time.monotonic()
-        with open(log_path, "w", encoding="utf-8") as lf:
+        with open(log_path, "w", encoding="utf-8") as lf, open(progress_path, "w", encoding="utf-8") as pf:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=lf, env=env, text=True, bufsize=1)
             timer = threading.Timer(max(timeout, 1.0), lambda: (killed.set(), proc.kill()))
             timer.start()
@@ -195,6 +197,12 @@ class DesignRunner:
                     if ev.get("event") in ("iteration", "progress"):
                         continue
                     events.append(ev)
+                    if ev.get("event") in ("mesh", "setup", "excitation_done", "done", "error"):
+                        rec = {k: ev[k] for k in ("event", "excitation", "n_excitations", "iterations", "residual",
+                                                  "seconds", "n_unknowns", "method", "message") if k in ev}
+                        rec["t"] = round(time.monotonic() - t0, 1)
+                        pf.write(json.dumps(rec) + "\n")
+                        pf.flush()
                 rc = proc.wait()
             finally:
                 timer.cancel()

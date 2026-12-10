@@ -18,6 +18,11 @@ if [ ${#SHARDS[@]} -gt 0 ]; then
 else
   echo "no shards yet"
 fi
+# live per-excitation progress of the running solver runs (work/<task>/<design>/<run>.progress.jsonl)
+if [ -d "$WORK_ROOT" ]; then
+  container_prefix
+  "${CX[@]}" python3 -m rka_py.datagen.progress "$WORK_ROOT" || true
+fi
 if command -v squeue > /dev/null; then
   squeue -u "$USER" -o "%.18i %.10P %.18j %.8T %.10M %.6C %R" || true
 fi
