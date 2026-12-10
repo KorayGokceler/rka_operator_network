@@ -148,7 +148,7 @@ class RcsDataset(torch.utils.data.Dataset):
     first); mode "eval": all excitations (labels masked) -- use batch_size 1 for the full 362-excitation sweeps."""
 
     def __init__(self, shards, cfg: Optional[dict] = None, splits: Optional[Sequence[str]] = None, mode: str = "train",
-                 with_coefficients: Optional[bool] = None, seed: int = 0):
+                 with_coefficients: Optional[bool] = None, seed: int = 0, allow_unlabeled: bool = False):
         c = dict(DEFAULT_DATA)
         c.update(cfg or {})
         self.cfg = c
@@ -156,6 +156,7 @@ class RcsDataset(torch.utils.data.Dataset):
         self.splits = list(splits if splits is not None else c["splits"])
         self.with_coeff = (mode == "train") if with_coefficients is None else with_coefficients
         self.rng = np.random.default_rng(seed)
+        self.allow_unlabeled = allow_unlabeled
         self.files = expand_shards(shards)
         self.designs: list[dict] = []
         self._topo: dict[str, tuple] = {}
@@ -186,14 +187,19 @@ class RcsDataset(torch.utils.data.Dataset):
                 self._topo[path] = (np.asarray(f["topology/triangles"], dtype=np.int32),
                                     {k: np.asarray(f[f"topology/rwg/{k}"], dtype=np.int32) for k in RWG_KEYS})
             for did, g in f["designs"].items():
-                if _str(g.attrs.get("status", "ok")) != "ok" or "sigma_m2" not in g:
+                if _str(g.attrs.get("status", "ok")) != "ok" or ("vertices" not in g) or ("sigma_m2" not in g and not self.allow_unlabeled):
                     continue
                 if _str(g.attrs.get("split", "train")) not in self.splits:
                     continue
-                sig = np.asarray(g["sigma_m2"], dtype=np.float64).reshape(info.freqs.size, E, 2)
-                F = (np.asarray(g["far_field_re"], dtype=np.float64) + 1j * np.asarray(g["far_field_im"], dtype=np.float64)
-                     ).reshape(info.freqs.size, E, 2)
-                mask = np.isfinite(sig).all(-1) & np.isfinite(F).all(-1)
+                if "sigma_m2" in g:
+                    sig = np.asarray(g["sigma_m2"], dtype=np.float64).reshape(info.freqs.size, E, 2)
+                    F = (np.asarray(g["far_field_re"], dtype=np.float64) + 1j * np.asarray(g["far_field_im"], dtype=np.float64)
+                         ).reshape(info.freqs.size, E, 2)
+                    mask = np.isfinite(sig).all(-1) & np.isfinite(F).all(-1)
+                else:       # unlabelled candidate design (active learning pool)
+                    sig = np.zeros((info.freqs.size, E, 2))
+                    F = np.zeros((info.freqs.size, E, 2), dtype=complex)
+                    mask = np.zeros((info.freqs.size, E), dtype=bool)
                 if "exc_mask" in g:
                     m = np.asarray(g["exc_mask"]).astype(bool)
                     mask &= m.reshape(-1, E) if m.size == info.freqs.size * E else m.reshape(1, E)
@@ -204,7 +210,7 @@ class RcsDataset(torch.utils.data.Dataset):
                     cost = np.broadcast_to(np.asarray(g.attrs["solve_seconds"], dtype=np.float64).reshape(-1, 1) / E,
                                            (info.freqs.size, E)).copy()
                 fidx = list(range(info.freqs.size)) if self.cfg["freq_indices"] is None else list(self.cfg["freq_indices"])
-                fidx = [i for i in fidx if mask[i].any()]
+                fidx = [i for i in fidx if mask[i].any() or "sigma_m2" not in g]
                 coef_idx = np.asarray(g["coeff_exc_index"], dtype=np.int64) if "coeff_exc_index" in g else np.zeros(0, np.int64)
                 self.designs.append(dict(
                     path=path, id=did, split=_str(g.attrs.get("split", "train")), sigma=np.nan_to_num(sig),
