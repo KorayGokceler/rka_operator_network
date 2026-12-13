@@ -369,14 +369,23 @@ class BlockSet:
         n = int(self.valid.sum())
         e = np.abs(self.err[self.valid & keep])
         allerr = np.concatenate([e, np.zeros(n - e.size)])
+        # *_kept: over the blocks the MODEL still answers only (0 when everything is routed)
         out = dict(rms_db=float(np.sqrt((allerr ** 2).mean())) if n else float("nan"),
                    p95_db=float(np.percentile(allerr, 95)) if n else float("nan"),
+                   rms_kept_db=float(np.sqrt((e ** 2).mean())) if e.size else 0.0,
                    cost_frac=self.routed_cost(routed) / max(self.total_cost(), 1e-12),
                    block_frac=float(np.mean(routed)))
         if self.has_currents:
             r = np.asarray(routed, bool)
-            ce = self.cerr[self.cvalid] * ~r[self.cblock[self.cvalid]]
-            out.update(cur_mean=float(ce.mean()), cur_median=float(np.median(ce)), cur_p95=float(np.percentile(ce, 95)))
+            kept = ~r[self.cblock[self.cvalid]]
+            cv = self.cerr[self.cvalid]
+            ce = cv * kept
+            ck = cv[kept]
+            out.update(cur_mean=float(ce.mean()), cur_median=float(np.median(ce)), cur_p90=float(np.percentile(ce, 90)),
+                       cur_p95=float(np.percentile(ce, 95)),
+                       cur_kept_mean=float(ck.mean()) if ck.size else 0.0,
+                       cur_kept_median=float(np.median(ck)) if ck.size else 0.0,
+                       cur_kept_p90=float(np.percentile(ck, 90)) if ck.size else 0.0)
         return out
 
 
@@ -636,16 +645,26 @@ def meets(m: dict, targets: dict) -> bool:
     return all(m[k] <= v for k, v in targets.items())
 
 
-def min_cost_for_target(bs: BlockSet, order: np.ndarray, targets: dict) -> float:
-    """Smallest routed cost fraction along `order` at which all `targets` ({metric: max}) hold (1.0 = everything
-    solved). Routing more blocks only zeroes errors, so every metric is non-increasing in the prefix: bisection."""
+def min_route_for_target(bs: BlockSet, order: np.ndarray, targets: dict, n_grid: int = 400) -> dict:
+    """Smallest prefix of `order` to route so that all `targets` ({metric: max}) hold. Returns the metrics there
+    (cost_frac, block_frac, ...); cost_frac = 1 when only routing everything works. Metrics where routed entries
+    count as 0 are non-increasing in the prefix (bisection, exact); '*_kept' metrics (over the blocks the model
+    still answers) are not, so those are scanned on a grid of prefix lengths (first hit)."""
     def ev(k):
         r = np.zeros(len(bs), bool)
         r[order[:k]] = True
         return bs.remaining(r)
 
-    if meets(ev(0), targets):
-        return 0.0
+    m0 = ev(0)
+    if meets(m0, targets):
+        return m0
+    if any("kept" in k for k in targets):
+        ks = np.unique(np.linspace(1, len(order), min(n_grid, len(order))).round().astype(int))
+        for k in ks:
+            m = ev(int(k))
+            if meets(m, targets):
+                return m
+        return ev(len(order))
     lo, hi = 0, len(order)
     while hi - lo > 1:
         mid = (lo + hi) // 2
@@ -653,7 +672,12 @@ def min_cost_for_target(bs: BlockSet, order: np.ndarray, targets: dict) -> float
             hi = mid
         else:
             lo = mid
-    return ev(hi)["cost_frac"]
+    return ev(hi)
+
+
+def min_cost_for_target(bs: BlockSet, order: np.ndarray, targets: dict) -> float:
+    """Routed cost fraction of `min_route_for_target`."""
+    return min_route_for_target(bs, order, targets)["cost_frac"]
 
 
 def threshold_policy(bs: BlockSet, pred_err: np.ndarray, tau: float) -> dict:
@@ -687,6 +711,15 @@ def parse_groups(specs: Sequence[str]) -> dict:
     return out
 
 
+def parse_targets(specs: Sequence[str]) -> dict:
+    """['current:kept10:cur_kept_mean=10', 'sigma:1dB:rms_db=1,p95_db=3'] -> {family: {name: {metric: max}}}."""
+    out: dict = {}
+    for sp in specs:
+        fam, name, conds = sp.split(":", 2)
+        out.setdefault(fam, {})[name] = {k: float(v) for k, v in (c.split("=") for c in conds.split(","))}
+    return out
+
+
 def compute_signals(view: dict, primary: Sequence[str], groups: dict) -> dict:
     """Per-entry (n,E) sigma signals: std_<g> (spread of group g), dev_<g> (|primary - mean of g's other members|)."""
     sig = {}
@@ -716,7 +749,14 @@ def default_heads(mlp_steps: int = 1500) -> list[dict]:
         [dict(kind="mlp", hidden=h, weight_decay=wd, steps=mlp_steps) for h in (16, 32) for wd in (1e-3, 1e-1)]
 
 
-DEFAULT_TARGETS = {"sigma": {"rms_db": 1.0, "p95_db": 3.0}, "current": {"cur_mean": 20.0}}
+# Named target sets per family; the FIRST set of a family drives the threshold policy. 'kept' = averaged over the
+# blocks the model still answers (routed blocks excluded), otherwise routed blocks count with error 0.
+DEFAULT_TARGETS = {
+    "current": {"kept_mean<=10%": {"cur_kept_mean": 10.0}, "kept_p90<=10%": {"cur_kept_p90": 10.0},
+                "kept_mean<=20%": {"cur_kept_mean": 20.0}, "mean<=10%": {"cur_mean": 10.0},
+                "mean<=20%": {"cur_mean": 20.0}},
+    "sigma": {"rms<=1dB,p95<=3dB": {"rms_db": 1.0, "p95_db": 3.0}, "kept_rms<=1dB": {"rms_kept_db": 1.0}},
+}
 
 
 def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str = "block", block_deg: float = 10.0,
@@ -727,7 +767,7 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
     """Full routing study for one block definition and both target families (current first, then sigma)."""
     fracs = list(fracs) if fracs is not None else [0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0]
     heads = list(heads) if heads is not None else default_heads()
-    targets = {k: dict(v) for k, v in (targets or DEFAULT_TARGETS).items()}
+    targets = {k: {n: dict(t) for n, t in v.items()} for k, v in (targets or DEFAULT_TARGETS).items()}
     splits = [train_split, val_split] + [s for s in eval_splits if s not in (train_split, val_split)]
     views = {s: split_view(P, s) for s in splits}
     ref = np.asarray(views[train_split].get("params", np.zeros((0,))))
@@ -763,12 +803,15 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
         a, b = np.polyfit(lv[okv], lt[okv], 1)
         for s in splits:
             S[s]["head_cal"] = np.exp(a * np.log(np.maximum(S[s]["head"], 1e-3)) + b)
+        tsets = targets[fam]
+        policy_target = next(iter(tsets.values()))
         fr = dict(head_selected=dict(kind=best.kind, alpha=best.alpha, hidden=best.hidden, wd=best.wd), heads=head_tab,
-                  head_recal=dict(a=float(a), b=float(b)), target=targets[fam], splits={})
+                  head_recal=dict(a=float(a), b=float(b)), targets=tsets, policy_target=policy_target, splits={})
         for s in splits:
             bs = B[s]
             r = dict(base=bs.remaining(np.zeros(len(bs), bool)), true_block_err_mean=float(np.nanmean(y[s])),
-                     spearman={k: spearman(v, y[s]) for k, v in S[s].items()}, curves={}, min_cost_frac={})
+                     spearman={k: spearman(v, y[s]) for k, v in S[s].items()}, curves={},
+                     min_route={tn: {} for tn in tsets})
             if s == train_split:
                 fr["splits"][s] = dict(base=r["base"], spearman=r["spearman"])
                 continue
@@ -776,16 +819,18 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
             orders["oracle"] = oracle_order(bs, fam)
             for k, o in orders.items():
                 r["curves"][k] = selective_curve(bs, o, fracs)
-                r["min_cost_frac"][k] = min_cost_for_target(bs, o, targets[fam])
+                for tn, tg in tsets.items():
+                    r["min_route"][tn][k] = min_route_for_target(bs, o, tg)
             r["curves"]["random"] = random_curve(bs, fracs)
-            rng = np.random.default_rng(1)
-            r["min_cost_frac"]["random"] = float(np.mean([min_cost_for_target(bs, rng.permutation(len(bs)), targets[fam])
-                                                         for _ in range(10)]))
+            for tn, tg in tsets.items():
+                rng = np.random.default_rng(1)
+                reps = [min_route_for_target(bs, rng.permutation(len(bs)), tg) for _ in range(10)]
+                r["min_route"][tn]["random"] = {k: float(np.mean([m[k] for m in reps])) for k in reps[0]}
             fr["splits"][s] = r
         # threshold policy: tau on VAL, applied unchanged to the evaluation splits
         pol = {}
         for k in S[val_split]:
-            tau = calibrate_threshold(B[val_split], S[val_split][k], targets[fam])
+            tau = calibrate_threshold(B[val_split], S[val_split][k], policy_target)
             pol[k] = dict(tau=tau, **{s: threshold_policy(B[s], S[s][k], tau) for s in splits if s != train_split})
         fr["threshold_policy"] = pol
         res["families"][fam] = fr
@@ -796,8 +841,9 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
 
 def _fmt_metrics(m: dict, fam: str) -> str:
     if fam == "current":
-        return f"cur mean {m['cur_mean']:5.1f}% med {m['cur_median']:5.1f}% p95 {m['cur_p95']:5.1f}%"
-    return f"rms {m['rms_db']:.3f} dB p95 {m['p95_db']:.2f} dB"
+        return (f"cur mean {m['cur_mean']:5.1f}% med {m['cur_median']:5.1f}% p90 {m['cur_p90']:5.1f}% | kept mean "
+                f"{m['cur_kept_mean']:5.1f}% p90 {m['cur_kept_p90']:5.1f}%")
+    return f"rms {m['rms_db']:.3f} dB p95 {m['p95_db']:.2f} dB kept rms {m['rms_kept_db']:.3f} dB"
 
 
 def print_summary(res: dict, eval_splits=("test", "ood")) -> None:
@@ -805,7 +851,7 @@ def print_summary(res: dict, eval_splits=("test", "ood")) -> None:
     print(f"\n=== routing [{g}]  blocks: {res['n_blocks']}")
     for fam, fr in res["families"].items():
         key = FAMILIES[fam]["metrics"][0]
-        print(f"--- target family: {fam}  target {fr['target']}  head {fr['head_selected']} (recal {fr['head_recal']})")
+        print(f"--- target family: {fam}  head {fr['head_selected']} (recal {fr['head_recal']})")
         for s, r in fr["splits"].items():
             if "curves" not in r:
                 continue
@@ -813,16 +859,55 @@ def print_summary(res: dict, eval_splits=("test", "ood")) -> None:
                 f" | sigma rms {r['base']['rms_db']:.3f} dB" if fam == "current" else ""))
             fx = [c["target_frac"] for c in r["curves"]["oracle"]]
             i10, i20 = fx.index(0.1), fx.index(0.2)
-            print(f"   {'signal':20s} spearman  minCost  {key}@10%  {key}@20%")
+            tn = list(r["min_route"])
+            print(f"   {'signal':16s} spearman {key}@10% {key}@20%  | routed cost fraction (block fraction) to reach: "
+                  + "; ".join(tn))
             for k in r["curves"]:
                 c = r["curves"][k]
-                print(f"   {k:20s} {r['spearman'].get(k, float('nan')):8.3f} {r['min_cost_frac'][k]:8.3f} "
-                      f"{c[i10][key]:9.3f} {c[i20][key]:9.3f}")
-        print("   threshold policy (tau from val) -> cost fraction / metrics:")
+                mr = "  ".join(f"{r['min_route'][t][k]['cost_frac']:.3f} ({r['min_route'][t][k]['block_frac']:.3f})"
+                               for t in tn)
+                print(f"   {k:16s} {r['spearman'].get(k, float('nan')):8.3f} {c[i10][key]:9.3f} {c[i20][key]:9.3f}  | {mr}")
+        print(f"   threshold policy (tau from val for {fr['policy_target']}) -> cost fraction / metrics:")
         for k, p in fr["threshold_policy"].items():
             cells = "  ".join(f"{s}: cost {p[s]['cost_frac']:.3f} {_fmt_metrics(p[s], fam)}"
                               for s in ["val", *eval_splits] if s in p)
-            print(f"   {k:20s} tau {p['tau']:.3g}  {cells}")
+            print(f"   {k:16s} tau {p['tau']:.3g}  {cells}")
+
+
+def plot_curves(res: dict, path: str, splits=("test", "ood"), signals: Optional[Sequence[str]] = None) -> None:
+    """Selective-prediction curves (remaining error vs routed solver-cost fraction) of one run_routing result:
+    one row per target family (current first), one column per split."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fams = list(res["families"])
+    fig, axes = plt.subplots(len(fams), len(splits), figsize=(5.2 * len(splits), 3.6 * len(fams)), squeeze=False)
+    style = {"oracle": dict(color="#222222", ls="--"), "random": dict(color="#999999", ls=":")}
+    for r_, fam in enumerate(fams):
+        key = FAMILIES[fam]["metrics"][0]
+        for c_, sp in enumerate(splits):
+            ax = axes[r_, c_]
+            cur = res["families"][fam]["splits"][sp]["curves"]
+            names = ["oracle", "random"] + [k for k in (signals or cur) if k in cur and k not in ("oracle", "random")]
+            for k in names:
+                x = [p["cost_frac"] for p in cur[k]]
+                y = [p[key] for p in cur[k]]
+                ax.plot(x, y, label=k, lw=1.6, **style.get(k, {}))
+            t = res["families"][fam]["policy_target"].get(key)
+            if t is not None:
+                ax.axhline(t, color="#c0392b", lw=0.8)
+            ax.set_xlabel("routed fraction of solver cost")
+            ax.set_ylabel({"cur_mean": "current rel. L2 error, mean (%)", "rms_db": "sigma RMS error (dB)"}[key])
+            ax.set_title(f"{sp}: {fam}")
+            ax.grid(alpha=0.3)
+            ax.set_xlim(0, 1)
+            ax.set_ylim(bottom=0)
+        axes[r_, -1].legend(fontsize=7, loc="upper right")
+    g = res["granularity"] + (f" {res['block_deg']:g} deg blocks" if res["granularity"] == "block" else " (design x freq)")
+    fig.suptitle(f"Routing to the solver by predicted error - {g}", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
 
 
 def main(argv=None):
@@ -845,13 +930,14 @@ def main(argv=None):
     b.add_argument("--granularity", nargs="+", default=["item", "block"])
     b.add_argument("--block-deg", nargs="+", type=float, default=[10.0, 20.0])
     b.add_argument("--eval-splits", nargs="+", default=["test", "ood"])
-    b.add_argument("--target-cur-mean", type=float, default=20.0, help="current target: mean rel-L2 error <= this %%")
-    b.add_argument("--target-cur-p95", type=float, default=None, help="optional: and p95 rel-L2 error <= this %%")
-    b.add_argument("--target-rms", type=float, default=1.0, help="sigma target: RMS dB <= this")
-    b.add_argument("--target-p95", type=float, default=3.0, help="sigma target: p95 |dB error| <= this")
+    b.add_argument("--target", nargs="+", default=None, metavar="FAMILY:NAME:METRIC=MAX[,METRIC=MAX]",
+                   help="named target sets, e.g. current:kept10:cur_kept_mean=10 sigma:1dB:rms_db=1,p95_db=3 "
+                        "(the first set per family drives the threshold policy; default: DEFAULT_TARGETS)")
     b.add_argument("--setup-cost", action="store_true", help="add the measured per-(design,freq) setup seconds once per routed item")
     b.add_argument("--setup-frac", type=float, default=0.0, help="instead: setup = this fraction of an item's full solver cost")
     b.add_argument("--mlp-steps", type=int, default=1500, help="Adam steps of the MLP error heads (0: ridge heads only)")
+    b.add_argument("--plot-dir", default=None, help="write selective-prediction curve PNGs here")
+    b.add_argument("--plot-signals", nargs="*", default=None, help="signals drawn besides oracle/random (default all)")
     b.add_argument("--out", default=None)
     args = ap.parse_args(argv)
     if args.cmd == "predict":
@@ -866,16 +952,17 @@ def main(argv=None):
     torch.set_num_threads(1)
     P = load_preds(args.preds)
     groups = parse_groups(args.ensemble)
-    cur = {"cur_mean": args.target_cur_mean}
-    if args.target_cur_p95 is not None:
-        cur["cur_p95"] = args.target_cur_p95
-    targets = {"current": cur, "sigma": {"rms_db": args.target_rms, "p95_db": args.target_p95}}
+    targets = parse_targets(args.target) if args.target else None
     heads = default_heads(args.mlp_steps) if args.mlp_steps > 0 else default_heads()[:4]
     out = []
     for g in args.granularity:
         for bd in (args.block_deg if g == "block" else [0.0]):
             out.append(run_routing(P, args.primary, groups, g, bd, args.eval_splits, targets=targets,
                                    setup_cost=True if args.setup_cost else args.setup_frac, heads=heads))
+            if args.plot_dir:
+                os.makedirs(args.plot_dir, exist_ok=True)
+                tag = g if g == "item" else f"block{bd:g}"
+                plot_curves(out[-1], os.path.join(args.plot_dir, f"routing_{tag}.png"), args.eval_splits, args.plot_signals)
     if args.out:
         with open(args.out, "w") as f:
             json.dump(out, f, indent=1, default=float)

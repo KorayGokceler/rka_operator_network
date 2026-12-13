@@ -108,6 +108,8 @@ def test_curves_oracle_beats_signal_beats_random():
     bs = routing.BlockSet(v, "a", "block", 20.0)
     sig = routing.block_signal(bs, routing.spread_signal(v, ["a", "b", "c"]))
     assert routing.spearman(sig, bs.rms) > 0.5
+    m = bs.remaining(np.arange(len(bs)) % 2 == 0)
+    assert m["rms_kept_db"] > m["rms_db"] and m["cur_kept_mean"] > m["cur_mean"]
     fr = [0.0, 0.2, 0.5, 1.0]
     oc = routing.selective_curve(bs, routing.oracle_order(bs), fr)
     sc = routing.selective_curve(bs, routing.order_by_score(bs, sig), fr)
@@ -138,7 +140,8 @@ def test_current_blocks_and_remaining():
 
 def test_error_head_and_threshold_policy():
     P = synthetic_preds()
-    tg = {"current": {"cur_mean": 12.0}, "sigma": {"rms_db": 1.5, "p95_db": 4.0}}
+    tg = {"current": {"m12": {"cur_mean": 12.0}, "k8": {"cur_kept_mean": 8.0, "cur_kept_p90": 14.0}},
+          "sigma": {"s": {"rms_db": 1.5, "p95_db": 4.0}}}
     out = routing.run_routing(P, ["a"], {"ens": ["a", "b", "c"]}, "block", 20.0, eval_splits=("test",), targets=tg,
                               verbose=False, heads=[dict(kind="ridge", alpha=1.0), dict(kind="mlp", hidden=8, steps=100)])
     assert list(out["families"]) == ["current", "sigma"]
@@ -146,10 +149,15 @@ def test_error_head_and_threshold_policy():
         fr = out["families"][fam]
         t = fr["splits"]["test"]
         assert t["spearman"]["head"] > 0.4 and t["spearman"][sig] > 0.4, (fam, t["spearman"])
-        assert t["min_cost_frac"]["oracle"] <= t["min_cost_frac"]["head"] <= 1.0
+        first = next(iter(tg[fam]))
+        assert t["min_route"][first]["oracle"]["cost_frac"] <= t["min_route"][first]["head"]["cost_frac"] <= 1.0
         p = fr["threshold_policy"]["head_cal"]
-        assert routing.meets(p["val"], tg[fam])          # tau is calibrated to meet the target on val
+        assert routing.meets(p["val"], tg[fam][first])   # tau is calibrated to meet the target on val
         assert 0 < p["test"]["cost_frac"] < 1
+    k8 = out["families"]["current"]["splits"]["test"]["min_route"]["k8"]
+    for sig in ("oracle", "head"):
+        assert routing.meets(k8[sig], tg["current"]["k8"]) or k8[sig]["block_frac"] == 1.0
+    assert k8["oracle"]["block_frac"] <= k8["random"]["block_frac"]
     json.dumps(out, default=float)
 
 
@@ -168,9 +176,11 @@ def test_cli_evaluate(tmp_path):
     out = tmp_path / "r.json"
     res = routing.main(["evaluate", "--preds", str(pz), "--primary", "a", "--ensemble", "ens=a,b,c", "seed=b,c",
                         "--granularity", "item", "block", "--block-deg", "20", "--eval-splits", "test",
-                        "--target-rms", "1.5", "--target-p95", "4", "--target-cur-mean", "12", "--mlp-steps", "0", "--out", str(out)])
+                        "--target", "current:m12:cur_mean=12", "sigma:s:rms_db=1.5,p95_db=4", "--mlp-steps", "0", "--out", str(out),
+                        "--plot-dir", str(tmp_path / "png")])
     assert [r["granularity"] for r in res] == ["item", "block"]
     js = json.load(open(out))
     sp = js[1]["families"]["sigma"]["splits"]["test"]["spearman"]
     assert "dev_ens" in sp and "std_seed" in sp and "cdev_ens" in sp
     assert "cur_mean" in js[0]["families"]["current"]["splits"]["test"]["base"]
+    assert (tmp_path / "png" / "routing_block20.png").stat().st_size > 1000
