@@ -43,6 +43,23 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
 | `RKA_MOCK_SPEED` | `1` | mock solver speed factor (`0` = no delays; 1 ≈ 0.004 s per iteration) |
 | `RKA_MOCK_FAIL` | – | `mesh` or `solve`: make the mock solver fail |
 
+## Viewing dataset designs (TRUBA shards) in the UI
+
+`backend/import_shard.py` turns designs of a surrogate dataset (`docs/contracts/surrogate_dataset.md`) into completed
+jobs: RCS, surface currents (the excitations with stored RWG coefficients) and iteration counts appear on the Results
+page like those of a job run in the UI. With `--model` a trained surrogate's prediction of the same design is added as
+a second job, for a side-by-side comparison.
+
+```bash
+python -m backend.import_shard "drive_shards/*.h5" --list                         # designs, splits, frequencies
+python -m backend.import_shard "drive_shards/*.h5" --designs d000012 --freqs 0 8   # one job per frequency
+python -m backend.import_shard "drive_shards/*.h5" --split test --limit 3 --freqs 8
+python -m backend.import_shard "drive_shards/*.h5" --designs d000012 --freqs 8 --model sweeps/arch_v1/anchor_Tall/s0
+```
+
+Restart the backend afterwards (the store is read at start-up). Frequencies whose coefficients were dropped by
+`datagen export` have no surface current tab content (the RCS is always there).
+
 ## Architecture
 
 ```
