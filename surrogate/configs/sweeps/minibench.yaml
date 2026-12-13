@@ -50,3 +50,9 @@ variants:
   anchor_T256_coef16: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, data.max_coef_exc: 16}
   # --- training length (anchor_T256_long: 12000 steps beat every architecture change)
   anchor_T256_xlong: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, train.max_steps: 24000}
+  # --- surface-current target (relative L2 <= 10 %): the token floor of T = 256 alone is ~19 % (3 GHz), T = 1024 ~4 %
+  #     -> enough tokens + coefficient-heavy supervision + long training
+  anchor_T1024_cur: {model.backbone: anchor, data.token_budget: 1024, model.n_anchors: 256, train.max_steps: 12000,
+                     data.max_coef_exc: 8, loss.coef: 3.0}
+  anchor_Tall_cur: {model.backbone: anchor, data.token_budget: null, model.n_anchors: 256, train.max_steps: 12000,
+                    data.max_coef_exc: 8, loss.coef: 3.0}
