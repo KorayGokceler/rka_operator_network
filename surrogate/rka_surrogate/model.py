@@ -5,8 +5,12 @@ sparse interpolation to all RWGs -> exact phase -> far-field integral -> sigma.
       tokens (T <= budget, subset of the N solver RWGs): static features only, mass weight = area
       trunk   : multi-scale RFF(x/L, x/lambda) + MLP encoder + n_blocks x [mass-aware linear attention + FFN
                 (global)  ->  local message passing (token graph)], every block FiLM-conditioned on kL
+                (model.backbone selects the global mixer: galerkin = this linear attention, transolver = slice
+                 physics attention, anchor = AB-UPT anchor attention with 3-D RoPE; see backbones.py)
       head    : per excitation, FiLM(khat_i, e, pol, kL) on the trunk embedding + local incidence features
                 (n.khat, tangential e, tangential khat, PO envelope 2 n x H_inc / eta0-normalised, lit flag)
+                [-> head_mix_layers x slice attention over the tokens of the SAME excitation (excitation-dependent
+                 global coupling, e.g. lit region -> shadow region)]
                 -> tangential envelope correction  dJ~ (2 complex components in the token's local frame)
       J~_tok  = J~_PO (optional, `po_residual`) + dJ~            [non-dimensional: eta0 J~ / |E0|, PO amplitude 2]
       I~_n    = nu_n . sum_j w_nj J~_tok(idx_nj)                  (fixed sparse interpolation, interp.py)
@@ -31,6 +35,7 @@ from .farfield import DEFAULT_ELEMENTS, far_field_from_radiation, radiation_vect
 from .layers import (FiLM, FrequencyEmbedding, LocalMessagePassing, MassAwareBlock, MLPEncoder, MultiScaleRFF,
                      mass_weights)
 from .physics import incident_vectors, po_envelope
+from .backbones import BACKBONES, MixerBlock, SliceAttention, anchor_context, make_mixer
 from .features import FEATURE_NAMES
 from .rwg import RWG_KEYS, rwg_quadrature
 
@@ -40,6 +45,10 @@ DEFAULT_MODEL = dict(
     head_dim=128, head_layers=2, cond_dim=64,
     exc_chunk=16, fine_chunk=None, grad_checkpoint=False,
     po_residual=True, phase_extraction=True, rule_points=6,
+    # token mixer of the trunk (backbones.py, docs/SURROGATE_RESEARCH.md): galerkin | transolver | anchor
+    backbone="galerkin", local_mp=True, n_slices=32, adaptive_temp=True, n_anchors=256, rope=True,
+    # excitation-dependent global mixing in the head (0 = purely local head): slice-attention layers per excitation
+    head_mix_layers=0, head_mix_slices=16, head_mix_heads=4,
 )
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 
@@ -76,8 +85,14 @@ class RcsOperator(nn.Module):
         in_dim = sum(m.out_dim for m in self.rffs) + self.n_feat
         self.encoder = MLPEncoder(in_dim, D)
         self.freq = FrequencyEmbedding(D)
-        self.blocks = nn.ModuleList([MassAwareBlock(D, c["n_heads"], c["dropout"]) for _ in range(c["n_blocks"])])
-        self.mps = nn.ModuleList([LocalMessagePassing(D, c["dropout"]) for _ in range(c["n_blocks"])])
+        if c["backbone"] not in BACKBONES:
+            raise ValueError(f"unknown backbone {c['backbone']!r} (choices: {BACKBONES})")
+        if c["backbone"] == "galerkin":
+            self.blocks = nn.ModuleList([MassAwareBlock(D, c["n_heads"], c["dropout"]) for _ in range(c["n_blocks"])])
+        else:
+            self.blocks = nn.ModuleList([MixerBlock(D, make_mixer(c["backbone"], D, c["n_heads"], c["dropout"], c), c["dropout"])
+                                         for _ in range(c["n_blocks"])])
+        self.mps = nn.ModuleList([LocalMessagePassing(D, c["dropout"]) for _ in range(c["n_blocks"])]) if c["local_mp"] else None
         self.films = nn.ModuleList([nn.ModuleList([FiLM(D, D) for _ in range(3)]) for _ in range(c["n_blocks"])])
         self.norm = nn.LayerNorm(D)
         # excitation head
@@ -86,6 +101,11 @@ class RcsOperator(nn.Module):
         self.exc_film = FiLM(cd, D)
         H = c["head_dim"]
         layers, d = [], D + 11
+        if c["head_mix_layers"] > 0:            # z (+ incidence features) -> H, then global mixing per excitation
+            self.head_in = nn.Linear(d, H)
+            self.head_mix = nn.ModuleList([MixerBlock(H, SliceAttention(H, c["head_mix_heads"], c["head_mix_slices"], c["dropout"]),
+                                                      c["dropout"], ffn_mult=2) for _ in range(c["head_mix_layers"])])
+            d = H
         for _ in range(c["head_layers"]):
             layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
             d = H
@@ -125,16 +145,25 @@ class RcsOperator(nn.Module):
         cond = self.freq(kL)
         w = mass_weights(batch["tok_w"], mask)
         ckpt = self.cfg["grad_checkpoint"] and self.training and torch.is_grad_enabled()
-        for blk, mp, fl in zip(self.blocks, self.mps, self.films):
+        if self.cfg["backbone"] == "galerkin":
+            ctx = w
+        else:
+            ctx = dict(w=w, x=x)
+            if self.cfg["backbone"] == "anchor":
+                ctx.update(anchor_context(x, w, mask, int(self.cfg["n_anchors"])))
+        mps = self.mps if self.mps is not None else [None] * len(self.blocks)
+        for blk, mp, fl in zip(self.blocks, mps, self.films):
             film = [tuple(t[:, None, :] for t in fl[i](cond)) for i in range(3)]
             if ckpt:
-                h = checkpoint(blk.attn_part, h, mask, w, film[:2], use_reentrant=False)
+                h = checkpoint(blk.attn_part, h, mask, ctx, film[:2], use_reentrant=False)
                 h = checkpoint(blk.ffn_part, h, mask, film[:2], use_reentrant=False)
-                h = checkpoint(mp, h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2],
-                               use_reentrant=False)
+                if mp is not None:
+                    h = checkpoint(mp, h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2],
+                                   use_reentrant=False)
             else:
-                h = blk(h, mask, w, film[:2])
-                h = mp(h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2])
+                h = blk(h, mask, ctx, film[:2])
+                if mp is not None:
+                    h = mp(h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2])
         return self.norm(h) * mask.unsqueeze(-1).to(h.dtype)
 
     # ------------------------------------------------------------------------------------------ head
@@ -157,7 +186,16 @@ class RcsOperator(nn.Module):
         cond = self.exc_cond(torch.cat([khat, e, onehot, kL_emb[:, None, :].expand(-1, khat.shape[1], -1)], dim=-1))
         g, b = self.exc_film(cond)                                              # (B,E,D)
         z = h[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
-        out = self.head_out(self.head(torch.cat([z, lf], dim=-1)))              # (B,E,T,4)
+        y = torch.cat([z, lf], dim=-1)
+        if c["head_mix_layers"] > 0:
+            B_, E_, T_ = y.shape[:3]
+            y = self.head_in(y).reshape(B_ * E_, T_, -1)
+            m_ = batch["tok_mask"][:, None].expand(B_, E_, T_).reshape(B_ * E_, T_)
+            hctx = dict(w=mass_weights(batch["tok_w"], batch["tok_mask"])[:, None].expand(B_, E_, T_).reshape(B_ * E_, T_))
+            for blk in self.head_mix:
+                y = blk(y, m_, hctx)
+            y = y.reshape(B_, E_, T_, -1)
+        out = self.head_out(self.head(y))                                       # (B,E,T,4)
         a_re = out[..., 0:2]
         a_im = out[..., 2:4]
         if c["po_residual"]:

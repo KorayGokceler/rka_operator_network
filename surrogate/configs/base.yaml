@@ -40,6 +40,15 @@ model:
   po_residual: true              # J~ = J~_PO + network correction
   phase_extraction: true         # I_n = exp(-j k khat.c_n) I~_n
   rule_points: 6                 # triangle rule of the far-field integral (6 == rka_solve; 3 is faster at huge N)
+  backbone: galerkin             # trunk mixer: galerkin | transolver | anchor   (docs/SURROGATE_RESEARCH.md)
+  local_mp: true                 # local message passing after every global block
+  n_slices: 32                   # transolver: physical-state slices per head
+  adaptive_temp: true            # transolver: Transolver++ per-token slice temperature
+  n_anchors: 256                 # anchor: farthest-point anchor tokens (>= tokens -> full softmax attention)
+  rope: true                     # anchor: 3-D rotary position encoding (scores depend on x_i - x_j)
+  head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
+  head_mix_slices: 16
+  head_mix_heads: 4
 
 loss:
   sigma: 1.0

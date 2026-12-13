@@ -270,7 +270,9 @@ class RcsDataset(torch.utils.data.Dataset):
         if dc is None:
             dc = build_design_cache(verts, tri, rwg, self.cfg)
             if cd:
-                np.savez(p, **{k: getattr(dc, k) for k in _CACHE_KEYS})
+                tmp = f"{p[:-4]}.{os.getpid()}.tmp.npz"       # atomic: parallel jobs may share the cache dir
+                np.savez(tmp, **{k: getattr(dc, k) for k in _CACHE_KEYS})
+                os.replace(tmp, p)
         self._caches[d] = dc
         return dc
 

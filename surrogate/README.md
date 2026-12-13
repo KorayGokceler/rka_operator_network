@@ -30,6 +30,9 @@ sabit/fiziksel katman (öğrenilmez):
    F   = −(jkη₀/4π)(I − r̂r̂) Σ_n I_n Σ_q wf_nq exp(+jk r̂·r_q),   σ = 4π|F_p|²
 ```
 
+**Mimari seçenekleri** (`model.backbone`: `galerkin` | `transolver` | `anchor`, `model.head_mix_layers`) ve bunları
+karşılaştıran tarama aracı (`python -m rka_surrogate.sweep`): `docs/SURROGATE_RESEARCH.md`.
+
 Modül haritası: `rwg.py` (topoloji + kuadratür, C++ ile aynı sıra/kural) · `farfield.py` (parçalı, checkpoint'li uzak alan) ·
 `physics.py` (gelen alan, PO, faz çıkarımı) · `features.py` · `interp.py` (token seçimi + enterpolasyon) · `layers.py` ·
 `model.py` (`RcsOperator`) · `data.py` · `losses.py` · `metrics.py` · `train.py` · `inference.py` ·

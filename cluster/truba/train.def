@@ -1,0 +1,19 @@
+# Apptainer image for surrogate TRAINING on the TRUBA GPU partitions (the datagen image rka.def has no torch).
+# torch + CUDA come from the official PyTorch image; the rka_surrogate code itself is NOT copied in: the jobs put the
+# repo checkout on PYTHONPATH, so `git pull` is enough after code changes (no rebuild).
+#   bash cluster/truba/setup_train_env.sh          # builds ~/containers/rka_train.sif on a debug node
+Bootstrap: docker
+From: pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+
+%post
+    python -m pip install --no-cache-dir "pytorch-lightning>=2.2,<2.6" h5py scipy pyyaml tensorboard pytest
+
+%environment
+    export PYTHONNOUSERSITE=1
+    export MPLCONFIGDIR=/tmp/mplconfig
+
+%test
+    python -c "import torch, pytorch_lightning, h5py, scipy, yaml; print('torch', torch.__version__, 'cuda build', torch.version.cuda)"
+
+%labels
+    Purpose TRUBA surrogate training (rka_surrogate, neural operators)

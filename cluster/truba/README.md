@@ -13,3 +13,5 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
 | `manifests/` | committed design manifests (`large_v1.json`, `pilot_v1.json`) |
+| `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
+| `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
