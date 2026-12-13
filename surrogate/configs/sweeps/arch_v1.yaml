@@ -36,3 +36,9 @@ variants:
   anchor_T8192: {model.backbone: anchor, model.n_anchors: 1024, data.token_budget: 8192, model.grad_checkpoint: true}
   anchor_Tall: {model.backbone: anchor, model.n_anchors: 1024, data.token_budget: null, model.grad_checkpoint: true,
                 model.exc_chunk: 8}
+  # --- learned cross-attention decoder (GNOT / AB-UPT style; model.decoder: xattn): every RWG attends to its 8 nearest
+  #     tokens, PO and a per-excitation correction are evaluated at every RWG -> no interpolation floor at T = 2048
+  anchor_xattn: {model.backbone: anchor, model.n_anchors: 512, model.decoder: xattn, data.interp_k: 8,
+                 model.grad_checkpoint: true}
+  galerkin_xattn: {model.decoder: xattn, data.interp_k: 8, model.grad_checkpoint: true}
+  po_fine: {train.max_steps: 0, model.decoder: xattn}     # untrained xattn = PO on the full solver mesh

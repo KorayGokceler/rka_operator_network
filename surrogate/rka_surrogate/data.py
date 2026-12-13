@@ -30,6 +30,7 @@ DEFAULT_DATA = dict(
     shards="data/*.h5", splits=["train"], token_budget=None, token_method="auto", knn=8, interp_k=4, sharp_deg=30.0,
     n_exc_per_item=32, max_coef_exc=2, label_fraction=1.0, label_block=1, label_seed=0, mirror_augment=False,
     cache_dir=None, freq_indices=None, design_ids=None, batch_size=1, num_workers=0, preload=True,
+    fine_features=False,     # also ship the static features of EVERY RWG (rwg_feat, (N,F)): needed by model.decoder=xattn
 )
 
 
@@ -114,6 +115,7 @@ class DesignCache:
     interp_w: np.ndarray        # (N,k) f32
     symmetric: bool
     n_tokens: int
+    rwg_feat: Optional[np.ndarray] = None    # (N,F) f32 features of all RWGs (data.fine_features)
 
 
 def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
@@ -132,7 +134,8 @@ def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
         vertices=v64.astype(np.float32), triangles=np.asarray(triangles, dtype=np.int32), rwg=rwg, L=float(L),
         center=g["center"].astype(np.float32), tok_feat=feat[ids], tok_x=((g["mid"][ids] - g["center"]) / L).astype(np.float32),
         tok_n=g["n_avg"][ids].astype(np.float32), tok_w=(mass / mass.sum()).astype(np.float32), tok_spacing=float(spacing / L),
-        edge_index=edge, interp_idx=idx, interp_w=w, symmetric=mirror_symmetric(v64), n_tokens=int(ids.size))
+        edge_index=edge, interp_idx=idx, interp_w=w, symmetric=mirror_symmetric(v64), n_tokens=int(ids.size),
+        rwg_feat=feat if cfg.get("fine_features") else None)
 
 
 _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok_n", "tok_w", "tok_spacing", "edge_index",
@@ -264,14 +267,18 @@ class RcsDataset(torch.utils.data.Dataset):
         if cd:
             os.makedirs(cd, exist_ok=True)
             p = _cache_path(cd, des["path"], des["id"], self.cfg, int(tri.shape[0]))
+            fine = bool(self.cfg.get("fine_features"))
             if os.path.isfile(p):
                 z = np.load(p, allow_pickle=False)
-                dc = DesignCache(rwg=rwg, **{k: (z[k].item() if z[k].ndim == 0 else z[k]) for k in _CACHE_KEYS})
+                if not fine or "rwg_feat" in z.files:          # a cache without rwg_feat is rebuilt when they are needed
+                    dc = DesignCache(rwg=rwg, rwg_feat=z["rwg_feat"] if fine else None,
+                                     **{k: (z[k].item() if z[k].ndim == 0 else z[k]) for k in _CACHE_KEYS})
         if dc is None:
             dc = build_design_cache(verts, tri, rwg, self.cfg)
             if cd:
                 tmp = f"{p[:-4]}.{os.getpid()}.tmp.npz"       # atomic: parallel jobs may share the cache dir
-                np.savez(tmp, **{k: getattr(dc, k) for k in _CACHE_KEYS})
+                extra = {"rwg_feat": dc.rwg_feat} if dc.rwg_feat is not None else {}
+                np.savez(tmp, **{k: getattr(dc, k) for k in _CACHE_KEYS}, **extra)
                 os.replace(tmp, p)
         self._caches[d] = dc
         return dc
@@ -339,6 +346,8 @@ class RcsDataset(torch.utils.data.Dataset):
             exc_theta=theta[sel].astype(np.float32), exc_phi=phi[sel].astype(np.float32), exc_pol=pol[sel].astype(np.int64),
             exc_mask=emask, exc_id=sel, sigma=sigma[sel].astype(np.float32), F_re=F[sel].real.astype(np.float32),
             F_im=F[sel].imag.astype(np.float32), **{f"rwg_{k}": dc.rwg[k] for k in RWG_KEYS})
+        if dc.rwg_feat is not None:
+            out["rwg_feat"] = dc.rwg_feat
         if self.with_coeff and self.mode == "train":
             n = dc.rwg["tri_plus"].size
             cre = np.zeros((coef_pos.size, n), np.float32)
@@ -374,6 +383,8 @@ def collate(items: list[dict]) -> dict:
         F_re=pad("s", (K, 2), np.float32), F_im=pad("s", (K, 2), np.float32))
     for k in RWG_KEYS:
         b[f"rwg_{k}"] = pad(k, (N,), np.int32)
+    if "rwg_feat" in items[0]:
+        b["rwg_feat"] = pad("f", (N, items[0]["rwg_feat"].shape[1]), np.float32)
     edges = []
     scal = {k: np.zeros(B, np.float32) for k in ("L", "tok_spacing")}
     freq = np.zeros(B, np.float64)
@@ -388,6 +399,8 @@ def collate(items: list[dict]) -> dict:
             b[k][i, :t] = it[k]
         b["tok_mask"][i, :t] = True
         b["interp_idx"][i, :n], b["interp_w"][i, :n] = it["interp_idx"], it["interp_w"]
+        if "rwg_feat" in b:
+            b["rwg_feat"][i, :n] = it["rwg_feat"]
         for k in ("exc_theta", "exc_phi", "exc_pol", "exc_mask", "exc_id", "sigma", "F_re", "F_im"):
             b[k][i, :kx] = it[k]
         if kx < K:      # padded excitations: copy a valid direction so the physics stays finite

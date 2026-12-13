@@ -21,6 +21,7 @@ data:
   mirror_augment: false          # xz-mirror (phi -> -phi) augmentation for mirror-symmetric designs
   cache_dir: null                # npz cache of the per-design features (speeds up restarts on Colab)
   batch_size: 2
+  fine_features: false          # ship the features of every RWG (needed by model.decoder: xattn; set automatically)
   group_by_freq: false           # true: every training batch holds designs at one frequency (needed by loss.rank)
   num_workers: 0
 
@@ -50,6 +51,14 @@ model:
   head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
   head_mix_slices: 16
   head_mix_heads: 4
+  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/SURROGATE_RESEARCH.md)
+  enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
+  decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
+                                 #   PO + per-excitation correction at every RWG; sets data.fine_features automatically)
+  dec_dim: 64                    # xattn: per-RWG embedding width
+  dec_heads: 4
+  dec_head_dim: 64               # xattn: hidden width of the per-excitation MLP at every RWG
+  dec_chunk: 4096                # xattn: RWGs per cross-attention chunk (memory)
 
 loss:
   sigma: 1.0

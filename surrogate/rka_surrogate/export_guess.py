@@ -58,6 +58,8 @@ def _batch_for(model_cfg: dict, data_cfg: dict, vertices, triangles, rwg, freq_h
                 exc_mask=np.ones(len(theta), bool), exc_id=np.arange(len(theta)), sigma=np.zeros((len(theta), 2), np.float32),
                 F_re=np.zeros((len(theta), 2), np.float32), F_im=np.zeros((len(theta), 2), np.float32),
                 **{f"rwg_{k}": rwg[k] for k in RWG_KEYS})
+    if dc.rwg_feat is not None:
+        item["rwg_feat"] = dc.rwg_feat
     return collate([item])
 
 

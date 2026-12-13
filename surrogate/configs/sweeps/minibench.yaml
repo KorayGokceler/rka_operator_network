@@ -32,3 +32,5 @@ variants:
   anchor_headmix: {model.backbone: anchor, model.head_mix_layers: 2}
   anchor_norope: {model.backbone: anchor, model.rope: false}
   anchor_nomp: {model.backbone: anchor, model.local_mp: false}
+  anchor_xattn: {model.backbone: anchor, model.decoder: xattn, data.interp_k: 8}
+  po_fine: {train.max_steps: 0, model.decoder: xattn}

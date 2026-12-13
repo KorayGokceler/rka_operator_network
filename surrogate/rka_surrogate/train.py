@@ -20,7 +20,7 @@ from pytorch_lightning.callbacks import EarlyStopping, LearningRateMonitor, Mode
 from pytorch_lightning.loggers import TensorBoardLogger
 from torch.utils.data import DataLoader
 
-from .config import ConfigDict, load_config, parse_overrides, to_plain
+from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
 from .losses import compute_loss
 from .metrics import sigma_metrics
@@ -210,7 +210,7 @@ class FreqGroupedBatchSampler(torch.utils.data.Sampler):
 
 
 def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=()) -> str:
-    cfg = to_plain(cfg)
+    cfg = resolve_derived(to_plain(cfg))
     pl.seed_everything(seed, workers=True)
     tc, dc = cfg["train"], cfg["data"]
     train_ds, val_ds = build_datasets(cfg, seed)

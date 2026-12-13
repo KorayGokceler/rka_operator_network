@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import load_config, parse_overrides, to_plain
+from .config import load_config, parse_overrides, resolve_derived, to_plain
 
 METRIC_KEYS = ("rms_db", "rms_db_all", "sector_err_db", "spearman")
 
@@ -67,7 +67,7 @@ def save_untrained(cfg: dict, seed: int, run_dir: str) -> str:
     import torch
     from .model import RcsOperator
     torch.manual_seed(seed)
-    plain = to_plain(cfg)
+    plain = resolve_derived(to_plain(cfg))
     model = RcsOperator(**plain["model"])
     path = os.path.join(run_dir, "last.ckpt")
     torch.save({"hyper_parameters": {"cfg": plain}, "state_dict": {f"model.{k}": v for k, v in model.state_dict().items()}}, path)

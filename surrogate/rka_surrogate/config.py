@@ -57,5 +57,12 @@ def load_config(path=None, overrides=None) -> ConfigDict:
     return ConfigDict(cfg)
 
 
+def resolve_derived(cfg: dict) -> dict:
+    """Settings implied by others (in place, returns cfg): model.decoder=xattn needs data.fine_features."""
+    if (cfg.get("model") or {}).get("decoder", "interp") == "xattn":
+        cfg.setdefault("data", {})["fine_features"] = True
+    return cfg
+
+
 def to_plain(cfg) -> dict:
     return deepcopy({k: (to_plain(v) if isinstance(v, dict) else v) for k, v in dict(cfg).items()})
