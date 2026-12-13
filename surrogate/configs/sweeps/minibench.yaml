@@ -45,3 +45,6 @@ variants:
   anchor_T256_long: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, train.max_steps: 12000}
   anchor_T256_big: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, model.dim: 192,
                     model.head_dim: 192, model.n_blocks: 4}
+  # --- coefficient supervision: 2 of 16 excitations per item carry RWG-coefficient labels by default
+  anchor_T256_coef8: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, data.max_coef_exc: 8}
+  anchor_T256_coef16: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, data.max_coef_exc: 16}
