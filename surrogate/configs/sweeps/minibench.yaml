@@ -40,3 +40,8 @@ variants:
   po_fine: {train.max_steps: 0, model.decoder: xattn}   # untrained xattn = PO on the full mesh (po = interpolated PO)
   anchor_xattn_T256: {model.backbone: anchor, model.decoder: xattn, data.interp_k: 8, data.token_budget: 256,
                       model.n_anchors: 128}
+  # --- what limits the ~1.6 dB plateau? (T=256 base; anchor_Tall also had 256 anchors)
+  anchor_T256_A256: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 256}   # anchors, not tokens?
+  anchor_T256_long: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, train.max_steps: 12000}
+  anchor_T256_big: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, model.dim: 192,
+                    model.head_dim: 192, model.n_blocks: 4}
