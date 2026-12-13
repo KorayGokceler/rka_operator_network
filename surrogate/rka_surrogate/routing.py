@@ -749,12 +749,12 @@ def default_heads(mlp_steps: int = 1500) -> list[dict]:
         [dict(kind="mlp", hidden=h, weight_decay=wd, steps=mlp_steps) for h in (16, 32) for wd in (1e-3, 1e-1)]
 
 
-# Named target sets per family; the FIRST set of a family drives the threshold policy. 'kept' = averaged over the
+# Named target sets per family (a threshold policy is calibrated on val for each). 'kept' = averaged over the
 # blocks the model still answers (routed blocks excluded), otherwise routed blocks count with error 0.
 DEFAULT_TARGETS = {
     "current": {"kept_mean<=10%": {"cur_kept_mean": 10.0}, "kept_p90<=10%": {"cur_kept_p90": 10.0},
-                "kept_mean<=20%": {"cur_kept_mean": 20.0}, "mean<=10%": {"cur_mean": 10.0},
-                "mean<=20%": {"cur_mean": 20.0}},
+                "kept_mean<=25%": {"cur_kept_mean": 25.0}, "kept_mean<=30%": {"cur_kept_mean": 30.0},
+                "mean<=10%": {"cur_mean": 10.0}, "mean<=20%": {"cur_mean": 20.0}},
     "sigma": {"rms<=1dB,p95<=3dB": {"rms_db": 1.0, "p95_db": 3.0}, "kept_rms<=1dB": {"rms_kept_db": 1.0}},
 }
 
@@ -804,7 +804,7 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
         for s in splits:
             S[s]["head_cal"] = np.exp(a * np.log(np.maximum(S[s]["head"], 1e-3)) + b)
         tsets = targets[fam]
-        policy_target = next(iter(tsets.values()))
+        policy_target = next(iter(tsets.values()))        # drawn as the reference line of the plots
         fr = dict(head_selected=dict(kind=best.kind, alpha=best.alpha, hidden=best.hidden, wd=best.wd), heads=head_tab,
                   head_recal=dict(a=float(a), b=float(b)), targets=tsets, policy_target=policy_target, splits={})
         for s in splits:
@@ -827,12 +827,14 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
                 reps = [min_route_for_target(bs, rng.permutation(len(bs)), tg) for _ in range(10)]
                 r["min_route"][tn]["random"] = {k: float(np.mean([m[k] for m in reps])) for k in reps[0]}
             fr["splits"][s] = r
-        # threshold policy: tau on VAL, applied unchanged to the evaluation splits
-        pol = {}
-        for k in S[val_split]:
-            tau = calibrate_threshold(B[val_split], S[val_split][k], policy_target)
-            pol[k] = dict(tau=tau, **{s: threshold_policy(B[s], S[s][k], tau) for s in splits if s != train_split})
-        fr["threshold_policy"] = pol
+        # threshold policy per target set: tau on VAL, applied unchanged to the evaluation splits
+        fr["threshold_policy"] = {}
+        for tn, tg in tsets.items():
+            pol = {}
+            for k in S[val_split]:
+                tau = calibrate_threshold(B[val_split], S[val_split][k], tg)
+                pol[k] = dict(tau=tau, **{s: threshold_policy(B[s], S[s][k], tau) for s in splits if s != train_split})
+            fr["threshold_policy"][tn] = pol
         res["families"][fam] = fr
     if verbose:
         print_summary(res, eval_splits)
@@ -867,11 +869,15 @@ def print_summary(res: dict, eval_splits=("test", "ood")) -> None:
                 mr = "  ".join(f"{r['min_route'][t][k]['cost_frac']:.3f} ({r['min_route'][t][k]['block_frac']:.3f})"
                                for t in tn)
                 print(f"   {k:16s} {r['spearman'].get(k, float('nan')):8.3f} {c[i10][key]:9.3f} {c[i20][key]:9.3f}  | {mr}")
-        print(f"   threshold policy (tau from val for {fr['policy_target']}) -> cost fraction / metrics:")
-        for k, p in fr["threshold_policy"].items():
-            cells = "  ".join(f"{s}: cost {p[s]['cost_frac']:.3f} {_fmt_metrics(p[s], fam)}"
-                              for s in ["val", *eval_splits] if s in p)
-            print(f"   {k:16s} tau {p['tau']:.3g}  {cells}")
+        for tn, pols in fr["threshold_policy"].items():
+            print(f"   threshold policy, tau from val for {tn} {fr['targets'][tn]} -> routed cost fraction / metrics:")
+            for k in ("head_cal", "head", *[x for x in pols if x not in ("head", "head_cal")][:3]):
+                if k not in pols:
+                    continue
+                p = pols[k]
+                cells = "  ".join(f"{s}: cost {p[s]['cost_frac']:.3f} {_fmt_metrics(p[s], fam)}"
+                                  for s in ["val", *eval_splits] if s in p)
+                print(f"     {k:14s} tau {p['tau']:.3g}  {cells}")
 
 
 def plot_curves(res: dict, path: str, splits=("test", "ood"), signals: Optional[Sequence[str]] = None) -> None:
@@ -880,11 +886,15 @@ def plot_curves(res: dict, path: str, splits=("test", "ood"), signals: Optional[
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fams = list(res["families"])
-    fig, axes = plt.subplots(len(fams), len(splits), figsize=(5.2 * len(splits), 3.6 * len(fams)), squeeze=False)
+    rows = [(f, k) for f in res["families"] for k in
+            (("cur_mean", "cur_kept_mean") if f == "current" else ("rms_db",))]
+    ylab = {"cur_mean": "current rel. L2 err, mean over all (%)\n(routed = 0)",
+            "cur_kept_mean": "current rel. L2 err, mean over\nmodel-answered blocks (%)",
+            "rms_db": "sigma RMS error (dB)\n(routed = 0)"}
+    lines = {"cur_mean": (10.0, 20.0), "cur_kept_mean": (10.0,), "rms_db": (1.0,)}
+    fig, axes = plt.subplots(len(rows), len(splits), figsize=(5.2 * len(splits), 3.4 * len(rows)), squeeze=False)
     style = {"oracle": dict(color="#222222", ls="--"), "random": dict(color="#999999", ls=":")}
-    for r_, fam in enumerate(fams):
-        key = FAMILIES[fam]["metrics"][0]
+    for r_, (fam, key) in enumerate(rows):
         for c_, sp in enumerate(splits):
             ax = axes[r_, c_]
             cur = res["families"][fam]["splits"][sp]["curves"]
@@ -893,12 +903,11 @@ def plot_curves(res: dict, path: str, splits=("test", "ood"), signals: Optional[
                 x = [p["cost_frac"] for p in cur[k]]
                 y = [p[key] for p in cur[k]]
                 ax.plot(x, y, label=k, lw=1.6, **style.get(k, {}))
-            t = res["families"][fam]["policy_target"].get(key)
-            if t is not None:
+            for t in lines[key]:
                 ax.axhline(t, color="#c0392b", lw=0.8)
             ax.set_xlabel("routed fraction of solver cost")
-            ax.set_ylabel({"cur_mean": "current rel. L2 error, mean (%)", "rms_db": "sigma RMS error (dB)"}[key])
-            ax.set_title(f"{sp}: {fam}")
+            ax.set_ylabel(ylab[key], fontsize=8)
+            ax.set_title(f"{sp}: route by {fam} error", fontsize=9)
             ax.grid(alpha=0.3)
             ax.set_xlim(0, 1)
             ax.set_ylim(bottom=0)

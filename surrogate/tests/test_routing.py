@@ -151,7 +151,7 @@ def test_error_head_and_threshold_policy():
         assert t["spearman"]["head"] > 0.4 and t["spearman"][sig] > 0.4, (fam, t["spearman"])
         first = next(iter(tg[fam]))
         assert t["min_route"][first]["oracle"]["cost_frac"] <= t["min_route"][first]["head"]["cost_frac"] <= 1.0
-        p = fr["threshold_policy"]["head_cal"]
+        p = fr["threshold_policy"][first]["head_cal"]
         assert routing.meets(p["val"], tg[fam][first])   # tau is calibrated to meet the target on val
         assert 0 < p["test"]["cost_frac"] < 1
     k8 = out["families"]["current"]["splits"]["test"]["min_route"]["k8"]
