@@ -21,6 +21,7 @@ data:
   mirror_augment: false          # xz-mirror (phi -> -phi) augmentation for mirror-symmetric designs
   cache_dir: null                # npz cache of the per-design features (speeds up restarts on Colab)
   batch_size: 2
+  group_by_freq: false           # true: every training batch holds designs at one frequency (needed by loss.rank)
   num_workers: 0
 
 model:

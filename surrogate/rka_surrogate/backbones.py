@@ -129,8 +129,8 @@ class SliceAttention(nn.Module):
         tau = self.tau0 + (self.ada(f) if self.ada is not None else 0.0)
         s = torch.softmax(self.slice(f) / tau.clamp(min=0.05), dim=-1)                      # [B,h,T,M]
         s = s * mask[:, None, :, None].to(s.dtype)
-        sw = s * w[:, None, :, None].to(s.dtype)
-        z = torch.einsum("bhtm,bhtd->bhmd", sw, v) / (sw.sum(2)[..., None] + 1e-6)          # [B,h,M,hd]
+        sw = s.float() * w[:, None, :, None].float()             # fp32: s*w ~ 1/(M T) underflows in fp16
+        z = (torch.einsum("bhtm,bhtd->bhmd", sw, v.float()) / (sw.sum(2)[..., None] + 1e-12)).to(v.dtype)   # [B,h,M,hd]
         q, k, vv = self.qkv(z).chunk(3, dim=-1)
         z = F.scaled_dot_product_attention(q, k, vv)
         o = torch.einsum("bhmd,bhtm->bhtd", z, s).transpose(1, 2).reshape(B, T, D)
@@ -210,6 +210,8 @@ def anchor_context(x: torch.Tensor, w: torch.Tensor, mask: torch.Tensor, n_ancho
     else:
         idx, valid = batched_fps(x, mask, n_anchors)
         mass = anchor_mass(x, w, mask, idx, valid)
+    valid = valid.clone()
+    valid[:, 0] |= ~valid.any(1)                                  # an item without tokens: no all -inf row (NaN)
     logw = torch.log(mass.clamp(min=1e-12)).masked_fill(~valid, float("-inf"))
     ar = torch.arange(B, device=x.device)[:, None]
     return dict(anchor_idx=idx, anchor_logw=logw, anchor_x=x[ar, idx], anchor_valid=valid)

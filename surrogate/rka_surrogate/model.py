@@ -57,6 +57,23 @@ DEFAULT_MODEL = dict(
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 
 
+def _enriched_chunk(mid, idx, w, nu, xt, Gt, Wr, Wi, kf):
+    """Extra plane waves of the enriched decoder for one RWG chunk: (re, im) (B,E,c) of
+    nu_n . sum_j w_nj sum_m J_mj exp(-j k g_mj . (c_n - x_j)). mid (B,c,3), idx (B,c,K), w (B,c,K,1), nu (B,c,1,3),
+    xt (B,T,3), Gt/Wr/Wi (B,T,E,M,3), kf (B,) wavenumber."""
+    B, c_, K_ = idx.shape
+    ar = torch.arange(B, device=idx.device)[:, None, None]
+    dx = mid[:, :, None, :] - xt[ar, idx]                                       # (B,c,K,3)
+    gs = Gt[ar, idx]                                                            # (B,c,K,E,M,3)
+    arg = -kf[:, None, None, None, None, None] * (dx[:, :, :, None, None, :] * gs).sum(-1, keepdim=True)
+    cs, sn = torch.cos(arg), torch.sin(arg)                                     # (B,c,K,E,M,1)
+    jr, ji = Wr[ar, idx], Wi[ar, idx]                                           # (B,c,K,E,M,3)
+    wk = w[..., None, None]                                                     # (B,c,K,1,1,1)
+    gr = ((jr * cs - ji * sn) * wk).sum((2, 4))                                 # (B,c,E,3)
+    gi = ((jr * sn + ji * cs) * wk).sum((2, 4))
+    return (gr * nu).sum(-1).permute(0, 2, 1), (gi * nu).sum(-1).permute(0, 2, 1)
+
+
 def tangent_frame(n: torch.Tensor):
     """Deterministic orthonormal tangent vectors (t1, t2) of unit normals n (..., 3); n x t1 = t2."""
     ax = torch.zeros_like(n)
@@ -236,11 +253,12 @@ class RcsOperator(nn.Module):
         idx_all, w_all = batch["interp_idx"], batch["interp_w"]
         phase = self.cfg["phase_extraction"]
 
+        ckpt_waves = self.cfg["grad_checkpoint"] and torch.is_grad_enabled()
         if G is not None:
             M = G[0].shape[3]
-            Gt, Wr, Wi = (t.float().permute(0, 2, 1, 3, 4).reshape(B, T, E * M * 3) for t in G)    # (B,T,E*M*3)
+            Gt, Wr, Wi = (t.float().permute(0, 2, 1, 3, 4) for t in G)          # (B,T,E,M,3)
             xt = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).float()   # (B,T,3) metres
-            kf = k.float()[:, None, None, None, None, None]
+            kf = k.float()
 
         def fn(a, b):
             idx = idx_all[:, a:b].long()
@@ -252,18 +270,12 @@ class RcsOperator(nn.Module):
                 outs.append((g * nu).sum(-1).permute(0, 2, 1))                 # (B,E,c)
             er, ei = outs
             if G is not None:
-                c_, K_ = b - a, idx.shape[2]
-                dx = quad.mid[:, a:b, None, :].float() - xt[ar, idx]             # (B,c,K,3)
-                gs = Gt[ar, idx].reshape(B, c_, K_, E, M, 3)
-                arg = -kf * (dx[:, :, :, None, None, :] * gs).sum(-1, keepdim=True)    # (B,c,K,E,M,1)
-                cs, sn = torch.cos(arg), torch.sin(arg)
-                jr = Wr[ar, idx].reshape(B, c_, K_, E, M, 3)
-                ji = Wi[ar, idx].reshape(B, c_, K_, E, M, 3)
-                wk = w[..., None, None]                                         # (B,c,K,1,1,1)
-                gr = ((jr * cs - ji * sn) * wk).sum((2, 4))                     # (B,c,E,3)
-                gi = ((jr * sn + ji * cs) * wk).sum((2, 4))
-                er = er + (gr * nu).sum(-1).permute(0, 2, 1)
-                ei = ei + (gi * nu).sum(-1).permute(0, 2, 1)
+                args = (quad.mid[:, a:b].float(), idx, w, nu, xt, Gt, Wr, Wi, kf)
+                if ckpt_waves:      # the (B,c,K,E,M,3) intermediates are recomputed in backward, not stored
+                    dr, di = checkpoint(_enriched_chunk, *args, use_reentrant=False)
+                else:
+                    dr, di = _enriched_chunk(*args)
+                er, ei = er + dr, ei + di
             if phase:
                 arg = -k.to(er.dtype)[:, None, None] * torch.einsum("bcx,bex->bec", quad.mid[:, a:b].to(er.dtype), khat)
                 cs, sn = torch.cos(arg), torch.sin(arg)
@@ -312,7 +324,7 @@ class RcsOperator(nn.Module):
                 cfn = capture
             else:
                 cfn = fn
-            chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * max(Q, 6 * ck)))
+            chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * max(Q, 6 * ck, 24 * ck * int(c["enrich_waves"]))))
             rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
             with torch.autocast(device_type=dev.type, enabled=False):
                 nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"])

@@ -31,3 +31,8 @@ variants:
   # --- ablations of the anchor model
   anchor_norope: {model.backbone: anchor, model.n_anchors: 512, model.rope: false}
   anchor_nomp: {model.backbone: anchor, model.n_anchors: 512, model.local_mp: false}
+  # --- token budget (attention is linear in T; the per-excitation head and the graph are the cost): oracle first,
+  #     docs/SURROGATE_RESEARCH.md "token budget"; null = every RWG is a token (no interpolation)
+  anchor_T8192: {model.backbone: anchor, model.n_anchors: 1024, data.token_budget: 8192, model.grad_checkpoint: true}
+  anchor_Tall: {model.backbone: anchor, model.n_anchors: 1024, data.token_budget: null, model.grad_checkpoint: true,
+                model.exc_chunk: 8}

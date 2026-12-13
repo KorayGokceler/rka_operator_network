@@ -4,7 +4,8 @@
   F      : relative error of the complex far field (phase information)
   coef   : relative L2 error of the RWG coefficients on the stored subset (first Kc excitations)
   sector : error of the nose-sector mean (|angle to the nose direction| <= sector_deg) in dB, co-polar
-  rank   : pairwise logistic ranking loss of the nose-sector means across the items of the batch (per polarisation):
+  rank   : pairwise logistic ranking loss of the nose-sector means across the items of the batch (per polarisation,
+           pairs of the same frequency only; data.group_by_freq makes every batch one frequency):
            softplus(-sign(dl_i - dl_j) (dp_i - dp_j) / rank_temp_db) over pairs whose labels differ by > rank_margin_db.
            Targets the business metric (Spearman of designs); needs batch_size >= 2 (more is better). Default weight 0.
 
@@ -96,7 +97,8 @@ def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
             dbl_s = 10.0 * torch.log10(ml + floor[:, 0, 0])
             dl_ij = dbl_s[:, None] - dbl_s[None, :]
             dp_ij = dbp_s[:, None] - dbp_s[None, :]
-            pair = (ok[:, None] * ok[None, :] * (dl_ij > c["rank_margin_db"]).to(torch.float32))   # i ranked above j
+            same_f = (batch["freq_idx"][:, None] == batch["freq_idx"][None, :]) if "freq_idx" in batch else True
+            pair = (ok[:, None] * ok[None, :] * ((dl_ij > c["rank_margin_db"]) & same_f).to(torch.float32))   # i above j
             rank = rank + (pair * torch.nn.functional.softplus(-dp_ij / c["rank_temp_db"])).sum()
             nrank = nrank + pair.sum()
     terms["sector"] = sec / nsec.clamp(min=1.0) if torch.is_tensor(sec) else sp.new_zeros(())

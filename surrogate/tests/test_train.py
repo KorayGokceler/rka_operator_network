@@ -55,3 +55,14 @@ def test_overfits_a_single_design(tiny_shard, tmp_path):
     m = evaluate_predictions(ds, ens.predict(ds))
     print("\nOVERFIT one design: sigma rms %.2f dB, sector err %.2f dB" % (m["rms_db"], m["sector_err_db"]))
     assert m["rms_db"] < 1.5
+
+
+def test_freq_grouped_batches_cover_every_item_once():
+    from rka_surrogate.train import FreqGroupedBatchSampler
+    f = [0, 1, 2, 0, 1, 2, 0, 0, 1]
+    s = FreqGroupedBatchSampler(f, 2, seed=0)
+    for _ in range(2):
+        b = list(iter(s))
+        assert len(b) == len(s)
+        assert sorted(i for bb in b for i in bb) == list(range(len(f)))
+        assert all(len({f[i] for i in bb}) == 1 for bb in b)
