@@ -30,6 +30,12 @@ Kararlar, ölçüm geldikçe §6'daki tabloya işlenecek.
 | **GTC-3DEM / PdEgatSCL** (2025) | Kenar-özellikli graph attention ile 3-B PEC yüzey akımı; fizik (alan integral operatörü) ve veri birlikte | Uçak/füze biçimli hedeflere aktarım. [ResearchGate](https://www.researchgate.net/publication/395174268) | Kenar (RWG) özellikli yerel GNN bizim `LocalMessagePassing` ile aynı aile. |
 | **BEMFormer** (2026) | Saçılma BEM sistemleri için öğrenilmiş Krylov arama yönleri (GMRES hızlandırma) | 49k sistemlik EM test kümesi. [arXiv 2611.28499](https://arxiv.org/abs/2611.28499) | Surrogate değil, çözücü hızlandırma. `export_guess` (MLFMA sıcak başlangıç) ile birlikte ileride. |
 | Neural Preconditioning Operator, Fast meta-solvers (DeepONet önkoşul) | Öğrenilmiş önkoşul | SPD / hacimsel Helmholtz | Doğrudan uymuyor, yalnız not. |
+| **Fast angular sweep monostatic RCS via MOR** (Naranjo, de la Rubia 2026) | Açı taramasında indirgenmiş model: akımlar açıyla düşük boyutlu bir altuzayda | [arXiv 2610.10917](https://arxiv.org/pdf/2610.10917) | Klasik rakip/tamamlayıcı: tasarım başına açı-ROM. Bizim head'in açıya göre düzgün olması gerektiğini destekliyor. |
+| GINO + öğrenilebilir aktivasyon, 3-B PEC EFIE (2025) | Nokta bulutu, MoM verisi (sferoid, prizma, kesik koni) | [ResearchGate](https://www.researchgate.net/publication/395816355) | Basit kanonik şekiller; uçak ölçeğinde gösterim yok. |
+| WBRCS-Net (Appl. Sci. 2026), dalga-fazı kısıtlı NN (BIT 2026) | Geniş bant/geniş açı MoM akımı öğrenme; faz kısıtı | [doi 10.3390/app16052518](https://doi.org/10.3390/app16052518) | Faz bilgisini mimariye koymak (bizde faz çıkarımı + aşağıdaki zenginleştirme) ortak tema. |
+
+Ek not: herkese açık standart bir "uçak RKA'sı için sinir operatörü" kıyaslaması bulunamadı; alan, kendi MoM/MLFMA veri
+kümeleriyle çalışıyor (bizim mini benchmark bu boşluğu yerelde dolduruyor, §4b).
 
 Kısa özet: genel mesh-surrogate kıyaslamalarında (CarBench) **AB-UPT ≥ Transolver ≈ Transolver++ > GINO/PointNet**
 sıralaması var. EM'e özel çalışmalar ise **PO/fizik tabanı + yerel GNN + integral katman** reçetesinde birleşiyor. Bizim
@@ -49,7 +55,15 @@ küresel bağlaşıma ihtiyacı olup olmadığı.
 * **H4 (ablasyon):** `anchor_norope` RoPE'un katkısını, `anchor_nomp` yerel mesaj geçişinin hâlâ gerekli olup
   olmadığını ölçer.
 
-## 4. Uygulananlar (bu dal: `surrogate/backbones`)
+* **H5 (düzlem-dalga zenginleştirmeli çözücü, `model.enrich`):** Faz çıkarımı yalnız gelen dalganın fazını
+  (e^{-jk k̂ᵢ·r}) siler. Gölge bölgesindeki sürünen dalgalar, yansıyan ve kırınan dalgalar başka yönlerde ilerler; zarf
+  bu yüzden λ ölçeğinde salınır. Gerçek problemde (T=2048, N=66k, 15 GHz) bir dalga boyuna yalnız ~3 token düşüyor,
+  bu da salınan zarfı temsil etmeye yetmeyebilir. Çare: her token, genliğin yanında yerel teğetsel bir dalga vektörü
+  g_j de tahmin eder. Token→RWG enterpolasyonu `w_nj J_j e^{-jk g_j·(c_n−x_j)}` olur; Helmholtz FEM'deki "partition of
+  unity + plane-wave enrichment" fikri. g = 0 ise eski çözücüyle birebir aynıdır (sıfır başlangıç).
+  *Ölçüt:* önce oracle testi (§4c), yani en iyi g ile temsil hatası. Fark varsa eğitimde `enrich` varyantı.
+
+## 4. Uygulananlar (dal: `surrogate/backbones`)
 
 * `model.backbone: galerkin | transolver | anchor`. Varsayılan `galerkin`, yani eski davranış ve eski checkpoint'ler
   aynen çalışır.

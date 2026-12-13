@@ -49,6 +49,9 @@ DEFAULT_MODEL = dict(
     backbone="galerkin", local_mp=True, n_slices=32, adaptive_temp=True, n_anchors=256, rope=True,
     # excitation-dependent global mixing in the head (0 = purely local head): slice-attention layers per excitation
     head_mix_layers=0, head_mix_slices=16, head_mix_heads=4,
+    # plane-wave enriched decoder: every token also predicts a local tangential wave vector g (unit k, |g| <= enrich_max)
+    # and the token -> RWG interpolation uses w_nj J_j exp(-j k g_j . (c_n - x_j)) (partition of unity + plane waves)
+    enrich=False, enrich_max=1.5,
 )
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 
@@ -110,7 +113,7 @@ class RcsOperator(nn.Module):
             layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
             d = H
         self.head = nn.Sequential(*layers)
-        self.head_out = nn.Linear(d, 4)
+        self.head_out = nn.Linear(d, 6 if c["enrich"] else 4)
         nn.init.zeros_(self.head_out.weight)
         nn.init.zeros_(self.head_out.bias)
 
@@ -210,11 +213,16 @@ class RcsOperator(nn.Module):
                 a_im = a_im + po2 * torch.sin(arg)[..., None]
         Jre = (a_re[..., 0:1] * t1 + a_re[..., 1:2] * t2) / ETA0
         Jim = (a_im[..., 0:1] * t1 + a_im[..., 1:2] * t2) / ETA0
-        return Jre, Jim
+        G = None
+        if c["enrich"]:                                                         # local wave vector, unit k, tangential
+            gq = c["enrich_max"] * torch.tanh(out[..., 4:6])
+            G = gq[..., 0:1] * t1 + gq[..., 1:2] * t2                            # (B,E,T,3)
+        return Jre, Jim, G
 
     # ------------------------------------------------------------------------------------------ fine coefficients
-    def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat):
-        """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b)."""
+    def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat, G=None):
+        """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b). G (B,E,T,3): local
+        wave vectors of the enriched decoder (None = plain interpolation)."""
         B, E, T, _ = Jre.shape
         Jr = Jre.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)       # the far-field part always runs in fp32/fp64
         Ji = Jim.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)
@@ -222,15 +230,34 @@ class RcsOperator(nn.Module):
         idx_all, w_all = batch["interp_idx"], batch["interp_w"]
         phase = self.cfg["phase_extraction"]
 
+        if G is not None:
+            Gt = G.float().permute(0, 2, 1, 3)                                  # (B,T,E,3)
+            xt = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).float()   # (B,T,3) metres
+            kf = k.float()[:, None, None, None]
+
         def fn(a, b):
             idx = idx_all[:, a:b].long()
             w = w_all[:, a:b, :, None].to(Jr.dtype)
             nu = quad.nu[:, a:b, None, :].to(Jr.dtype)
-            outs = []
-            for J in (Jr, Ji):
-                g = (J[ar, idx] * w).sum(2).reshape(B, b - a, E, 3)             # (B,c,E,3)
-                outs.append((g * nu).sum(-1).permute(0, 2, 1))                 # (B,E,c)
-            er, ei = outs
+            if G is None:
+                outs = []
+                for J in (Jr, Ji):
+                    g = (J[ar, idx] * w).sum(2).reshape(B, b - a, E, 3)         # (B,c,E,3)
+                    outs.append((g * nu).sum(-1).permute(0, 2, 1))             # (B,E,c)
+                er, ei = outs
+            else:
+                c_ = b - a
+                K_ = idx.shape[2]
+                dx = quad.mid[:, a:b, None, :].float() - xt[ar, idx]             # (B,c,K,3)
+                arg = -kf * torch.einsum("bckx,bckex->bcke", dx, Gt[ar, idx])   # (B,c,K,E)
+                cs, sn = torch.cos(arg)[..., None], torch.sin(arg)[..., None]
+                jr = Jr[ar, idx].reshape(B, c_, K_, E, 3)
+                ji = Ji[ar, idx].reshape(B, c_, K_, E, 3)
+                wk = w[..., None]                                               # (B,c,K,1,1)
+                gr = ((jr * cs - ji * sn) * wk).sum(2)                          # (B,c,E,3)
+                gi = ((jr * sn + ji * cs) * wk).sum(2)
+                er = (gr * nu).sum(-1).permute(0, 2, 1)
+                ei = (gi * nu).sum(-1).permute(0, 2, 1)
             if phase:
                 arg = -k.to(er.dtype)[:, None, None] * torch.einsum("bcx,bex->bec", quad.mid[:, a:b].to(er.dtype), khat)
                 cs, sn = torch.cos(arg), torch.sin(arg)
@@ -266,10 +293,10 @@ class RcsOperator(nn.Module):
             kh, ee, pl = khat_all[:, sl], e_all[:, sl], batch["exc_pol"][:, sl]
             E = kh.shape[1]
             if ckpt:
-                Jre, Jim = checkpoint(self._token_currents, h, batch, kh, ee, pl, kL_emb, use_reentrant=False)
+                Jre, Jim, G = checkpoint(self._token_currents, h, batch, kh, ee, pl, kL_emb, use_reentrant=False)
             else:
-                Jre, Jim = self._token_currents(h, batch, kh, ee, pl, kL_emb)
-            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh)
+                Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb)
+            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G)
             store = []
             if s0 == 0 and kc > 0:
                 def capture(a, b, _fn=fn, _store=store):
@@ -312,8 +339,8 @@ class RcsOperator(nn.Module):
         for s0 in range(0, K, chunk_exc):
             sl = slice(s0, min(K, s0 + chunk_exc))
             kh, ee = khat_all[:, sl], e_all[:, sl]
-            Jre, Jim = self._token_currents(h, batch, kh, ee, batch["exc_pol"][:, sl], kL_emb)
-            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh)
+            Jre, Jim, G = self._token_currents(h, batch, kh, ee, batch["exc_pol"][:, sl], kL_emb)
+            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G)
             step = max(1024, DEFAULT_ELEMENTS // max(1, B * kh.shape[1] * 24))
             for a in range(0, N, step):
                 b = min(N, a + step)

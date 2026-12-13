@@ -62,6 +62,20 @@ def count_parameters(cfg: dict) -> int:
     return int(sum(p.numel() for p in RcsOperator(**to_plain(cfg)["model"]).parameters()))
 
 
+def save_untrained(cfg: dict, seed: int, run_dir: str) -> str:
+    """train.max_steps = 0: store the initial model as last.ckpt (the PO baseline row of the table)."""
+    import torch
+    from .model import RcsOperator
+    torch.manual_seed(seed)
+    plain = to_plain(cfg)
+    model = RcsOperator(**plain["model"])
+    path = os.path.join(run_dir, "last.ckpt")
+    torch.save({"hyper_parameters": {"cfg": plain}, "state_dict": {f"model.{k}": v for k, v in model.state_dict().items()}}, path)
+    with open(os.path.join(run_dir, "run_meta.json"), "w") as f:
+        json.dump({"train_seconds": 0.0, "label_fraction": plain["data"].get("label_fraction", 1.0)}, f)
+    return path
+
+
 def _last_ckpt(run_dir: str):
     p = os.path.join(run_dir, "last.ckpt")
     return p if os.path.isfile(p) else None
@@ -110,7 +124,10 @@ def run_one(sw: dict, name: str, seed: int, args) -> dict:
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()
     t0 = time.perf_counter()
-    train_one(cfg, seed, run_dir, resume=_last_ckpt(run_dir))
+    if int(cfg["train"].get("max_steps", -1)) == 0:      # untrained reference (zero-initialised head = PO baseline)
+        save_untrained(cfg, seed, run_dir)
+    else:
+        train_one(cfg, seed, run_dir, resume=_last_ckpt(run_dir))
     wall = time.perf_counter() - t0
     peak = torch.cuda.max_memory_allocated() / 2 ** 30 if torch.cuda.is_available() else float("nan")
     meta_p = os.path.join(run_dir, "run_meta.json")

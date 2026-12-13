@@ -12,3 +12,4 @@ backend/data/
 !validation/reference/**/*.h5
 .vscode/
 .idea/
+.claude/worktrees/

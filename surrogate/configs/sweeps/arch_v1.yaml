@@ -17,6 +17,8 @@ common:
   data.n_exc_per_item: 32
   data.cache_dir: null             # set e.g. /content/cache on Colab to keep the per-design features between runs
 variants:
+  # --- untrained reference: zero-initialised head = physical optics (every variant starts here)
+  po: {train.max_steps: 0}
   # --- phase-0 model (reference) and its excitation-mixing head
   galerkin: {}
   galerkin_headmix: {model.head_mix_layers: 2}

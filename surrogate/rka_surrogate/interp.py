@@ -117,3 +117,75 @@ def fit_token_vectors(env: np.ndarray, nu: np.ndarray, idx: np.ndarray, w: np.nd
     if np.iscomplexobj(env):
         return solve(env.real) + 1j * solve(env.imag)
     return solve(env)
+
+
+def tangent_directions(n_avg: np.ndarray, n_dir: int = 8) -> np.ndarray:
+    """(N, n_dir, 3) unit tangent directions at each point (n_dir angles in the local tangent plane)."""
+    ax = np.where(np.abs(n_avg[:, :1]) < 0.9, np.array([[1.0, 0, 0]]), np.array([[0, 1.0, 0]]))
+    t1 = np.cross(n_avg, ax)
+    t1 /= np.maximum(np.linalg.norm(t1, axis=1, keepdims=True), 1e-12)
+    t2 = np.cross(n_avg, t1)
+    a = 2 * np.pi * np.arange(n_dir) / n_dir
+    return np.cos(a)[None, :, None] * t1[:, None] + np.sin(a)[None, :, None] * t2[:, None]
+
+
+def choose_token_wavevectors(env: np.ndarray, mid: np.ndarray, n_avg: np.ndarray, tok_ids: np.ndarray, idx: np.ndarray,
+                             w: np.ndarray, k: float, n_dir: int = 8, mags=(0.5, 1.0), gain: float = 0.7) -> np.ndarray:
+    """Oracle local wave vector g_j (T, 3) [unit: k] of the phase-extracted envelope around every token j: among 0 and
+    tangential directions x magnitudes, the candidate with the smallest weighted least-squares residual of
+    env_n ~ a exp(-j k g . (c_n - x_j)) over every RWG that token j interpolates to (weights w_nj); a non-zero g is
+    only taken if it lowers the residual below `gain` x the residual of g = 0. (Measures what a decoder with a
+    per-token plane-wave enrichment could represent; the network would predict g.)"""
+    T = tok_ids.size
+    n, kk = idx.shape
+    tok = idx.reshape(-1)
+    rows_all = np.repeat(np.arange(n), kk)
+    wt = w.reshape(-1)
+    dirs = tangent_directions(n_avg[tok_ids], n_dir)                           # (T, n_dir, 3)
+    cands = np.concatenate([m * dirs for m in mags], axis=1)                   # (T, C, 3)
+    g = np.zeros((T, 3))
+    order = np.argsort(tok, kind="stable")
+    starts = np.searchsorted(tok[order], np.arange(T + 1))
+    for j in range(T):
+        sel = order[starts[j]:starts[j + 1]]
+        if sel.size < 6:
+            continue
+        rows, ww = rows_all[sel], np.sqrt(wt[sel])
+        d = mid[rows] - mid[tok_ids[j]]
+        y = env[rows] * ww
+
+        def resid(gv):
+            b = np.exp(-1j * k * d @ gv) * ww
+            a = np.vdot(b, y) / np.vdot(b, b)
+            return np.linalg.norm(y - a * b)
+
+        r0 = resid(np.zeros(3))
+        rs = [resid(cands[j, c]) for c in range(cands.shape[1])]
+        c = int(np.argmin(rs))
+        if rs[c] < gain * r0:
+            g[j] = cands[j, c]
+    return g
+
+
+def fit_token_vectors_enriched(env: np.ndarray, nu: np.ndarray, mid: np.ndarray, tok_mid: np.ndarray, idx: np.ndarray,
+                               w: np.ndarray, g: np.ndarray, k: float, damp: float = 1e-4):
+    """Like fit_token_vectors, but token j contributes w_nj J~_j exp(-j k g_j . (c_n - x_j)) (plane-wave enriched
+    partition of unity). Returns complex J~ (T, 3)."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.linalg import lsqr
+
+    n, kk = idx.shape
+    T = tok_mid.shape[0]
+    ph = np.exp(-1j * k * np.einsum("nkx,nkx->nk", mid[:, None, :] - tok_mid[idx], g[idx]))     # (n, kk)
+    rows = np.repeat(np.arange(n), kk * 3)
+    cols = (idx[:, :, None] * 3 + np.arange(3)[None, None, :]).reshape(-1)
+    vals = ((w * ph)[:, :, None] * nu[:, None, :]).reshape(-1)
+    A = csr_matrix((vals, (rows, cols)), shape=(n, 3 * T))
+    return lsqr(A, env.astype(np.complex128), damp=damp, atol=1e-10, btol=1e-10, iter_lim=3000)[0].reshape(T, 3)
+
+
+def interpolate_enriched(J: np.ndarray, mid: np.ndarray, tok_mid: np.ndarray, idx: np.ndarray, w: np.ndarray,
+                         g: np.ndarray, k: float) -> np.ndarray:
+    """(N, 3) complex: sum_j w_nj J_j exp(-j k g_j . (c_n - x_j))."""
+    ph = np.exp(-1j * k * np.einsum("nkx,nkx->nk", mid[:, None, :] - tok_mid[idx], g[idx]))
+    return (J[idx] * (w * ph)[:, :, None]).sum(axis=1)
