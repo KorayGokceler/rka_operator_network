@@ -49,9 +49,10 @@ DEFAULT_MODEL = dict(
     backbone="galerkin", local_mp=True, n_slices=32, adaptive_temp=True, n_anchors=256, rope=True,
     # excitation-dependent global mixing in the head (0 = purely local head): slice-attention layers per excitation
     head_mix_layers=0, head_mix_slices=16, head_mix_heads=4,
-    # plane-wave enriched decoder: every token also predicts a local tangential wave vector g (unit k, |g| <= enrich_max)
-    # and the token -> RWG interpolation uses w_nj J_j exp(-j k g_j . (c_n - x_j)) (partition of unity + plane waves)
-    enrich=False, enrich_max=1.5,
+    # plane-wave enriched decoder: besides the incident-phase envelope J0 every token predicts enrich_waves extra
+    # (amplitude J_m, tangential wave vector g_m [unit k, |g| <= enrich_max]) pairs; the token -> RWG decoding is
+    # sum_j w_nj [J0_j + sum_m J_mj exp(-j k g_mj . (c_n - x_j))]  (partition of unity + plane waves; J_m = 0 at init)
+    enrich_waves=0, enrich_max=1.5,
 )
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 
@@ -113,7 +114,7 @@ class RcsOperator(nn.Module):
             layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
             d = H
         self.head = nn.Sequential(*layers)
-        self.head_out = nn.Linear(d, 6 if c["enrich"] else 4)
+        self.head_out = nn.Linear(d, 4 + 6 * int(c["enrich_waves"]))
         nn.init.zeros_(self.head_out.weight)
         nn.init.zeros_(self.head_out.bias)
 
@@ -214,15 +215,20 @@ class RcsOperator(nn.Module):
         Jre = (a_re[..., 0:1] * t1 + a_re[..., 1:2] * t2) / ETA0
         Jim = (a_im[..., 0:1] * t1 + a_im[..., 1:2] * t2) / ETA0
         G = None
-        if c["enrich"]:                                                         # local wave vector, unit k, tangential
-            gq = c["enrich_max"] * torch.tanh(out[..., 4:6])
-            G = gq[..., 0:1] * t1 + gq[..., 1:2] * t2                            # (B,E,T,3)
+        M = int(c["enrich_waves"])
+        if M:                                                                   # extra waves: (re, im) x 2 + g (2)
+            ex = out[..., 4:].reshape(*out.shape[:-1], M, 6)                    # (B,E,T,M,6)
+            t1m, t2m = t1[..., None, :], t2[..., None, :]                       # (B,1,T,1,3)
+            Jmr = (ex[..., 0:1] * t1m + ex[..., 1:2] * t2m) / ETA0              # (B,E,T,M,3)
+            Jmi = (ex[..., 2:3] * t1m + ex[..., 3:4] * t2m) / ETA0
+            gq = c["enrich_max"] * torch.tanh(ex[..., 4:6])
+            G = (gq[..., 0:1] * t1m + gq[..., 1:2] * t2m, Jmr, Jmi)              # wave vectors (unit k), amplitudes
         return Jre, Jim, G
 
     # ------------------------------------------------------------------------------------------ fine coefficients
     def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat, G=None):
-        """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b). G (B,E,T,3): local
-        wave vectors of the enriched decoder (None = plain interpolation)."""
+        """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b). G = (g, J_re, J_im)
+        (B,E,T,M,3) each: the extra plane waves of the enriched decoder (None = plain interpolation)."""
         B, E, T, _ = Jre.shape
         Jr = Jre.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)       # the far-field part always runs in fp32/fp64
         Ji = Jim.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)
@@ -231,33 +237,33 @@ class RcsOperator(nn.Module):
         phase = self.cfg["phase_extraction"]
 
         if G is not None:
-            Gt = G.float().permute(0, 2, 1, 3)                                  # (B,T,E,3)
+            M = G[0].shape[3]
+            Gt, Wr, Wi = (t.float().permute(0, 2, 1, 3, 4).reshape(B, T, E * M * 3) for t in G)    # (B,T,E*M*3)
             xt = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).float()   # (B,T,3) metres
-            kf = k.float()[:, None, None, None]
+            kf = k.float()[:, None, None, None, None, None]
 
         def fn(a, b):
             idx = idx_all[:, a:b].long()
             w = w_all[:, a:b, :, None].to(Jr.dtype)
             nu = quad.nu[:, a:b, None, :].to(Jr.dtype)
-            if G is None:
-                outs = []
-                for J in (Jr, Ji):
-                    g = (J[ar, idx] * w).sum(2).reshape(B, b - a, E, 3)         # (B,c,E,3)
-                    outs.append((g * nu).sum(-1).permute(0, 2, 1))             # (B,E,c)
-                er, ei = outs
-            else:
-                c_ = b - a
-                K_ = idx.shape[2]
+            outs = []
+            for J in (Jr, Ji):
+                g = (J[ar, idx] * w).sum(2).reshape(B, b - a, E, 3)             # (B,c,E,3)
+                outs.append((g * nu).sum(-1).permute(0, 2, 1))                 # (B,E,c)
+            er, ei = outs
+            if G is not None:
+                c_, K_ = b - a, idx.shape[2]
                 dx = quad.mid[:, a:b, None, :].float() - xt[ar, idx]             # (B,c,K,3)
-                arg = -kf * torch.einsum("bckx,bckex->bcke", dx, Gt[ar, idx])   # (B,c,K,E)
-                cs, sn = torch.cos(arg)[..., None], torch.sin(arg)[..., None]
-                jr = Jr[ar, idx].reshape(B, c_, K_, E, 3)
-                ji = Ji[ar, idx].reshape(B, c_, K_, E, 3)
-                wk = w[..., None]                                               # (B,c,K,1,1)
-                gr = ((jr * cs - ji * sn) * wk).sum(2)                          # (B,c,E,3)
-                gi = ((jr * sn + ji * cs) * wk).sum(2)
-                er = (gr * nu).sum(-1).permute(0, 2, 1)
-                ei = (gi * nu).sum(-1).permute(0, 2, 1)
+                gs = Gt[ar, idx].reshape(B, c_, K_, E, M, 3)
+                arg = -kf * (dx[:, :, :, None, None, :] * gs).sum(-1, keepdim=True)    # (B,c,K,E,M,1)
+                cs, sn = torch.cos(arg), torch.sin(arg)
+                jr = Wr[ar, idx].reshape(B, c_, K_, E, M, 3)
+                ji = Wi[ar, idx].reshape(B, c_, K_, E, M, 3)
+                wk = w[..., None, None]                                         # (B,c,K,1,1,1)
+                gr = ((jr * cs - ji * sn) * wk).sum((2, 4))                     # (B,c,E,3)
+                gi = ((jr * sn + ji * cs) * wk).sum((2, 4))
+                er = er + (gr * nu).sum(-1).permute(0, 2, 1)
+                ei = ei + (gi * nu).sum(-1).permute(0, 2, 1)
             if phase:
                 arg = -k.to(er.dtype)[:, None, None] * torch.einsum("bcx,bex->bec", quad.mid[:, a:b].to(er.dtype), khat)
                 cs, sn = torch.cos(arg), torch.sin(arg)

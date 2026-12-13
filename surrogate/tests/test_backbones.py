@@ -105,7 +105,7 @@ VARIANTS = {
     "anchor": dict(backbone="anchor", n_anchors=40),
     "anchor_nomp_headmix": dict(backbone="anchor", n_anchors=40, local_mp=False, head_mix_layers=1, head_mix_slices=4),
     "galerkin_headmix": dict(head_mix_layers=2, head_mix_slices=4),
-    "anchor_enrich": dict(backbone="anchor", n_anchors=40, enrich=True),
+    "anchor_enrich": dict(backbone="anchor", n_anchors=40, enrich_waves=2),
 }
 
 
@@ -151,14 +151,14 @@ def test_variants_checkpointing_is_exact(tiny_shard, name):
 
 
 def test_enriched_decoder_matches_reference(tiny_shard):
-    """Enriched token -> RWG decoding == sum_j w_nj J_j exp(-j k g_j.(c_n - x_j)) projected on nu_n, times the phase."""
+    """Enriched decoding == sum_j w_nj [J0_j + sum_m J_mj exp(-j k g_mj.(c_n - x_j))] projected on nu_n, times the phase."""
     from test_model import SMALL, _batch
     from rka_surrogate.model import RcsOperator
     from rka_surrogate.physics import incident_vectors
     from rka_surrogate.rwg import RWG_KEYS, rwg_quadrature
     ds, b = _batch(tiny_shard, 100, mode="train", n=2)
     torch.manual_seed(3)
-    m = RcsOperator(**SMALL, enrich=True).eval()
+    m = RcsOperator(**SMALL, enrich_waves=2).eval()
     for p in m.head_out.parameters():
         torch.nn.init.normal_(p, std=0.3)
     with torch.no_grad():
@@ -167,19 +167,23 @@ def test_enriched_decoder_matches_reference(tiny_shard):
         th, ph = torch.deg2rad(b["exc_theta"][:, :3]), torch.deg2rad(b["exc_phi"][:, :3])
         kh, ee = incident_vectors(th, ph, b["exc_pol"][:, :3])
         Jr, Ji, G = m._token_currents(h, b, kh, ee, b["exc_pol"][:, :3], m.freq(k * b["L"]))
-        assert G is not None and G.abs().max() > 0.05
+        g_, Wr, Wi = G
+        assert g_.abs().max() > 0.05 and Wr.abs().max() > 0
         rwg = {kk: b[f"rwg_{kk}"].long() for kk in RWG_KEYS}
         quad = rwg_quadrature(b["verts"], b["tris"].long(), rwg, b["rwg_mask"], 6, dtype=torch.float32)
         er, ei = m._fine_coef_fn(Jr, Ji, b, quad, k, kh, G)(0, quad.mid.shape[1])
         got = torch.complex(er, ei)
         J = torch.complex(Jr, Ji)                                                   # (B,E,T,3)
+        W = torch.complex(Wr, Wi)                                                   # (B,E,T,M,3)
         xt = b["tok_x"] * b["L"][:, None, None] + b["center"][:, None, :]
         ar = torch.arange(2)[:, None, None]
         idx, w = b["interp_idx"].long(), b["interp_w"]
         dx = quad.mid[:, :, None, :] - xt[ar, idx]                                  # (B,N,K,3)
-        Gs = G.permute(0, 2, 1, 3)[ar, idx]                                         # (B,N,K,E,3)
-        Js = J.permute(0, 2, 1, 3)[ar, idx]
-        pw = torch.exp(-1j * k[:, None, None, None] * (dx[:, :, :, None, :] * Gs).sum(-1))       # (B,N,K,E)
-        env = ((Js * (w[..., None] * pw)[..., None]).sum(2) * quad.nu[:, :, None, :]).sum(-1)   # (B,N,E)
+        Gs = g_.permute(0, 2, 1, 3, 4)[ar, idx]                                     # (B,N,K,E,M,3)
+        Ws = W.permute(0, 2, 1, 3, 4)[ar, idx]
+        Js = J.permute(0, 2, 1, 3)[ar, idx]                                         # (B,N,K,E,3)
+        pw = torch.exp(-1j * k[:, None, None, None, None] * (dx[:, :, :, None, None, :] * Gs).sum(-1))   # (B,N,K,E,M)
+        tot = Js + (Ws * pw[..., None]).sum(4)                                      # (B,N,K,E,3)
+        env = ((tot * w[..., None, None]).sum(2) * quad.nu[:, :, None, :]).sum(-1)  # (B,N,E)
         ref = env.permute(0, 2, 1) * torch.exp(-1j * k[:, None, None] * torch.einsum("bnx,bex->ben", quad.mid, kh))
     torch.testing.assert_close(got, ref.to(got.dtype), rtol=2e-4, atol=1e-6 * float(ref.abs().max()))

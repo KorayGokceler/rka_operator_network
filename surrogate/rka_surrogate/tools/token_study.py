@@ -58,10 +58,13 @@ def study(result_path: str, budgets, k_interp: int = 4, method: str = "fps", enr
         F = far_field(tt(rec)[None], quad, kk_t, th_t, ph_t)[0].numpy()
         if enriched:                                       # plane-wave enriched decoder (oracle wave vectors)
             rec_e = np.empty_like(C)
+            n_wave = []
             for e in range(C.shape[0]):
-                gv = choose_token_wavevectors(env[e], g["mid"], g["n_avg"], ids, idx, w, k)
-                J = fit_token_vectors_enriched(env[e], g["nu"], g["mid"], g["mid"][ids], idx, w, gv, k)
-                rec_e[e] = (g["nu"] * interpolate_enriched(J, g["mid"], g["mid"][ids], idx, w, gv, k)).sum(-1) * phase[e]
+                plain = rec[e] / phase[e]                                # plain decoder's envelope
+                gv = choose_token_wavevectors(env[e] - plain, g["mid"], g["n_avg"], ids, idx, w, k, residual=True)
+                J0, J1 = fit_token_vectors_enriched(env[e], g["nu"], g["mid"], g["mid"][ids], idx, w, gv, k)
+                rec_e[e] = (g["nu"] * interpolate_enriched(J0, J1, g["mid"], g["mid"][ids], idx, w, gv, k)).sum(-1) * phase[e]
+                n_wave.append(float((np.abs(gv).sum(-1) > 0).mean()))
             Fe = far_field(tt(rec_e)[None], quad, kk_t, th_t, ph_t)[0].numpy()
         sub = np.zeros_like(C)
         s = (mass / np.maximum(g["support"][ids], 1e-30))
@@ -79,7 +82,7 @@ def study(result_path: str, budgets, k_interp: int = 4, method: str = "fps", enr
                         F_rel_err_subsample=float(np.abs(Fs - ref).max() / np.abs(ref).max()),
                         sigma_rms_db_subsample=float(np.sqrt(np.mean((db(sig(Fs)) - db(sig(ref)))[sel] ** 2)))))
         if enriched:
-            out[-1].update(coef_rel_err_enriched=float(np.linalg.norm(rec_e - C) / np.linalg.norm(C)),
+            out[-1].update(tokens_with_wave=float(np.mean(n_wave)), coef_rel_err_enriched=float(np.linalg.norm(rec_e - C) / np.linalg.norm(C)),
                            sigma_rms_db_enriched=float(np.sqrt(np.mean((db(sig(Fe)) - db(sig(ref)))[sel] ** 2))))
     return out
 
@@ -100,7 +103,8 @@ def main(argv=None):
         print(f"{r['tokens']:7d} {r['fraction']:6.2f} {r['coef_rel_err']:9.3f} {r['F_rel_err_interp']:13.2e} {r['sigma_rms_db_interp']:14.2f} "
               f"{r['F_rel_err_subsample']:14.2e} {r['sigma_rms_db_subsample']:15.2f}")
         if "sigma_rms_db_enriched" in r:
-            print(f"        + plane-wave enriched decoder: coef err {r['coef_rel_err_enriched']:.3f}  dB rms {r['sigma_rms_db_enriched']:.2f}")
+            print(f"        + plane-wave enriched decoder: coef err {r['coef_rel_err_enriched']:.3f}  dB rms "
+                  f"{r['sigma_rms_db_enriched']:.2f}  (tokens with an extra wave: {100 * r['tokens_with_wave']:.0f} %)")
 
 
 if __name__ == "__main__":

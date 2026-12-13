@@ -130,12 +130,14 @@ def tangent_directions(n_avg: np.ndarray, n_dir: int = 8) -> np.ndarray:
 
 
 def choose_token_wavevectors(env: np.ndarray, mid: np.ndarray, n_avg: np.ndarray, tok_ids: np.ndarray, idx: np.ndarray,
-                             w: np.ndarray, k: float, n_dir: int = 8, mags=(0.5, 1.0), gain: float = 0.7) -> np.ndarray:
+                             w: np.ndarray, k: float, n_dir: int = 8, mags=(0.5, 1.0), gain: float = 0.7,
+                             residual: bool = False) -> np.ndarray:
     """Oracle local wave vector g_j (T, 3) [unit: k] of the phase-extracted envelope around every token j: among 0 and
     tangential directions x magnitudes, the candidate with the smallest weighted least-squares residual of
     env_n ~ a exp(-j k g . (c_n - x_j)) over every RWG that token j interpolates to (weights w_nj); a non-zero g is
     only taken if it lowers the residual below `gain` x the residual of g = 0. (Measures what a decoder with a
-    per-token plane-wave enrichment could represent; the network would predict g.)"""
+    per-token plane-wave enrichment could represent; the network would predict g.) residual=True: `env` is the residual
+    of the plain decoder, a wave is taken if it explains a fraction (1 - gain) of the local residual norm."""
     T = tok_ids.size
     n, kk = idx.shape
     tok = idx.reshape(-1)
@@ -159,7 +161,7 @@ def choose_token_wavevectors(env: np.ndarray, mid: np.ndarray, n_avg: np.ndarray
             a = np.vdot(b, y) / np.vdot(b, b)
             return np.linalg.norm(y - a * b)
 
-        r0 = resid(np.zeros(3))
+        r0 = np.linalg.norm(y) if residual else resid(np.zeros(3))
         rs = [resid(cands[j, c]) for c in range(cands.shape[1])]
         c = int(np.argmin(rs))
         if rs[c] < gain * r0:
@@ -169,23 +171,26 @@ def choose_token_wavevectors(env: np.ndarray, mid: np.ndarray, n_avg: np.ndarray
 
 def fit_token_vectors_enriched(env: np.ndarray, nu: np.ndarray, mid: np.ndarray, tok_mid: np.ndarray, idx: np.ndarray,
                                w: np.ndarray, g: np.ndarray, k: float, damp: float = 1e-4):
-    """Like fit_token_vectors, but token j contributes w_nj J~_j exp(-j k g_j . (c_n - x_j)) (plane-wave enriched
-    partition of unity). Returns complex J~ (T, 3)."""
-    from scipy.sparse import csr_matrix
+    """Joint least squares of the enriched decoder: token j contributes w_nj [J0_j + J1_j exp(-j k g_j . (c_n - x_j))]
+    (incident-phase envelope + one extra plane wave per token; tokens with g_j = 0 get no extra wave). Returns complex
+    (J0 (T, 3), J1 (T, 3)). A superset of fit_token_vectors: never worse than the plain decoder."""
+    from scipy.sparse import csr_matrix, hstack
     from scipy.sparse.linalg import lsqr
 
     n, kk = idx.shape
     T = tok_mid.shape[0]
-    ph = np.exp(-1j * k * np.einsum("nkx,nkx->nk", mid[:, None, :] - tok_mid[idx], g[idx]))     # (n, kk)
     rows = np.repeat(np.arange(n), kk * 3)
     cols = (idx[:, :, None] * 3 + np.arange(3)[None, None, :]).reshape(-1)
-    vals = ((w * ph)[:, :, None] * nu[:, None, :]).reshape(-1)
-    A = csr_matrix((vals, (rows, cols)), shape=(n, 3 * T))
-    return lsqr(A, env.astype(np.complex128), damp=damp, atol=1e-10, btol=1e-10, iter_lim=3000)[0].reshape(T, 3)
+    A0 = csr_matrix(((w[:, :, None] * nu[:, None, :]).reshape(-1).astype(np.complex128), (rows, cols)), shape=(n, 3 * T))
+    ph = np.exp(-1j * k * np.einsum("nkx,nkx->nk", mid[:, None, :] - tok_mid[idx], g[idx]))     # (n, kk)
+    on = (np.abs(g[idx]).sum(-1) > 0)                                                            # (n, kk)
+    A1 = csr_matrix((((w * ph * on)[:, :, None] * nu[:, None, :]).reshape(-1), (rows, cols)), shape=(n, 3 * T))
+    x = lsqr(hstack([A0, A1]).tocsr(), env.astype(np.complex128), damp=damp, atol=1e-10, btol=1e-10, iter_lim=4000)[0]
+    return x[:3 * T].reshape(T, 3), x[3 * T:].reshape(T, 3)
 
 
-def interpolate_enriched(J: np.ndarray, mid: np.ndarray, tok_mid: np.ndarray, idx: np.ndarray, w: np.ndarray,
-                         g: np.ndarray, k: float) -> np.ndarray:
-    """(N, 3) complex: sum_j w_nj J_j exp(-j k g_j . (c_n - x_j))."""
+def interpolate_enriched(J0: np.ndarray, J1: np.ndarray, mid: np.ndarray, tok_mid: np.ndarray, idx: np.ndarray,
+                         w: np.ndarray, g: np.ndarray, k: float) -> np.ndarray:
+    """(N, 3) complex: sum_j w_nj [J0_j + J1_j exp(-j k g_j . (c_n - x_j))]."""
     ph = np.exp(-1j * k * np.einsum("nkx,nkx->nk", mid[:, None, :] - tok_mid[idx], g[idx]))
-    return (J[idx] * (w * ph)[:, :, None]).sum(axis=1)
+    return (J0[idx] * w[:, :, None]).sum(axis=1) + (J1[idx] * (w * ph)[:, :, None]).sum(axis=1)
