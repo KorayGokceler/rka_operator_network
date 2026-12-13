@@ -7,6 +7,8 @@ Galerkin projection ("po").
     python -m rka_surrogate.tools.refine_bench --shard mini.h5 --designs d000180 d000200 --freq-index 2 \\
         --run sweeps/minibench/anchor_T256_long/s0 --phi-every 6 --iters 0 1 2 5 10 20 \\
         --methods mom mlfma --krylov gmres bicgstab --starts model cold po --work work/ --out refine.json
+    # merge result files, curves + iterations needed to reach current rel-L2 thresholds (10 %, 5 %)
+    python -m rka_surrogate.tools.refine_bench analyze refine.json more.json --thresholds 0.10 0.05
 
 Each (design, method, krylov, start, m) is one rka_solve run with `solver.initial_guess` = the start,
 `max_iter` = m and a tolerance that cannot be met (so exactly m iterations are spent; GMRES restart >= m, i.e. the
@@ -284,6 +286,71 @@ def summarize(rows: list[dict]) -> list[dict]:
     return out
 
 
+def residual_indicator(rows: list[dict], start: str = "model") -> dict:
+    """Is the start's initial relative residual (ONE matvec) an error indicator? Spearman rank correlation, over all
+    excitations of all designs, of the m = 0 residual with the current error (coef_rel) and with |sigma dB error|."""
+    from scipy.stats import spearmanr
+    res, ce, de = [], [], []
+    for r in rows:
+        if r["start"] == start and r["m"] == 0 and "residual" in r.get("per_exc", {}):
+            res += r["per_exc"]["residual"]
+            ce += r["per_exc"]["coef_rel"]
+            de += [abs(x) for x in r["per_exc"]["db_err"]]
+    res, ce, de = map(np.asarray, (res, ce, de))
+    ok = np.isfinite(res) & np.isfinite(de)
+    if ok.sum() < 3:
+        return {}
+    return dict(start=start, n=int(ok.sum()), spearman_coef=float(spearmanr(res[ok], ce[ok]).statistic),
+                spearman_abs_db=float(spearmanr(res[ok], de[ok]).statistic),
+                residual_median=float(np.median(res[ok])))
+
+
+def merge_rows(*row_lists) -> list[dict]:
+    """Concatenate rows of several runs; the first row of each (design, method, krylov, start, m) wins (the m = 0 rows
+    and the LU reference are recomputed by every run)."""
+    seen, out = set(), []
+    for rows in row_lists:
+        for r in rows:
+            k = (r["design"], r["method"], r["krylov"], r["start"], r["m"], r.get("full_tol"))
+            if k not in seen:
+                seen.add(k)
+                out.append(r)
+    return out
+
+
+def iterations_to_threshold(rows: list[dict], thresholds=(0.10, 0.05), method: str = "mlfma", krylov: str = "gmres",
+                            key: str = "coef_rel") -> list[dict]:
+    """Smallest budget m on the measured grid at which the current error (per-excitation rel-L2) is <= thr.
+
+    Per (start, thr): `m_mean` = first m where the mean over all excitations of all designs is <= thr; `m_p50` /
+    `m_p90` / `m_max` = percentiles over excitations of each excitation's first m (inf if not reached on the grid);
+    `its_full` = mean iterations of the full solve to tol from that start (cost reference)."""
+    out = []
+    starts = sorted({r["start"] for r in rows if r["m"] >= 0 and r["start"] != "-"})
+    for st in starts:
+        curve = {}
+        for r in rows:
+            if r["start"] == st and r["m"] >= 0 and (r["m"] == 0 or (r["method"] == method and r["krylov"] == krylov)):
+                curve.setdefault(r["m"], {})[r["design"]] = np.asarray(r["per_exc"][key], float)
+        designs = sorted(set.intersection(*[set(v) for v in curve.values()])) if curve else []
+        ms = sorted(m for m in curve if all(dz in curve[m] for dz in designs))
+        if not designs or not ms:
+            continue
+        E = np.stack([np.concatenate([curve[m][dz] for dz in designs]) for m in ms])      # (n_m, n_exc)
+        full = [r["iterations"] for r in rows if r["start"] == st and r["m"] < 0 and r["method"] == method
+                and r["krylov"] == krylov and "iterations" in r and r["design"] in designs]
+        for thr in thresholds:
+            ok = E <= thr
+            first = np.where(ok.any(0), np.asarray(ms)[np.argmax(ok, 0)], np.inf)
+            mean_ok = [m for m, row in zip(ms, E) if row.mean() <= thr]
+            out.append(dict(start=st, threshold=thr, designs=designs, n_exc=int(E.shape[1]), grid=ms,
+                            m_mean=float(mean_ok[0]) if mean_ok else float("inf"),
+                            m_p50=float(np.percentile(first, 50, method="higher")),
+                            m_p90=float(np.percentile(first, 90, method="higher")),
+                            m_max=float(first.max()), its_full=float(np.mean(full)) if full else float("nan")))
+    return out
+
+
 def format_table(summary: list[dict]) -> str:
     lines = ["| method | krylov | start | m | matvecs | current rel-L2 mean % | median % | sigma RMS dB | F rel median | residual |",
              "|---|---|---|---|---|---|---|---|---|---|"]
@@ -296,7 +363,34 @@ def format_table(summary: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def analyze_main(argv) -> None:
+    ap = argparse.ArgumentParser(description="merge refine_bench result files; curves and iterations to thresholds")
+    ap.add_argument("files", nargs="+")
+    ap.add_argument("--thresholds", nargs="+", type=float, default=[0.10, 0.05])
+    ap.add_argument("--method", default="mlfma")
+    ap.add_argument("--krylov", default="gmres")
+    ap.add_argument("--out", default=None, help="write the merged rows + tables as JSON")
+    a = ap.parse_args(argv)
+    rows = merge_rows(*[json.load(open(f))["rows"] for f in a.files])
+    summ = summarize(rows)
+    thr = iterations_to_threshold(rows, a.thresholds, a.method, a.krylov)
+    print(format_table(summ))
+    print("\n| start | current rel-L2 <= | m (mean over exc.) | m p50 | m p90 | m max | full solve its (tol 1e-3) |")
+    print("|---|---|---|---|---|---|---|")
+    for t in thr:
+        print(f"| {t['start']} | {100 * t['threshold']:.0f} % | {t['m_mean']:g} | {t['m_p50']:g} | {t['m_p90']:g} | "
+              f"{t['m_max']:g} | {t['its_full']:.1f} |")
+    ind = {s: residual_indicator(rows, s) for s in ("model", "po")}
+    print("\nresidual indicator:", json.dumps(ind))
+    if a.out:
+        Path(a.out).write_text(json.dumps({"rows": rows, "summary": summ, "thresholds": thr, "indicator": ind}, indent=1))
+
+
 def main(argv=None):
+    import sys
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "analyze":
+        return analyze_main(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--shard", required=True)
     ap.add_argument("--designs", nargs="+", required=True)
@@ -324,7 +418,8 @@ def main(argv=None):
         rows += bench_design(a.shard, des, a.freq_index, a.solver, Path(a.work), a.run, phi_idx, a.iters, a.methods,
                              a.krylov, a.starts, a.threads, a.full_tol)
         summ = summarize(rows)
-        Path(a.out).write_text(json.dumps({"args": vars(a), "rows": rows, "summary": summ}, indent=1))
+        ind = residual_indicator(rows) if "model" in a.starts else {}
+        Path(a.out).write_text(json.dumps({"args": vars(a), "rows": rows, "summary": summ, "indicator": ind}, indent=1))
     print(format_table(summarize(rows)))
 
 
