@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from './client';
-import type { CreateJobRequest, GenerateGeometryRequest, Geometry, Job, RemeshRequest } from './types';
+import type { CreateJobRequest, DatasetImportRequest, GenerateGeometryRequest, Geometry, Job, RemeshRequest } from './types';
 import { geometryPollInterval, isProcessing } from '../lib/geometry';
 
 export const qk = {
@@ -13,6 +13,8 @@ export const qk = {
   estimate: (id: string, f: number) => ['estimate', id, f] as const,
   jobs: ['jobs'] as const,
   job: (id: string) => ['job', id] as const,
+  datasets: ['datasets'] as const,
+  datasetDesigns: (file: string) => ['datasetDesigns', file] as const,
 };
 
 export const useHealth = () =>
@@ -165,3 +167,20 @@ export const useConvergence = (jobId: string | undefined) =>
     enabled: !!jobId,
     ...FOREVER,
   });
+
+export const useDatasets = () => useQuery({ queryKey: qk.datasets, queryFn: api.listDatasets });
+
+export const useDatasetDesigns = (file: string | null) =>
+  useQuery({ queryKey: qk.datasetDesigns(file ?? ''), queryFn: () => api.getDatasetDesigns(file!), enabled: !!file });
+
+export function useImportDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: DatasetImportRequest) => api.importDataset(req),
+    onSuccess: (_d, req) => {
+      qc.invalidateQueries({ queryKey: qk.jobs });
+      qc.invalidateQueries({ queryKey: qk.geometries });
+      qc.invalidateQueries({ queryKey: qk.datasetDesigns(req.file) });
+    },
+  });
+}

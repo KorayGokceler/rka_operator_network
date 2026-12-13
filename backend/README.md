@@ -45,6 +45,12 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
 
 ## Viewing dataset designs (TRUBA shards) in the UI
 
+In the UI: set `RKA_DATASET_DIRS` (folders with `shard_*.h5`, comma separated; default `<data dir>/datasets`) and
+optionally `RKA_MODEL_DIRS` (folders with trained surrogate runs) and `RKA_SURROGATE_DEVICE` (`cpu`/`cuda`), then open
+the **Veri seti** page: pick a file, designs and frequencies and press *Aktar*; the jobs appear at once (no restart).
+API: `GET /api/datasets`, `GET /api/datasets/designs?file=`, `POST /api/datasets/import {file, designs,
+freq_indices?, model?}` (paths are restricted to the configured folders). The CLI below does the same from a shell.
+
 `backend/import_shard.py` turns designs of a surrogate dataset (`docs/contracts/surrogate_dataset.md`) into completed
 jobs: RCS, surface currents (the excitations with stored RWG coefficients) and iteration counts appear on the Results
 page like those of a job run in the UI. With `--model` a trained surrogate's prediction of the same design is added as

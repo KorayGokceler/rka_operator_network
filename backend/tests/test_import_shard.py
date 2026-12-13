@@ -94,3 +94,45 @@ def test_triangle_currents_of_a_single_rwg_are_normal_continuous():
         m = np.cross(edge, n / np.linalg.norm(n))                                 # in-plane normal to the edge
         assert abs(np.dot(J[ti].real, m / np.linalg.norm(m))) > 0
     assert np.count_nonzero(np.abs(J).sum(1)) == 2
+
+
+def test_datasets_api_lists_and_imports_without_restart(tmp_path):
+    shards = tmp_path / "drive" / "shards"
+    shards.mkdir(parents=True)
+    rec, coeff, cidx, (v, t, rwg) = _shard(shards / "shard_00002_p0.h5")
+    s = make_settings(tmp_path)
+    s.dataset_dirs = [tmp_path / "drive"]
+    with TestClient(create_app(s)) as c:
+        ls = c.get("/api/datasets").json()
+        assert [f["name"] for f in ls["files"]] == ["shards/shard_00002_p0.h5"] and ls["models"] == []
+        f = ls["files"][0]["path"]
+        d = c.get("/api/datasets/designs", params={"file": f}).json()["designs"]
+        assert d[0]["id"] == "d000007" and d[0]["split"] == "test" and d[0]["imported"] == []
+        assert d[0]["n_current_excitations"] == cidx.size and len(d[0]["frequencies_hz"]) == 2
+
+        r = c.post("/api/datasets/import", json={"file": f, "designs": ["d000007"], "freq_indices": [0, 1]})
+        assert r.status_code == 200, r.text
+        jobs = r.json()["jobs"]
+        assert [j["created"] for j in jobs] == [True, True]
+        # visible at once (no restart), one geometry shared by both frequencies
+        listed = c.get("/api/jobs").json()
+        assert {j["id"] for j in listed} == {j["id"] for j in jobs}
+        assert len({j["geometry_id"] for j in listed}) == 1 and len(c.get("/api/geometries").json()) == 1
+        rcs = c.get(f"/api/jobs/{jobs[0]['id']}/results/rcs", params={"tx": "theta", "rx": "theta"}).json()
+        np.testing.assert_allclose(rcs["sigma_m2"], rec.sigma[0, :, 0, 0], rtol=1e-6)
+
+        # importing again reuses the jobs; the design list shows them
+        again = c.post("/api/datasets/import", json={"file": f, "designs": ["d000007"], "freq_indices": [1]}).json()
+        assert again["jobs"][0]["id"] == jobs[1]["id"] and again["jobs"][0]["created"] is False
+        d = c.get("/api/datasets/designs", params={"file": f}).json()["designs"]
+        assert sorted(x["freq_index"] for x in d[0]["imported"]) == [0, 1]
+
+        # outside the dataset folders / unknown design / bad frequency
+        outside = tmp_path / "other.h5"
+        outside.write_bytes(b"x")
+        assert c.get("/api/datasets/designs", params={"file": str(outside)}).status_code == 403
+        assert c.post("/api/datasets/import", json={"file": f, "designs": ["d999999"]}).status_code == 404
+        assert c.post("/api/datasets/import", json={"file": f, "designs": ["d000007"],
+                                                    "freq_indices": [5]}).status_code == 422
+        assert c.post("/api/datasets/import", json={"file": f, "designs": ["d000007"],
+                                                    "model": str(tmp_path)}).status_code == 403

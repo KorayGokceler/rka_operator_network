@@ -17,7 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .geom_jobs import GeometryManager
 from .jobs import JobManager
-from .routers import geometries, jobs, reference, results, system
+from .routers import datasets, geometries, jobs, reference, results, system
 from .settings import Settings
 from .state import AppState
 from .storage import Store
@@ -75,7 +75,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def _http_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
-    for r in (system.router, geometries.router, jobs.router, results.router, reference.router):
+    for r in (system.router, geometries.router, jobs.router, results.router, reference.router, datasets.router):
         app.include_router(r)
 
     _mount_frontend(app, settings.frontend_dist)

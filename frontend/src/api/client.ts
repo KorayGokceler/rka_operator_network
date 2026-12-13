@@ -6,6 +6,10 @@ import type {
   ConvergenceResponse,
   CreateJobRequest,
   CurrentsResponse,
+  DatasetDesign,
+  DatasetImportRequest,
+  DatasetImportedJob,
+  DatasetList,
   Estimate,
   GenerateGeometryRequest,
   Geometry,
@@ -230,6 +234,12 @@ export async function getMesh(id: string): Promise<MeshData> {
 }
 
 /* --------------------------------------------------------------------- jobs */
+
+export const listDatasets = () => json<DatasetList>('/datasets');
+export const getDatasetDesigns = (file: string) =>
+  json<{ file: string; designs: DatasetDesign[] }>('/datasets/designs', undefined, { file });
+export const importDataset = (req: DatasetImportRequest) =>
+  json<{ jobs: DatasetImportedJob[] }>('/datasets/import', jsonBody('POST', req));
 
 export const listJobs = () => json<Job[]>('/jobs');
 export const getJob = (id: string) => json<Job>(`/jobs/${enc(id)}`);

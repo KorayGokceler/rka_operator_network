@@ -232,7 +232,12 @@ Arayüzü derler, backend'i (FastAPI, port 8000) arka planda başlatır ve Colab
 
 Arayüzde: **Geometri** → şekil seç (ör. Küre), boyut ve frekans gir → *Oluştur* → **Analiz kurulumu**
 → frekans, açı taraması, polarizasyon → *Başlat* → **İşler**'de canlı ilerleme → **Sonuçlar**'da RKA
-grafikleri, Mie karşılaştırması, yüzey akımı, 3B RKA deseni.""")
+grafikleri, Mie karşılaştırması, yüzey akımı, 3B RKA deseni.
+
+**Veri seti** sayfası: `DATASET_DIR` klasöründeki (varsayılan Drive'da `MyDrive/rka/shards`) TRUBA shard
+dosyalarını listeler; tasarım + frekans seçip *Aktar* deyince bitmiş iş olarak Sonuçlar'a eklenir (RKA, yüzey
+akımı, iterasyonlar). `MODEL_DIR` altında eğitilmiş surrogate çalıştırmaları (`config.json` + `.ckpt`) varsa
+sayfadaki listeden seçilip modelin tahmini de ikinci iş olarak eklenir. Drive yolu verilince Drive bağlanır.""")
 code(r'''
 FRONT = os.path.join(ROOT, "frontend")
 # Node.js >= 18 gerekli; yoksa/eskiyse indirilir
@@ -254,7 +259,28 @@ if not os.path.exists(os.path.join(FRONT, "dist", "index.html")):
     sh("npm run build --silent", cwd=FRONT, quiet=True)
     print(f"arayüz derlendi: {time.time()-t0:.0f} s")
 
-# backend'i başlat (zaten çalışıyorsa önce durdur); 12. bölüm veri aktardıktan sonra bunu yeniden çağırır
+#@markdown Veri seti sayfasının gördüğü klasörler (boş bırakılabilir)
+DATASET_DIR = "/content/drive/MyDrive/rka/shards"  #@param {type:"string"}
+MODEL_DIR = ""  #@param {type:"string"}
+SURROGATE_BRANCH = "surrogate/xattn-decoder"  #@param {type:"string"}
+if IN_COLAB and (DATASET_DIR + MODEL_DIR).find("/content/drive") >= 0 and not os.path.isdir("/content/drive/MyDrive"):
+    from google.colab import drive
+    drive.mount("/content/drive")
+if DATASET_DIR.strip():
+    os.makedirs(DATASET_DIR.strip(), exist_ok=True)
+# the model code of a trained run lives on the surrogate branch: checked out next to the repo when MODEL_DIR is set
+SRC = os.path.join(os.path.dirname(ROOT), "rka_surrogate_src")
+if MODEL_DIR.strip() and not os.path.isdir(SRC):
+    sh(f"git -C {ROOT} fetch -q --depth 1 origin {SURROGATE_BRANCH} && "
+       f"git -C {ROOT} worktree add -q --detach {SRC} FETCH_HEAD", quiet=True)
+    sh(f"pip install -q -e {SRC}/surrogate", quiet=True)         # PyTorch Colab'da hazır
+try:
+    import torch
+    SURR_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+except Exception:
+    SURR_DEVICE = "cpu"
+
+# backend'i başlat (zaten çalışıyorsa önce durdur)
 DATA_DIR = os.path.join(WORK, "backend_data")
 import urllib.request
 
@@ -264,8 +290,9 @@ def start_backend():
         BACKEND.terminate(); BACKEND.wait(5)
     except Exception:
         pass
-    env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}", RKA_SOLVER_PATH=RKA_SOLVE,
-               RKA_THREADS=str(NPROC), RKA_DATA_DIR=DATA_DIR, RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"))
+    env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{SRC}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
+               RKA_THREADS=str(NPROC), RKA_DATA_DIR=DATA_DIR, RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"),
+               RKA_DATASET_DIRS=DATASET_DIR.strip(), RKA_MODEL_DIRS=MODEL_DIR.strip(), RKA_SURROGATE_DEVICE=SURR_DEVICE)
     log = open(os.path.join(WORK, "backend.log"), "w")
     BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
                                 "--port", "8000"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -421,68 +448,16 @@ for a, (key, pol, lab) in zip(ax, (("theta_theta", "V", "VV (σθθ)"), ("phi_ph
 ax[1].set_xlabel("Gelme açısı φ (°)  [θ = 90°]"); plt.tight_layout(); plt.show()
 ''')
 
-md(r"""## 12. Veri seti: TRUBA'da üretilen tasarımları arayüzde aç
+md(r"""## 12. Veri seti: TRUBA'da üretilen tasarımlar
 
-TRUBA'nın ürettiği shard dosyalarındaki (`shard_*.h5`) tasarımları arayüze **bitmiş iş** olarak ekler: Sonuçlar
-sayfasında RKA eğrileri (362 uyarım, θ = 90°, φ 0–180°), **yüzey akımı** (RWG katsayısı saklanan uyarımlar: φ her
-10°'de bir) ve iterasyon sayıları görünür. Her tasarım ayrıca **Geometri** listesine çözülen ağıyla eklenir.
+Artık arayüzün içinden yapılıyor: shard dosyalarını (`shard_*.h5`, tek dosya ~90 MB, içinde 1 tasarım) Drive'da
+`MyDrive/rka/shards` klasörüne koyun, 8. bölümü çalıştırın (Drive bağlanır) ve arayüzde **Veri seti** sekmesini
+açın → dosya → tasarım → frekans(lar) → *Aktar* → *Sonuçları aç*. Dosyayı sonradan eklerseniz sayfadaki
+**Yenile** düğmesi yeter, backend'i yeniden başlatmak gerekmez.
 
-1. Shard'ı Drive'a koyun (ör. `MyDrive/rka/shards/shard_00002_p0.h5`; tek dosya ~90 MB, içinde 1 tasarım) ya da
-   `UPLOAD` kutusunu işaretleyip bilgisayarınızdan yükleyin.
-2. İlk çalıştırmada `DESIGNS` boş bırakın: dosyadaki tasarımlar listelenir. Sonra kimlik (ör. `d000008`) ve
-   frekans indekslerini (0 = 10 GHz … 8 = 15 GHz, adım 0.625 GHz) yazıp yeniden çalıştırın.
-3. İsteğe bağlı `MODEL_RUN`: eğitilmiş bir surrogate çalıştırmasının klasörü (ör. Drive'daki
-   `sweeps/arch_v1/anchor_Tall/s0`). Verilirse modelin aynı tasarım için tahmini ikinci bir iş olarak eklenir;
-   arayüzde ikisini sırayla seçip karşılaştırabilirsiniz. Model kodu `SURROGATE_BRANCH` dalından alınır (modeli
-   eğiten dal olmalı).
-4. Hücre backend'i yeniden başlatır; 8. bölümdeki arayüz bağlantısını yenileyin (veya aşağıda verilen yeni bağlantıyı
-   açın) → **Sonuçlar** → listeden iş.""")
-code(r'''
-#@title Shard'dan tasarım aktar { display-mode: "form" }
-SHARDS = "/content/drive/MyDrive/rka/shards/*.h5"  #@param {type:"string"}
-UPLOAD = False  #@param {type:"boolean"}
-DESIGNS = ""  #@param {type:"string"}
-FREQS = "0 4 8"  #@param {type:"string"}
-MODEL_RUN = ""  #@param {type:"string"}
-SURROGATE_BRANCH = "surrogate/xattn-decoder"  #@param {type:"string"}
-if UPLOAD and IN_COLAB:
-    from google.colab import files
-    up_dir = os.path.join(WORK, "uploaded_shards"); os.makedirs(up_dir, exist_ok=True)
-    for name, data in files.upload().items():
-        open(os.path.join(up_dir, name), "wb").write(data)
-    SHARDS = os.path.join(up_dir, "*.h5")
-elif SHARDS.startswith("/content/drive") and IN_COLAB and not os.path.isdir("/content/drive/MyDrive"):
-    from google.colab import drive
-    drive.mount("/content/drive")
-import glob as _glob
-found = sorted(_glob.glob(SHARDS))
-assert found, f"Shard bulunamadı: {SHARDS}"
-print(f"{len(found)} shard dosyası: {', '.join(os.path.basename(f) for f in found[:5])}{' ...' if len(found) > 5 else ''}")
-imp = [sys.executable, "-m", "backend.import_shard", SHARDS]
-# the model code of a trained run lives on the surrogate branch: checked out next to the repo when MODEL_RUN is set
-SRC = os.path.join(os.path.dirname(ROOT), "rka_surrogate_src")
-ienv = dict(os.environ, PYTHONPATH=f"{ROOT}:{ROOT}/python:{SRC}/surrogate", RKA_DATA_DIR=DATA_DIR)
-if not DESIGNS.strip():
-    print(subprocess.run(imp + ["--list"], cwd=ROOT, env=ienv, text=True, capture_output=True).stdout[-6000:])
-    print("Bir tasarım kimliğini DESIGNS kutusuna yazıp hücreyi yeniden çalıştırın.")
-else:
-    args = imp + ["--designs", *DESIGNS.split()]
-    if FREQS.strip():
-        args += ["--freqs", *FREQS.split()]
-    if MODEL_RUN.strip():
-        if not os.path.isdir(SRC):
-            sh(f"git -C {ROOT} fetch -q --depth 1 origin {SURROGATE_BRANCH} && "
-               f"git -C {ROOT} worktree add -q --detach {SRC} FETCH_HEAD", quiet=True)
-            sh(f"pip install -q -e {SRC}/surrogate", quiet=True)         # PyTorch Colab'da hazır
-        args += ["--model", MODEL_RUN.strip()]
-    p = subprocess.run(args, cwd=ROOT, env=ienv, text=True, capture_output=True)
-    print(p.stdout[-4000:])
-    if p.returncode != 0:
-        print(p.stderr[-4000:]); raise RuntimeError("aktarım başarısız")
-    print("backend yeniden başlatılıyor:", start_backend())
-    if IN_COLAB:
-        print("Arayüz:", eval_js("google.colab.kernel.proxyPort(8000)"), " → Sonuçlar")
-''')
+Model tahmini için 8. bölümde `MODEL_DIR` kutusuna eğitilmiş çalıştırmaların klasörünü (ör.
+`/content/drive/MyDrive/rka/runs`) yazın; sayfadaki *Model tahmini* listesinde görünürler. Komut satırı karşılığı:
+`python -m backend.import_shard "<klasör>/*.h5" --designs d000008 --freqs 4 [--model <run>]`.""")
 
 md("""## Notlar
 
