@@ -65,6 +65,17 @@ Models: `long` = anchor_T256_long (12k steps, best), `T256` = anchor_T256 (4k st
 | model `T256` alone (s0 / s1) | 44.4 / 45.6 (mean) | 1.33 / 1.52 | 1.46 / 1.65 |
 | model `T256` + nearest residual | 40.2 / 40.7 (mean) | 3.7 | – |
 
+### Extrapolation down: 2 GHz from exact solutions at 2.5 and 3 GHz
+
+| variant | current mean / median % | sigma46 dB | sigma182 dB |
+|---|---|---|---|
+| model `long` alone | **30.5 / 29.9** | **0.84** | **0.98** |
+| model `long` + nearest residual | 30.8 / 30.0 | 2.07 | 1.45 (sigma dB) |
+| nearest solved frequency | 43.5 / 40.5 | 5.60 | – |
+| envelope extrapolation, linear | 62.9 / 62.7 | 5.96 | – |
+| model `T256` alone (s0 / s1) | 41.7 / 42.8 (mean) | 1.42 / 1.49 | 1.59 / 1.62 |
+| model `T256` + nearest residual | 39.3 / 39.4 (mean) | 3.7 | – |
+
 ### Smoothness of the envelope in frequency
 
 | | envelope corr. to target | raw-coefficient corr. | corr. of model errors (long / T256) |
@@ -139,7 +150,48 @@ The saving is essentially proportional to the number of frequencies skipped (the
 * Fine frequency grid: test designs d000180-d000182 solved by dense MoM at 17 frequencies 2.0 ... 3.0 GHz step
   0.0625 GHz (14 frequencies the model never saw in training), `python -m rka_surrogate.freqhybrid gaps`.
 
-Results: see the update below (to be filled in when the runs finish).
+### Unseen frequencies inside the band (test design d000180, 17 frequencies, 14 never seen in training)
+
+`python -m rka_surrogate.freqhybrid gaps --scan-only --results "d000180=fine/d000180_*.h5" --shard mini.h5 --runs long=... T256s0=...`
+(models trained on 2.0 / 2.5 / 3.0 GHz only; current over all 182 excitations, sigma RMS dB over all 182)
+
+| GHz | `long` current mean / median % | `long` sigma dB | `T256` current mean / median % | `T256` sigma dB |
+|---|---|---|---|---|
+| **2.0000** (trained) | 30.5 / 30.4 | 0.91 | 41.2 / 42.6 | 1.29 |
+| 2.0625 | 30.8 / 30.2 | 0.86 | 41.7 / 42.8 | 1.46 |
+| 2.1250 | 31.6 / 30.8 | 1.93 | 42.2 / 43.2 | 2.30 |
+| 2.1875 | 32.3 / 31.6 | 1.38 | 42.5 / 43.7 | 2.19 |
+| 2.2500 | 32.4 / 32.3 | 1.45 | 42.3 / 44.2 | 2.83 |
+| 2.3125 | 32.3 / 32.9 | 1.27 | 42.1 / 44.0 | 2.74 |
+| 2.3750 | 32.3 / 32.9 | 1.21 | 42.2 / 43.7 | 1.99 |
+| 2.4375 | 32.0 / 33.0 | 0.91 | 42.1 / 43.6 | 1.57 |
+| **2.5000** (trained) | 31.7 / 33.3 | 0.68 | 42.2 / 43.7 | 1.45 |
+| 2.5625 | 32.0 / 33.7 | 0.89 | 42.4 / 44.1 | 1.50 |
+| 2.6250 | 32.8 / 34.3 | 1.60 | 42.7 / 44.8 | 1.92 |
+| 2.6875 | 33.7 / 35.1 | 2.65 | 43.0 / 45.5 | 2.01 |
+| 2.7500 | 33.9 / 35.2 | 1.84 | 43.1 / 45.9 | 1.89 |
+| 2.8125 | 33.9 / 35.1 | 1.90 | 43.2 / 45.8 | 2.05 |
+| 2.8750 | 33.9 / 34.7 | 1.65 | 43.2 / 45.7 | 1.93 |
+| 2.9375 | 33.7 / 34.3 | 1.36 | 43.2 / 45.7 | 1.84 |
+| **3.0000** (trained) | 33.7 / 34.2 | 0.92 | 43.4 / 45.9 | 1.48 |
+
+Averages: `long` current 32.0 % at the 3 trained vs 32.5 % at the 14 unseen frequencies; sigma 0.84 vs 1.49 dB.
+`T256` current 42.3 vs 42.6 %; sigma 1.41 vs 2.03 dB.
+
+**Answer to "trained on sampled frequencies, does it work at an unseen frequency inside the band?"** For the surface
+current: yes. The error is a smooth function of frequency and at unseen frequencies stays within the range of the
+trained ones (+0.3 to +0.5 points on average, never more than the worst trained frequency + 0.5). For sigma: it degrades
+between the training frequencies (about +0.6 dB on average, up to 2.6 dB vs 0.7-0.9 dB at the training points on this
+design). The current hardly changes while sigma does, which fits the aliased high-order log kL terms of the
+frequency embedding (section 1): small frequency-dependent errors that radiate strongly. Caveat: ONE design (two more,
+d000181/d000182, were being solved); on the large profile the 9 training frequencies sample the embedding 4.5x more
+densely. Two cheap fixes worth testing: drop the high-order sin/cos(log kL) terms (n_freq 6 -> 3) and/or train with
+frequency jitter (random kL between the sampled frequencies is not possible without labels, but a smooth embedding is).
+
+Held-out-frequency training (`hold_f1`, `hold_f2`): still running at hand-off (CPU overload, ~0.5 step/s);
+evaluate with `python -m rka_surrogate.freqhybrid model-eval --runs <freqgen>/hold_f1/s0 <freqgen>/hold_f2/s0
+--shard mini.h5 --splits test` and compare with the all-frequency anchor_T256 current error on test:
+41.7 / 42.7 / 44.4 % (s0) and 42.8 / 43.7 / 45.6 % (s1) at 2.0 / 2.5 / 3.0 GHz (section 2).
 
 ## GPU / TRUBA commands
 

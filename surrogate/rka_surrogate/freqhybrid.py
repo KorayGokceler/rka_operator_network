@@ -501,6 +501,30 @@ def current_error_eval(runs: Sequence[str], shard: str, splits: Sequence[str], c
     return out
 
 
+def frequency_scan(series: Sequence[dict], models: dict, rule_points: int = 6) -> dict:
+    """Per-frequency error of each model on finely sampled series: {name: {freq_hz: dict(cur_mean_pct,
+    cur_median_pct, sigma_rms_db)}} (current over the series' coefficient excitations, sigma over every excitation)."""
+    out: dict = {}
+    for name, mp in models.items():
+        per: dict = {}
+        for s in series:
+            p = mp[s["id"]]
+            for fi, f in enumerate(s["freqs"]):
+                d = per.setdefault(float(f), dict(rel=[], sp=[], sl=[]))
+                d["rel"].append(rel_l2(p["coef"][fi], s["coef"][fi]))
+                d["sp"].append(p["sigma"][fi])
+                d["sl"].append(s["sigma"][fi])
+        s0 = series[0]
+        out[name] = {}
+        for f, d in sorted(per.items()):
+            r = np.concatenate(d["rel"])
+            m = sigma_metrics(np.stack(d["sp"]), np.stack(d["sl"]), np.ones((len(d["sl"]), s0["sigma"].shape[1]), bool),
+                              s0["exc_theta"], s0["exc_phi"], s0["exc_pol"])
+            out[name][f] = dict(cur_mean_pct=100 * float(r.mean()), cur_median_pct=100 * float(np.median(r)),
+                                sigma_rms_db=float(m["rms_db"]))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -532,6 +556,7 @@ def main(argv=None):
     g.add_argument("--offsets", type=int, nargs="+", default=[1, 2, 4, 8])
     g.add_argument("--cache-dir", default=None)
     g.add_argument("--out", default=None)
+    g.add_argument("--scan-only", action="store_true", help="only the per-frequency model error (frequency_scan)")
     c = sub.add_parser("cost")
     c.add_argument("--freqs-ghz", type=float, nargs="+", default=[10.0 + 0.625 * i for i in range(9)])
     c.add_argument("--n-exc", type=int, default=362)
@@ -587,7 +612,17 @@ def main(argv=None):
             t0 = time.perf_counter()
             models[name] = model_predictions(run, args.shard, series, args.cache_dir)
             print(f"[gaps] predictions of {name}: {time.perf_counter() - t0:.0f} s", flush=True)
+        scan = frequency_scan(series, models) if models else {}
+        for name, per in scan.items():
+            print(f"\n## per-frequency error of {name} (current mean / median %, sigma RMS dB)")
+            for f, d in per.items():
+                print(f"{f / 1e9:8.4f} GHz  {d['cur_mean_pct']:6.1f} / {d['cur_median_pct']:6.1f} %  {d['sigma_rms_db']:5.2f} dB")
+        if args.scan_only:
+            if args.out:
+                json.dump(scan, open(args.out, "w"), indent=1)
+            return scan
         r = gap_study(series, models, args.gaps, args.offsets)
+        r["scan"] = {n: {str(f): d for f, d in per.items()} for n, per in scan.items()}
         df = np.diff(r["freqs_hz"]).mean()
         for kind, unit in (("interp", "gap"), ("onesided", "offset")):
             for G, res in r[kind].items():

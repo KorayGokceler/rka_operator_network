@@ -105,6 +105,10 @@ def test_study_series_exact_for_frequency_independent_envelope():
     assert res["modelcorr_sigma_db_linear:m"]["all/rms_db"] < 1e-9     # a constant bias is removed exactly
     assert res["modelcorr_env_linear:m"]["cur_median_pct"] < 1e-7
     assert res["_diagnostics"]["env_corr_to_target"] == pytest.approx(1.0)
+    scan = fh.frequency_scan([des], {"m": model})
+    assert set(scan["m"]) == {2e9, 2.5e9, 3e9}
+    assert scan["m"][2.5e9]["cur_mean_pct"] == pytest.approx(5.0) and scan["m"][2e9]["cur_median_pct"] == pytest.approx(5.0)
+    assert scan["m"][3e9]["sigma_rms_db"] == pytest.approx(10 * np.log10(1.1), rel=1e-6)
     g = fh.gap_study([des], {"m": model}, gaps=[2], offsets=[1])
     assert g["interp"][2]["env_linear"]["cur_mean_pct"] < 1e-7
     assert g["onesided"][1]["env_nearest"]["cur_mean_pct"] < 1e-7
