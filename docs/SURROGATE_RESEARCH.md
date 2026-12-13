@@ -42,6 +42,34 @@ sıralaması var. EM'e özel çalışmalar ise **PO/fizik tabanı + yerel GNN + 
 faz-0 modeli zaten ikinci reçeteyi izliyor. Açık soru, küresel karıştırıcının hangisi olacağı ve head'in uyarıma bağlı
 küresel bağlaşıma ihtiyacı olup olmadığı.
 
+### 2b. Salınımlı dalga alanları ve sıralama metriği (ikinci tarama)
+
+Bu taramadaki rakamlar makale özetlerinden alındı; tam metinler doğrulanmadı.
+
+* **Düzlem dalga × öğrenilmiş genlik.**
+  * PWNN: yönleri öğrenilen PWPUM, sabit yönlerden çok daha iyi. [arXiv 2012.13870](https://arxiv.org/abs/2012.13870)
+  * NAP-Wave (2026): sinirsel genlik × tam düzlem dalga, lineer katsayılar kapalı formda; heterojen ortamlarda ~%5–10
+    göreli L2. [arXiv 2611.19603](https://arxiv.org/abs/2611.19603)
+  * PE-PINN (2026): öğrenilir zarf × bilinen taşıyıcı; düz PINN'in başarısız olduğu >20 λ alanlarda çalışıyor.
+    [arXiv 2603.02231](https://arxiv.org/abs/2603.02231)
+  * Klasik CEM'de faz-çıkarımlı tabanlar (PEBF/APEx): içbükey ve kavite bölgelerinde **birden fazla faz** gerekiyor.
+    [Burkholder](https://www.cscamm.umd.edu/programs/hfw05/burkholder_hfw05.pdf)
+  * Sonuç: H5'i destekliyor. `enrich_waves`, PO/gelen faz terimini sabit tutup ek dalgalar ekleyecek biçimde tasarlandı.
+* **Frekans aktarımı:** APEX (2026), genliğin frekanslar arası aktarıldığını, fazın ise aktarılmadığını gösteriyor;
+  log-genlik + sin/cos faz kodlaması öneriyor. [arXiv 2605.26732](https://arxiv.org/abs/2605.26732)
+* **U-PINet ablasyonları:**
+  * EFIE kalıntı kaybı çıkarılınca RCS RMSE 2.65 → 3.45 dB oluyor.
+  * Uzak alan hiyerarşisi çıkarılınca RCS hatası 2.95 → 3.76 dB oluyor, akım hatası ise aynı kalıyor. Yani kayıplar uzak
+    alan üzerinden kurulmalı; bizde `sigma`/`F` kayıpları zaten böyle.
+  * Elektriksel boyutu bizimkinden çok küçük (uçak 0.5–2 GHz).
+* **Sıralama metriği:** Offline MBO (ICLR 2025), ikili/listeli sıralama kayıplarının MSE'ye göre Spearman'ı iyileştirdiğini
+  gösteriyor. [PDF](https://proceedings.iclr.cc/paper_files/paper/2025/file/768c19273e20fa09147885d03da7550f-Paper-Conference.pdf)
+  Bu nedenle `loss.rank` eklendi.
+* **Simetri artırması:** fotonik yapılarda ~10× veri verimliliği bildiriliyor. [arXiv 2607.12810](https://arxiv.org/abs/2607.12810)
+  Bizdeki karşılığı `mirror_augment`.
+* **Boşluk:** kL ≈ 100–150'de parametrik tasarım ailesi üzerinde monostatik akım/RKA surrogate'i yayınlanmamış. Bizim
+  ayar yayınlanmış en ileri noktanın ötesinde.
+
 ## 3. Hipotezler
 
 * **H1 (karıştırıcı):** AB-UPT çapa dikkati + RoPE, Galerkin lineer dikkatten daha iyi. Gerekçe: softmax dikkat
