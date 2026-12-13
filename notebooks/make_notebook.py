@@ -24,6 +24,10 @@ de olur). İlk kurulum + derleme ücretsiz Colab'da ~4–6 dk sürer.
 | 9 | (İsteğe bağlı) herkese açık tünel — cloudflared | < 1 dk |
 | 10 | **1 milyon bilinmeyen** MLFMA kabul testi | ~5–10 dk, ≥ 10 GB RAM |
 | 11 | **Gerçek CAD:** Austin PRIME uçağı (IGES) → arayüzde çöz → ölçümle karşılaştır | yükleme ~1 dk, çözüm 10 dk–saatler |
+| 12 | **Veri seti:** TRUBA shard'ındaki tasarımları (Drive'dan) arayüzde aç, isterseniz model tahminiyle yan yana | ~1 dk |
+
+> Yalnızca veri setine bakacaksanız 1–5 (4. adım derleme; atlanamaz, backend çözücüyü bekler), **8** ve **12**'yi
+> çalıştırmanız yeterli.
 
 > İpucu: daha hızlı derleme ve 1M testi için `Çalışma zamanı → Çalışma zamanı türünü değiştir`'den
 > yüksek RAM / daha çok çekirdekli bir CPU çalışma zamanı seçebilirsiniz. GPU gerekmez.
@@ -33,7 +37,7 @@ md("## 1. Ayarlar ve makine bilgisi")
 code(r'''
 #@title Ayarlar { display-mode: "form" }
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"  #@param {type:"string"}
-BRANCH = "claude/relaxed-dirac-jdbuzu"  #@param {type:"string"}
+BRANCH = "ui/dataset-import"  #@param {type:"string"}
 
 import os, sys, subprocess, time, json, multiprocessing, shutil
 IN_COLAB = "google.colab" in sys.modules
@@ -250,26 +254,29 @@ if not os.path.exists(os.path.join(FRONT, "dist", "index.html")):
     sh("npm run build --silent", cwd=FRONT, quiet=True)
     print(f"arayüz derlendi: {time.time()-t0:.0f} s")
 
-# backend'i başlat (zaten çalışıyorsa önce durdur)
-try:
-    BACKEND.terminate(); BACKEND.wait(5)
-except Exception:
-    pass
-env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}", RKA_SOLVER_PATH=RKA_SOLVE,
-           RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"),
-           RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"))
-BACKEND_LOG = open(os.path.join(WORK, "backend.log"), "w")
-BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
-                            "--port", "8000"], cwd=ROOT, env=env, stdout=BACKEND_LOG, stderr=subprocess.STDOUT)
+# backend'i başlat (zaten çalışıyorsa önce durdur); 12. bölüm veri aktardıktan sonra bunu yeniden çağırır
+DATA_DIR = os.path.join(WORK, "backend_data")
 import urllib.request
-for _ in range(60):
+
+def start_backend():
+    global BACKEND
     try:
-        health = json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2)); break
+        BACKEND.terminate(); BACKEND.wait(5)
     except Exception:
-        time.sleep(1)
-else:
+        pass
+    env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}", RKA_SOLVER_PATH=RKA_SOLVE,
+               RKA_THREADS=str(NPROC), RKA_DATA_DIR=DATA_DIR, RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"))
+    log = open(os.path.join(WORK, "backend.log"), "w")
+    BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
+                                "--port", "8000"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    for _ in range(60):
+        try:
+            return json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2))
+        except Exception:
+            time.sleep(1)
     print(open(os.path.join(WORK, "backend.log")).read()[-3000:]); raise RuntimeError("backend başlamadı")
-print("backend:", health)
+
+print("backend:", start_backend())
 
 if IN_COLAB:
     from google.colab.output import eval_js
@@ -412,6 +419,69 @@ for a, (key, pol, lab) in zip(ax, (("theta_theta", "V", "VV (σθθ)"), ("phi_ph
             print(f"{lab} vs {fname}: Austin ort. hata = {austin_error(phi, s_db, p, d):.2f} dB")
     a.set(ylabel="RKA (dBsm)", title=f"PRIME kapalı kanal, {f_job/1e9:.2f} GHz — {lab}"); a.grid(alpha=.3); a.legend()
 ax[1].set_xlabel("Gelme açısı φ (°)  [θ = 90°]"); plt.tight_layout(); plt.show()
+''')
+
+md(r"""## 12. Veri seti: TRUBA'da üretilen tasarımları arayüzde aç
+
+TRUBA'nın ürettiği shard dosyalarındaki (`shard_*.h5`) tasarımları arayüze **bitmiş iş** olarak ekler: Sonuçlar
+sayfasında RKA eğrileri (362 uyarım, θ = 90°, φ 0–180°), **yüzey akımı** (RWG katsayısı saklanan uyarımlar: φ her
+10°'de bir) ve iterasyon sayıları görünür. Her tasarım ayrıca **Geometri** listesine çözülen ağıyla eklenir.
+
+1. Shard'ı Drive'a koyun (ör. `MyDrive/rka/shards/shard_00002_p0.h5`; tek dosya ~90 MB, içinde 1 tasarım) ya da
+   `UPLOAD` kutusunu işaretleyip bilgisayarınızdan yükleyin.
+2. İlk çalıştırmada `DESIGNS` boş bırakın: dosyadaki tasarımlar listelenir. Sonra kimlik (ör. `d000008`) ve
+   frekans indekslerini (0 = 10 GHz … 8 = 15 GHz, adım 0.625 GHz) yazıp yeniden çalıştırın.
+3. İsteğe bağlı `MODEL_RUN`: eğitilmiş bir surrogate çalıştırmasının klasörü (ör. Drive'daki
+   `sweeps/arch_v1/anchor_Tall/s0`). Verilirse modelin aynı tasarım için tahmini ikinci bir iş olarak eklenir;
+   arayüzde ikisini sırayla seçip karşılaştırabilirsiniz. Model kodu `SURROGATE_BRANCH` dalından alınır (modeli
+   eğiten dal olmalı).
+4. Hücre backend'i yeniden başlatır; 8. bölümdeki arayüz bağlantısını yenileyin (veya aşağıda verilen yeni bağlantıyı
+   açın) → **Sonuçlar** → listeden iş.""")
+code(r'''
+#@title Shard'dan tasarım aktar { display-mode: "form" }
+SHARDS = "/content/drive/MyDrive/rka/shards/*.h5"  #@param {type:"string"}
+UPLOAD = False  #@param {type:"boolean"}
+DESIGNS = ""  #@param {type:"string"}
+FREQS = "0 4 8"  #@param {type:"string"}
+MODEL_RUN = ""  #@param {type:"string"}
+SURROGATE_BRANCH = "surrogate/xattn-decoder"  #@param {type:"string"}
+if UPLOAD and IN_COLAB:
+    from google.colab import files
+    up_dir = os.path.join(WORK, "uploaded_shards"); os.makedirs(up_dir, exist_ok=True)
+    for name, data in files.upload().items():
+        open(os.path.join(up_dir, name), "wb").write(data)
+    SHARDS = os.path.join(up_dir, "*.h5")
+elif SHARDS.startswith("/content/drive") and IN_COLAB and not os.path.isdir("/content/drive/MyDrive"):
+    from google.colab import drive
+    drive.mount("/content/drive")
+import glob as _glob
+found = sorted(_glob.glob(SHARDS))
+assert found, f"Shard bulunamadı: {SHARDS}"
+print(f"{len(found)} shard dosyası: {', '.join(os.path.basename(f) for f in found[:5])}{' ...' if len(found) > 5 else ''}")
+imp = [sys.executable, "-m", "backend.import_shard", SHARDS]
+# the model code of a trained run lives on the surrogate branch: checked out next to the repo when MODEL_RUN is set
+SRC = os.path.join(os.path.dirname(ROOT), "rka_surrogate_src")
+ienv = dict(os.environ, PYTHONPATH=f"{ROOT}:{ROOT}/python:{SRC}/surrogate", RKA_DATA_DIR=DATA_DIR)
+if not DESIGNS.strip():
+    print(subprocess.run(imp + ["--list"], cwd=ROOT, env=ienv, text=True, capture_output=True).stdout[-6000:])
+    print("Bir tasarım kimliğini DESIGNS kutusuna yazıp hücreyi yeniden çalıştırın.")
+else:
+    args = imp + ["--designs", *DESIGNS.split()]
+    if FREQS.strip():
+        args += ["--freqs", *FREQS.split()]
+    if MODEL_RUN.strip():
+        if not os.path.isdir(SRC):
+            sh(f"git -C {ROOT} fetch -q --depth 1 origin {SURROGATE_BRANCH} && "
+               f"git -C {ROOT} worktree add -q --detach {SRC} FETCH_HEAD", quiet=True)
+            sh(f"pip install -q -e {SRC}/surrogate", quiet=True)         # PyTorch Colab'da hazır
+        args += ["--model", MODEL_RUN.strip()]
+    p = subprocess.run(args, cwd=ROOT, env=ienv, text=True, capture_output=True)
+    print(p.stdout[-4000:])
+    if p.returncode != 0:
+        print(p.stderr[-4000:]); raise RuntimeError("aktarım başarısız")
+    print("backend yeniden başlatılıyor:", start_backend())
+    if IN_COLAB:
+        print("Arayüz:", eval_js("google.colab.kernel.proxyPort(8000)"), " → Sonuçlar")
 ''')
 
 md("""## Notlar
