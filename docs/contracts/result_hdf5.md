@@ -35,6 +35,11 @@ Written by `rka_solve` (C++, core/io) and by `backend/mock_solver.py`; read by t
 /mesh/rwg/vert_plus, vert_minus i32 (N,) free vertices of T+ / T-
                         (only with outputs.save_rwg; the ordering IS the unknown ordering of the solve.
                          /mesh/vertices and /mesh/triangles are the mesh actually solved, after orientation fixes.)
+/operator/rhs_re, rhs_im       f64 (Na*Np, N)  right-hand side v_e of every excitation (outputs.save_rhs), same row
+                        weights as the system matrix (CFIE: alpha V^E + (1-alpha) eta0 V^H);  /operator/rhs_index i32
+/operator/applied_re, applied_im  f64 (M, N)  y_m = Z x_m for the vectors of outputs.apply_operator (dense matrix or
+                        MLFMA operator, same formulation as the solve); /operator/applied_index i32 (M,) = the
+                        excitation_index labels of the input file. Z x - v is the residual of a candidate solution x.
 ```
 
 Groups that are not produced (e.g. `/currents` with save_currents = none) are simply absent.

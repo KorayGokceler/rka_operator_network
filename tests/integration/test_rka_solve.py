@@ -587,3 +587,46 @@ def test_initial_guess_mlfma(run_solver, meshes, tmp_path):
     n_warm = warm.of("excitation_done")[0]["iterations"]
     print("\nMLFMA GMRES iterations: cold", n_cold, "| 5% perturbed guess", n_warm)
     assert n_warm < n_cold
+
+
+def _operator_rows(path, name):
+    import h5py
+    with h5py.File(path, "r") as f:
+        g = f["operator"]
+        return np.asarray(g[f"{name}_index"]), np.asarray(g[f"{name}_re"]) + 1j * np.asarray(g[f"{name}_im"])
+
+
+def test_operator_outputs(run_solver, meshes, tmp_path):
+    """outputs.save_rhs / outputs.apply_operator / solver.type none: Z x_exact reproduces the RHS (dense and MLFMA)."""
+    mesh = meshes["sphere_ka1"]
+    exc = mono([0.0, 60.0], pols=("theta", "phi"))
+    ref = run_solver(job(mesh, method="mom", excitation=exc, solver={"type": "direct"},
+                         outputs={"save_currents": "none", "save_coefficients": True, "save_rhs": True}))
+    assert ref.rc == 0, ref.stderr
+    with ResultFile(ref.output) as rf:
+        X = np.stack([rf.coefficients(e) for e in range(4)])
+    ridx, V = _operator_rows(ref.output, "rhs")
+    assert list(ridx) == [0, 1, 2, 3] and V.shape == X.shape
+    vp = tmp_path / "x.h5"
+    _write_guess(vp, [7, 3, 5, 1], X)                          # labels are free
+    r = run_solver(job(mesh, method="mom", excitation=exc, solver={"type": "none"},
+                       outputs={"save_currents": "none", "apply_operator": str(vp)}))
+    assert r.rc == 0, r.stderr
+    aidx, Y = _operator_rows(r.output, "applied")
+    assert list(aidx) == [7, 3, 5, 1]
+    assert np.max(np.linalg.norm(Y - V, axis=1) / np.linalg.norm(V, axis=1)) < 1e-8
+    assert not r.of("excitation_done")
+    with ResultFile(r.output) as rf:
+        assert np.all(np.isnan(rf.sigma_m2()))
+    bad = tmp_path / "short.h5"
+    _write_guess(bad, [0], X[:1, :10])
+    assert run_solver(job(mesh, method="mom", excitation=exc, solver={"type": "none"},
+                          outputs={"apply_operator": str(bad)})).rc == 2
+    if _mlfma_available(run_solver, meshes):
+        m = run_solver(job(mesh, method="mlfma", excitation=exc, solver={"type": "none"},
+                           outputs={"save_currents": "none", "apply_operator": str(vp), "save_rhs": True}))
+        assert m.rc == 0, m.stderr
+        _, Ym = _operator_rows(m.output, "applied")
+        _, Vm = _operator_rows(m.output, "rhs")
+        np.testing.assert_allclose(Vm, V, rtol=0, atol=1e-10 * np.abs(V).max())
+        assert np.max(np.linalg.norm(Ym - V, axis=1) / np.linalg.norm(V, axis=1)) < 2e-2

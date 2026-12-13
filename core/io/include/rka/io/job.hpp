@@ -41,7 +41,8 @@ struct JobConfig {
   double mlfma_leaf_box_wavelengths = 0.25;
   bool mlfma_near_field_single = true;  // near_field_precision "single" | "double"
 
-  // solver: type "auto" | "gmres" | "fgmres" | "bicgstab" | "direct"; preconditioner
+  // solver: type "auto" | "gmres" | "fgmres" | "bicgstab" | "direct" | "none" (no solve: operator outputs only);
+  // preconditioner
   // "auto" | "none" | "block_jacobi" | "ilu0" | "sai"
   std::string solver = "auto";
   int restart = 50;
@@ -72,6 +73,11 @@ struct JobConfig {
   std::size_t coeff_every = 0;            // {"every": k}: 0, k, 2k, ... (0 = not used)
   std::vector<std::size_t> coeff_list;    // explicit list (sorted, unique)
   bool save_rwg = false;                  // write /mesh/rwg/*
+  // outputs.save_rhs: write the right-hand side of every excitation (/operator/rhs_*), same weights as the matrix.
+  bool save_rhs = false;
+  // outputs.apply_operator: HDF5 file of vectors (initial_guess layout: excitation_index = row labels, coeff_re/_im
+  // (M, N)); the solver writes y_m = Z x_m to /operator/applied_* (dense matrix or MLFMA operator). Empty = none.
+  std::string apply_operator;
 
   std::string raw_json;  // the job.json text (stored as /meta config_json)
 
