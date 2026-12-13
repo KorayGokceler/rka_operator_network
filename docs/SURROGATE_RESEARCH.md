@@ -140,8 +140,9 @@ Sonuçlar:
 * **Varsayılan T = 2048, bandın üst ucunda hedefin üstünde bir taban koyuyor** (15 GHz'de 1.8 dB; hedef sektörde
   ≤ 1 dB). Ağ ne kadar iyi olursa olsun arch_v1'in T=2048 varyantları burada takılacak. Taban frekansla hızla büyüyor
   (token başına düşen dalga boyu² sayısı), 10 GHz'de 0.47 dB.
-* Katsayı düzeyindeki hata çok daha büyük: T=2048'de %24. Yani `coef` kaybı, interp modellerde erişilemeyecek bir
-  hedefi zorluyor; ağırlığı bu yüzden değerlendirilmeli (xattn'da bu taban yok).
+* Katsayı düzeyindeki hata çok daha büyük: T=2048'de %24 (uzak alanda büyük ölçüde sönen, yerel ve hızlı değişen
+  bileşenler). `coef` kaybı karesel L2 olduğu için erişilemeyen kısım yalnız sabit bir taban (~0.06) ekliyor, gradyanı
+  saptırmıyor. Ama eğitim eğrisinde `train/coef` interp modellerde bu tabanın altına inemez; xattn'da bu taban yok.
 * Alt-örnekleme (uzak alanı yalnız token RWG'lerinden hesaplamak) 3–8 dB; kullanılamaz. Uzak alan her zaman tam
   mesh'te hesaplanmalı (şu anki tasarım).
 * İki çıkış yolu var: token sayısını artırmak (T=8192'de 0.31 dB) ya da decoder'ı öğrenmek (§4d). İkisi de arch_v1'de

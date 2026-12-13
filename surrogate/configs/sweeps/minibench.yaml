@@ -38,3 +38,5 @@ variants:
   anchor_T256: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128}
   anchor_Tall: {model.backbone: anchor, data.token_budget: null, model.n_anchors: 256}
   po_fine: {train.max_steps: 0, model.decoder: xattn}   # untrained xattn = PO on the full mesh (po = interpolated PO)
+  anchor_xattn_T256: {model.backbone: anchor, model.decoder: xattn, data.interp_k: 8, data.token_budget: 256,
+                      model.n_anchors: 128}
