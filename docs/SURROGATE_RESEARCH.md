@@ -110,6 +110,75 @@ Bu taramadaki rakamlar makale özetlerinden alındı; tam metinler doğrulanmad�
   ve tek bir tablo yazıyor (`results.md`). Yeniden başlatılabilir: biten koşuyu atlıyor, yarım kalanı `last.ckpt`'den
   sürdürüyor.
 
+### 4b. CPU mini benchmark (dal: `surrogate/minibench`)
+
+`python -m rka_py.datagen.minibench --out data/minibench`: stand-in uçak morfu, 10 mm mesh, N = 2922 RWG,
+2.0/2.5/3.0 GHz, 182 uyarım (θ=90°, φ 2° adımlı × 2 polarizasyon), yoğun MoM LU. 220 tasarım (160 eğitim / 20 val /
+20 test / 20 ood) 4 çekirdekte ~30 dakika sürüyor. 2–3 GHz'in oranı 10–15 GHz ile aynı (1.5), yani bant genişliği
+PRIME ile aynı. Mini benchmark mutlak dB değerleri için değil, **mimarileri sıralamak** için.
+
+Token bütçesi oracle'a göre seçildi (§4c): T = 64 (T/N = 0.02) mini'de 3 GHz'de 1.7 dB taban veriyor. Bu, PRIME'ın
+15 GHz'de T = 2048 ile gördüğü tabanla (1.8 dB) aynı rejim. İlk sürümdeki T = 1024 tabansızdı ve decoder sorusunu hiç
+test etmiyordu.
+
+### 4c. Token oracle: sabit enterpolasyonun koyduğu taban
+
+`python -m rka_surrogate.tools.token_study result.h5 --budgets ...`: solver'ın gerçek akımı (faz çıkarılmış zarf)
+T token'a en küçük kareler ile izdüşürülüyor, sabit enterpolasyonla tüm RWG'lere geri dağıtılıyor ve tam uzak-alan
+integralinden σ hesaplanıyor. Çıkan hata, **mükemmel bir ağın bile** bu token + enterpolasyon tasarımıyla
+aşamayacağı tabandır. 10 uyarım (θ=90°, φ = 0/45/90/135/180°, iki polarizasyon), eş-kutup σ RMS dB:
+
+| Geometri | f | N | T=64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 8192 | 16384 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PRIME tabanı (2 mm), MLFMA | 10 GHz | 66 474 | | | | | | 0.47 | 0.22 | 0.10 | 0.04 |
+| PRIME tabanı (2 mm), MLFMA | 15 GHz | 66 474 | | | | | | **1.78** | 0.69 | 0.31 | 0.05 |
+| mini d000000, MoM | 3 GHz | 2 922 | **1.73** | 0.54 | 0.23 | 0.07 | 0.01 | | | | |
+
+(Küre, ka ≈ 6.3, N = 7680: T/N = 0.01 → 0.38 dB, 0.02 → 0.14, 0.06 → 0.02, 0.25 → 0.00.)
+
+Sonuçlar:
+* **Varsayılan T = 2048, bandın üst ucunda hedefin üstünde bir taban koyuyor** (15 GHz'de 1.8 dB; hedef sektörde
+  ≤ 1 dB). Ağ ne kadar iyi olursa olsun arch_v1'in T=2048 varyantları burada takılacak. Taban frekansla hızla büyüyor
+  (token başına düşen dalga boyu² sayısı), 10 GHz'de 0.47 dB.
+* Katsayı düzeyindeki hata çok daha büyük: T=2048'de %24. Yani `coef` kaybı, interp modellerde erişilemeyecek bir
+  hedefi zorluyor; ağırlığı bu yüzden değerlendirilmeli (xattn'da bu taban yok).
+* Alt-örnekleme (uzak alanı yalnız token RWG'lerinden hesaplamak) 3–8 dB; kullanılamaz. Uzak alan her zaman tam
+  mesh'te hesaplanmalı (şu anki tasarım).
+* İki çıkış yolu var: token sayısını artırmak (T=8192'de 0.31 dB) ya da decoder'ı öğrenmek (§4d). İkisi de arch_v1'de
+  (`anchor_T8192`, `anchor_Tall`, `anchor_xattn`) ve mini benchmark'ta (`anchor_T256`, `anchor_Tall`,
+  `anchor_xattn`) karşılaştırılıyor.
+* Düzlem-dalga zenginleştirmeli decoder (`enrich_waves`): kürede hiçbir token ek dalga seçmedi (pürüzsüz zarf).
+  PRIME'da oracle'ı çok yavaş (token başına Python döngüsü); ölçülmedi.
+
+### 4d. Öğrenilen decoder: `model.decoder: xattn` (dal: `surrogate/xattn-decoder`)
+
+Sabit decoder (token → RWG ters-mesafe enterpolasyonu) modelin doğruluğuna bir taban koyar: T token ile en iyi
+token değerleri bile enterpolasyondan sonra tam akımı veremez (§4c oracle). GNOT / AB-UPT'deki
+encoder–processor–decoder ayrımıyla bu taban kaldırılıyor:
+
+```
+trunk (T token, değişmedi)                                   tasarım×frekans başına bir kez
+u_n  = LocalCrossAttn( q = Enc(RWG n'nin kendi özellikleri),  k/v = en yakın interp_k token
+                       + göreli geometri (c_n − x_j)/aralık, |·|, n_n·n_j ;  log w_nj ön-bilgi )      N × dec_dim
+uyarım başına (uzak-alan parça döngüsü içinde, checkpoint'li)
+dJ~_n = MLP( FiLM(u_n; uyarım) ⊕ RWG n'de geliş özellikleri )
+I~_n  = ν_n · [ J~_PO(n_n)  +  Σ_j w_nj dJ~_tok,j  +  dJ~_n ]
+```
+
+* Sorgu gömmesi token'larla **aynı** giriş kodlayıcısını kullanıyor; RWG n, token olsaydı alacağı ilk gömmeyi alıyor.
+* PO artık her RWG'de hesaplanıyor (enterpolasyon yok). Bu yüzden eğitimsiz xattn modeli **tam solver mesh'inde
+  kolokasyon PO'ya** eşit (testli). Sweep'teki `po_fine` satırı bu tabanı, `po` satırı ise T=2048 enterpole PO'yu
+  verir; aradaki fark tek başına enterpolasyonun PO'da kaybettirdiği doğruluktur.
+* Maliyet O(N·K): dikkat yalnız en yakın K token'a. Uyarım başı iş her RWG'de küçük bir MLP (varsayılan 64 genişlik).
+  Hem çapraz dikkat (`dec_chunk`) hem MLP parçalı; `grad_checkpoint` ile geri yayılımda yeniden hesaplanıyor (testli:
+  sonuç ve gradyan değişmiyor). `predict_coefficients` ileri geçişle aynı katsayıları veriyor (testli).
+* Veri: `data.fine_features` her RWG'nin statik özelliklerini taşıyor (66k × 21 float ≈ 5.6 MB/tasarım). `decoder:
+  xattn` seçilince eğitim, sweep ve çıkarım bunu kendiliğinden açıyor; eski önbellek dosyası bu alanı içermiyorsa
+  yeniden üretiliyor.
+* Sweep varyantları: `anchor_xattn`, `galerkin_xattn` (interp_k 8) ve `po_fine`. Karşılaştırılacaklar: `anchor`
+  (aynı T, sabit decoder), `anchor_T8192` / `anchor_Tall` (daha çok token). Sorulan soru: doğruluk için token sayısını mı
+  artırmalı, yoksa decoder'ı mı öğrenmeli; hangisi daha ucuz?
+
 ## 5. Test protokolü (TRUBA veya Colab; GPU)
 
 **Aşama 0, kurulum (bir kez).**

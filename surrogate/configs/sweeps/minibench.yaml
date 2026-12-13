@@ -7,20 +7,21 @@ name: minibench
 base: ../base.yaml
 seeds: [0]
 common:
-  train.max_steps: 2000
+  train.max_steps: 4000
   train.max_epochs: 1000
   train.warmup_steps: 100
   train.accelerator: cpu
   train.progress_bar: false
   train.log_every_n_steps: 50
-  data.token_budget: 1024          # N = 2922 RWG -> T/N = 0.35
+  data.token_budget: 64            # N = 2922 RWG -> T/N = 0.02: token oracle floor 1.7 dB at 3 GHz, the same regime as
+                                   # PRIME with T = 2048 at 15 GHz (1.8 dB; docs/SURROGATE_RESEARCH.md §4c)
   data.n_exc_per_item: 16
   data.batch_size: 2
   model.dim: 96
   model.head_dim: 96
   model.rff_dim: 48
   model.cond_dim: 48
-  model.n_anchors: 256
+  model.n_anchors: 32
   model.n_slices: 32
 variants:
   po: {train.max_steps: 0}
@@ -32,5 +33,8 @@ variants:
   anchor_headmix: {model.backbone: anchor, model.head_mix_layers: 2}
   anchor_norope: {model.backbone: anchor, model.rope: false}
   anchor_nomp: {model.backbone: anchor, model.local_mp: false}
+  # --- the token / decoder question (oracle floors at 3 GHz: T=64 1.7 dB, T=256 0.23 dB, T=N none)
   anchor_xattn: {model.backbone: anchor, model.decoder: xattn, data.interp_k: 8}
-  po_fine: {train.max_steps: 0, model.decoder: xattn}
+  anchor_T256: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128}
+  anchor_Tall: {model.backbone: anchor, data.token_budget: null, model.n_anchors: 256}
+  po_fine: {train.max_steps: 0, model.decoder: xattn}   # untrained xattn = PO on the full mesh (po = interpolated PO)
