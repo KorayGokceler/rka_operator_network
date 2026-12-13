@@ -1,0 +1,22 @@
+# Equal-budget fine-tune of a trained (unconditioned) run with and without context conditioning
+# (docs/research/conditioned-context.md). Both variants start from the same checkpoint (train.init_from, required) and
+# train the same number of steps; the context model's new layers are zero-initialised, so it starts as the base model.
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/context_ft.yaml --shards "data/*.h5" \
+#       --out sweeps/context_ft --override train.init_from=sweeps/arch_v1/anchor/s0 <the base run's model/data overrides>
+# Each run writes context.md / result.json["context"]: sigma RMS dB + RWG-coefficient error vs k = 0, 2, 4, 8 solved.
+name: context_ft
+base: ../base.yaml
+seeds: [0]
+common:
+  train.max_steps: 4000
+  train.max_epochs: 1000
+  train.lr: 3.0e-4
+  train.warmup_steps: 100
+  train.progress_bar: false
+  data.token_budget: 2048
+  data.n_exc_per_item: 32
+  model.backbone: anchor
+  model.n_anchors: 512
+variants:
+  ft_base: {}
+  ft_ctx8: {model.context: true, data.ctx_max: 8, data.ctx_eval: 4}

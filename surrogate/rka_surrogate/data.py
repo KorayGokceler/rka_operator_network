@@ -7,6 +7,12 @@ slices labels. Extensions accepted by the reader (all optional, not yet written 
     `sigma_m2` also marks a missing label.
   * `solve_seconds_per_exc` f32 (Nf, Na*Np) per design: per-excitation solver seconds (NaN = unknown).
 `label_fraction` / `label_block` emulate partial labels on fully labelled shards (deterministic per design).
+
+Context excitations (hybrid MLFMA + model, docs/research/conditioned-context.md): with `ctx_max` > 0 (training) every
+item also carries k ~ U{0..ctx_max} SOLVED excitations of the same design and frequency (only stored-coefficient
+excitations qualify: their RWG coefficients are the context), drawn at random and removed from the item's targets;
+with `ctx_eval` = k > 0 (evaluation) k stored-coefficient excitations evenly spread over the sweep are the context and
+are masked out of the labels (metrics are computed on the remaining, predicted excitations only).
 """
 from __future__ import annotations
 
@@ -31,7 +37,20 @@ DEFAULT_DATA = dict(
     n_exc_per_item=32, max_coef_exc=2, label_fraction=1.0, label_block=1, label_seed=0, mirror_augment=False,
     cache_dir=None, freq_indices=None, design_ids=None, batch_size=1, num_workers=0, preload=True,
     fine_features=False,     # also ship the static features of EVERY RWG (rwg_feat, (N,F)): needed by model.decoder=xattn
+    ctx_max=0,               # train: k ~ U{0..ctx_max} solved context excitations per item (0 = no context keys at all)
+    ctx_eval=0,              # eval: k evenly spread stored-coefficient excitations as context (masked out of the labels)
 )
+
+
+def context_eval_ids(coef_idx: np.ndarray, valid: np.ndarray, k: int) -> np.ndarray:
+    """k stored-coefficient excitations evenly spread over the sweep (cell centres of k equal slices of the sorted
+    stored, labelled excitations): the deterministic context set of an evaluation (the user solves k of them)."""
+    avail = np.intersect1d(np.asarray(coef_idx, dtype=np.int64), np.asarray(valid, dtype=np.int64))
+    k = min(int(k), avail.size)
+    if k <= 0:
+        return np.zeros(0, np.int64)
+    pos = np.floor((np.arange(k) + 0.5) * avail.size / k).astype(np.int64)
+    return avail[pos]
 
 
 def _str(x):
@@ -327,6 +346,16 @@ class RcsDataset(torch.utils.data.Dataset):
             F = mirror_labels(F, pol)
         coef_pos = np.zeros(0, np.int64)
         coef_src = np.zeros(0, np.int64)
+        use_ctx = int(self.cfg.get("ctx_max") or 0) > 0 or int(self.cfg.get("ctx_eval") or 0) > 0
+        ctx = np.zeros(0, np.int64)
+        if use_ctx and not mirrored:        # (mirrored items: no context, the coefficients are not mirrored)
+            if self.mode == "train" and int(self.cfg.get("ctx_max") or 0) > 0:
+                avail = np.intersect1d(des["coef_idx"], valid)
+                kc = min(int(self.rng.integers(0, int(self.cfg["ctx_max"]) + 1)), avail.size)
+                ctx = np.sort(self.rng.permutation(avail)[:kc]).astype(np.int64)
+            elif self.mode != "train":
+                ctx = context_eval_ids(des["coef_idx"], valid, int(self.cfg.get("ctx_eval") or 0))
+            valid = np.setdiff1d(valid, ctx)
         if self.mode == "train":
             K = min(int(self.cfg["n_exc_per_item"]), valid.size)
             have = np.intersect1d(des["coef_idx"], valid) if (self.with_coeff and not mirrored) else np.zeros(0, np.int64)
@@ -339,6 +368,7 @@ class RcsDataset(torch.utils.data.Dataset):
         else:
             sel = np.arange(E)
             emask = des["mask"][f].copy()
+            emask[ctx] = False                # context excitations are solved, not predicted: no metrics on them
         out = dict(
             design=d, freq_idx=f, verts=dc.vertices, tris=dc.triangles, L=dc.L, center=dc.center, freq_hz=float(info.freqs[f]),
             tok_feat=dc.tok_feat, tok_x=dc.tok_x, tok_n=dc.tok_n, tok_w=dc.tok_w, tok_spacing=dc.tok_spacing,
@@ -349,18 +379,33 @@ class RcsDataset(torch.utils.data.Dataset):
         if dc.rwg_feat is not None:
             out["rwg_feat"] = dc.rwg_feat
         if self.with_coeff and self.mode == "train":
-            n = dc.rwg["tri_plus"].size
-            cre = np.zeros((coef_pos.size, n), np.float32)
-            cim = np.zeros_like(cre)
-            if coef_src.size:
-                g = self._file(des["path"])["designs"][des["id"]]
-                slots = np.searchsorted(des["coef_idx"], coef_src) if np.all(np.diff(des["coef_idx"]) > 0) else \
-                    np.array([int(np.flatnonzero(des["coef_idx"] == e)[0]) for e in coef_src])
-                for j, s in enumerate(slots):
-                    cre[j] = g["coeff_re"][f, int(s)]
-                    cim[j] = g["coeff_im"][f, int(s)]
+            cre, cim = self.read_coefficients(d, f, coef_src)
             out.update(coef_re=cre, coef_im=cim, coef_mask=np.ones(coef_pos.size, bool))
+        if use_ctx:
+            cre, cim = self.read_coefficients(d, f, ctx)
+            out.update(ctx_re=cre, ctx_im=cim, ctx_theta=theta[ctx].astype(np.float32), ctx_phi=phi[ctx].astype(np.float32),
+                       ctx_pol=pol[ctx].astype(np.int64), ctx_id=ctx)
         return out
+
+    def read_coefficients(self, d: int, f: int, exc_ids) -> tuple[np.ndarray, np.ndarray]:
+        """Stored RWG coefficients (re, im) (len(exc_ids), N) float32 of design d at frequency index f; every id must be
+        in the design's coeff_exc_index."""
+        des, dc = self.designs[d], self.cache(d)
+        exc_ids = np.asarray(exc_ids, dtype=np.int64)
+        n = dc.rwg["tri_plus"].size
+        cre = np.zeros((exc_ids.size, n), np.float32)
+        cim = np.zeros_like(cre)
+        if exc_ids.size:
+            g = self._file(des["path"])["designs"][des["id"]]
+            ci = des["coef_idx"]
+            slots = np.searchsorted(ci, exc_ids) if np.all(np.diff(ci) > 0) else \
+                np.array([int(np.flatnonzero(ci == e)[0]) for e in exc_ids])
+            for j, s in enumerate(slots):
+                if int(ci[int(s)]) != int(exc_ids[j]):
+                    raise KeyError(f"excitation {int(exc_ids[j])} has no stored coefficients")
+                cre[j] = g["coeff_re"][f, int(s)]
+                cim[j] = g["coeff_im"][f, int(s)]
+        return cre, cim
 
 
 def collate(items: list[dict]) -> dict:
@@ -421,6 +466,19 @@ def collate(items: list[dict]) -> dict:
             kc, n = it["coef_re"].shape
             cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["coef_re"], it["coef_im"], True
         batch.update(coef_re=torch.from_numpy(cre), coef_im=torch.from_numpy(cim), coef_mask=torch.from_numpy(cm))
+    if "ctx_re" in items[0]:            # context excitations (solved coefficients), padded to the largest k of the batch
+        C = max(it["ctx_re"].shape[0] for it in items)
+        cre = np.zeros((B, C, N), np.float32)
+        cim = np.zeros_like(cre)
+        cth, cph = np.full((B, C), 90.0, np.float32), np.zeros((B, C), np.float32)
+        cpol, cid, cm = np.zeros((B, C), np.int64), np.full((B, C), -1, np.int64), np.zeros((B, C), bool)
+        for i, it in enumerate(items):
+            kc, n = it["ctx_re"].shape
+            cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["ctx_re"], it["ctx_im"], True
+            cth[i, :kc], cph[i, :kc], cpol[i, :kc], cid[i, :kc] = it["ctx_theta"], it["ctx_phi"], it["ctx_pol"], it["ctx_id"]
+        batch.update(ctx_re=torch.from_numpy(cre), ctx_im=torch.from_numpy(cim), ctx_theta=torch.from_numpy(cth),
+                     ctx_phi=torch.from_numpy(cph), ctx_pol=torch.from_numpy(cpol), ctx_id=torch.from_numpy(cid),
+                     ctx_mask=torch.from_numpy(cm))
     return batch
 
 

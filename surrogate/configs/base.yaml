@@ -24,6 +24,8 @@ data:
   fine_features: false          # ship the features of every RWG (needed by model.decoder: xattn; set automatically)
   group_by_freq: false           # true: every training batch holds designs at one frequency (needed by loss.rank)
   num_workers: 0
+  ctx_max: 0                     # > 0: k ~ U{0..ctx_max} solved (stored-coefficient) excitations per item as context
+  ctx_eval: 0                    # evaluation / validation: k evenly spread stored-coefficient excitations as context
 
 model:
   dim: 128
@@ -59,6 +61,11 @@ model:
   dec_heads: 4
   dec_head_dim: 64               # xattn: hidden width of the per-excitation MLP at every RWG
   dec_chunk: 4096                # xattn: RWGs per cross-attention chunk (memory)
+  context: false                 # condition on solved context excitations of the same design / frequency (data.ctx_max;
+                                 #   docs/research/conditioned-context.md); k = 0 stays valid (one model for both modes)
+  ctx_heads: 4
+  ctx_trunk: true                # also add the pooled context encoding to the trunk input (else head cross-attention only)
+  ctx_damp: 1.0e-2               # damping of the per-token least-squares projection of the context coefficients
 
 loss:
   sigma: 1.0
@@ -87,6 +94,8 @@ train:
   check_val_every_n_epoch: 1
   patience: 0                    # 0 = no early stopping
   ensemble: 1                    # K models with different seeds (deep ensemble) -> run dirs <exp_name>/m0..m{K-1}
+  init_from: null                # checkpoint / run dir: start from its model weights (fine-tuning; new modules keep their
+                                 #   init, e.g. a context model from an unconditioned one); optimizer + schedule restart
 
 metrics:
   thresh_dbsm: -80.0             # Austin threshold

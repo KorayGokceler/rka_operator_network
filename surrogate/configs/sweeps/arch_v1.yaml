@@ -42,3 +42,6 @@ variants:
                  model.grad_checkpoint: true}
   galerkin_xattn: {model.decoder: xattn, data.interp_k: 8, model.grad_checkpoint: true}
   po_fine: {train.max_steps: 0, model.decoder: xattn}     # untrained xattn = PO on the full solver mesh
+  # --- hybrid MLFMA + model (docs/research/conditioned-context.md): k ~ U{0..8} of the stored-coefficient excitations of
+  #     the same design / frequency are given as solved context; one model serves k = 0 (pure surrogate) and k > 0
+  anchor_ctx8: {model.backbone: anchor, model.n_anchors: 512, model.context: true, data.ctx_max: 8, data.ctx_eval: 4}

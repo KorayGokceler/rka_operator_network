@@ -139,6 +139,14 @@ def run_one(sw: dict, name: str, seed: int, args) -> dict:
     res = dict(variant=name, seed=seed, run_dir=run_dir, n_params=n_par, train_wall_s=wall,
                train_seconds=meta.get("train_seconds", wall), peak_gpu_gb=peak, overrides=sw["variants"][name] or {},
                splits=ev)
+    if not args.skip_eval and cfg["model"].get("context"):   # hybrid mode: k solved excitations per (design, frequency)
+        from .context_eval import run_context_eval, table
+        from .train import find_checkpoint
+        rows = run_context_eval({name: find_checkpoint(run_dir)}, args.shards, [s for s in args.splits if s != "ood"],
+                                getattr(args, "context_ks", [0, 2, 4, 8]), args.device)
+        res["context"] = rows
+        with open(os.path.join(run_dir, "context.md"), "w") as f:
+            f.write(table(rows))
     with open(res_path, "w") as f:
         json.dump(res, f, indent=1, default=float)
     return res
@@ -193,6 +201,8 @@ def main(argv=None):
     ap.add_argument("--splits", nargs="*", default=["val", "test", "ood"])
     ap.add_argument("--device", default="cuda" if _cuda() else "cpu")
     ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--context-ks", nargs="*", type=int, default=[0, 2, 4, 8],
+                    help="context models (model.context): also evaluate with k solved excitations (context.md per run)")
     ap.add_argument("--list", action="store_true", help="print the variants with their parameter counts and exit")
     ap.add_argument("--names", action="store_true", help="print the variant names (one line, space separated) and exit")
     ap.add_argument("--summary-only", action="store_true", help="only rebuild results.md/json from the finished runs")

@@ -222,6 +222,8 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
                         drop_last=False, persistent_workers=dc["num_workers"] > 0)
     vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0) if val_ds is not None else None
     module = RcsLightning(cfg)
+    if tc.get("init_from") and not resume:
+        init_weights(module.model, tc["init_from"])
     os.makedirs(run_dir, exist_ok=True)
     monitor = "val/loss" if vl is not None else None
     ckpt = ModelCheckpoint(dirpath=run_dir, filename="best-epoch={epoch:02d}-val_loss={val/loss:.4f}" if monitor else "last",
@@ -239,6 +241,17 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
                          num_sanity_val_steps=0)
     trainer.fit(module, tl, vl, ckpt_path=resume)
     return ckpt.best_model_path or ckpt.last_model_path
+
+
+def init_weights(model: RcsOperator, path: str) -> tuple[list, list]:
+    """Load the model weights of a checkpoint / run dir into `model` (non-strict: modules the checkpoint lacks, e.g. the
+    context path, keep their initialisation). Shapes must match. Returns (missing, unexpected) parameter names."""
+    ck = torch.load(find_checkpoint(path), map_location="cpu", weights_only=False)
+    sd = {k[len("model."):]: v for k, v in ck["state_dict"].items() if k.startswith("model.")}
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    print(f"[train] init_from {path}: {len(sd) - len(unexpected)} tensors loaded, {len(missing)} new "
+          f"({sorted({m.split('.')[0] for m in missing})}), {len(unexpected)} unused", flush=True)
+    return list(missing), list(unexpected)
 
 
 def find_checkpoint(path: str) -> str:

@@ -50,3 +50,9 @@ variants:
   anchor_T256_coef16: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, data.max_coef_exc: 16}
   # --- training length (anchor_T256_long: 12000 steps beat every architecture change)
   anchor_T256_xlong: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, train.max_steps: 24000}
+  # --- hybrid MLFMA + model: condition on k ~ U{0..8} solved (stored-coefficient) excitations of the same design and
+  #     frequency (docs/research/conditioned-context.md); val loss at k = 4; context.md per run reports k = 0, 2, 4, 8
+  anchor_T256_ctx8: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, model.context: true,
+                     data.ctx_max: 8, data.ctx_eval: 4}
+  anchor_T256_long_ctx8: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, model.context: true,
+                          data.ctx_max: 8, data.ctx_eval: 4, train.max_steps: 12000}
