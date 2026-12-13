@@ -96,6 +96,9 @@ başına dakikalar. `rule_points: 3` uzak alan maliyetini yarıya indirir (çöz
   kullanılan etiketler (+ tam etiketli val), test maliyeti bütçeye sayılmaz.
   `python -m rka_surrogate.evaluate --runs run_f20 run_f50 run_f100 --shards 'data/*.h5' --out report.json` bütçe oranına
   göre doğruluk tablosu verir (σ RMS dB, sektör hatası, Spearman); `--baseline gp|mlp` aynı ölçütleri çalıştırır.
+* **Tanı raporu:** `python -m rka_surrogate.report --run <run> [--run <run2>] --shards 'data/*.h5' --splits test ood --out rapor/`
+  → `report.md` / `report.json` / `plots/*.png`: ölçütler, co-polar dB hatasının polarizasyon, φ sektörü (φ=180° burun) ve
+  örüntü tepesine göre seviye (lob / null) dökümü, en kötü 5 öğe, σ–φ grafikleri; birden çok koşu için yan yana tablo.
 * **Belirsizlik:** `train.ensemble=K` → `<exp>/m0..m{K-1}` (derin topluluk); `model.dropout>0` + `--mc-samples` (MC-dropout).
   `python -m rka_surrogate.acquire --runs <ens> --pool-shards 'pool/*.h5' --block-angles 10 --budget-seconds S --out selection.json`:
   aday = (tasarım, frekans, uyarım bloğu), skor = belirsizlik(dB, std) / tahmini maliyet (bilinen maliyet, yoksa `t ~ a·N^p·f^q`
