@@ -224,14 +224,16 @@ def qr_exact_excitations(V: np.ndarray, k: int) -> np.ndarray:
 def projection_reconstruct(Z: np.ndarray, V: np.ndarray, coef_exact: np.ndarray, exact: np.ndarray,
                            extra: Sequence[np.ndarray], targets: np.ndarray,
                            neighbours: Optional[Callable[[int], np.ndarray]] = None,
-                           global_basis: Optional[np.ndarray] = None) -> tuple[np.ndarray, int]:
+                           global_basis: Optional[np.ndarray] = None,
+                           anchor: Optional[np.ndarray] = None) -> tuple[np.ndarray, int]:
     """Minimal-residual reconstruction of the target excitations.
 
     Z (N, N) operator (only used for Z @ new basis vectors), V (E, N) right-hand sides, coef_exact (E, N) holding the
     exact rows at `exact`; extra: list of (E, N) per-excitation candidates (model prediction, PO, ...) whose row e is
     added to the basis of target e; neighbours(e) -> (m, N) further per-target vectors (e.g. phase-shifted exact
     envelopes); global_basis (G, N): vectors shared by every target (e.g. the model predictions of ALL excitations;
-    Z is applied to them once). Returns (X (E, N) with exact rows copied and targets reconstructed, number of Z applications).
+    Z is applied to them once); anchor (E, N): affine variant x_e = anchor_e + B c (e.g. the model prediction kept
+    with weight 1 and only CORRECTED in the basis; one Z application per target). Returns (X (E, N) with exact rows copied and targets reconstructed, number of Z applications).
     With only exact solutions in the basis no Z application is needed: Z x_j = v_j, so the method only expresses v_e
     in span{v_j} (least squares) and takes the same combination of the x_j."""
     X = np.array(coef_exact, dtype=np.complex128, copy=True)
@@ -251,6 +253,12 @@ def projection_reconstruct(Z: np.ndarray, V: np.ndarray, coef_exact: np.ndarray,
         per.append(np.concatenate(cols, axis=0) if cols else np.zeros((0, coef_exact.shape[1]), complex))
     m = max((p.shape[0] for p in per), default=0)
     n_apply = int(sum(p.shape[0] for p in per)) + n_glob
+    rhs = V
+    if anchor is not None:
+        A = np.asarray(anchor, np.complex128)
+        rhs = V.copy()
+        rhs[targets] = V[targets] - (Z @ A[targets].T).T
+        n_apply += targets.size
     if m:
         flat = np.concatenate(per, axis=0)                     # one gemm for all targets
         Zflat = (Z @ flat.T).T
@@ -261,10 +269,11 @@ def projection_reconstruct(Z: np.ndarray, V: np.ndarray, coef_exact: np.ndarray,
             B, ZB = np.concatenate([Bx, Bn], axis=1), np.concatenate([ZBx, ZBn], axis=1)
         else:
             B, ZB = Bx, ZBx
+        base = anchor[e] if anchor is not None else 0.0
         if B.shape[1] == 0:
-            X[e] = 0
+            X[e] = base
             continue
-        X[e] = B @ min_residual(ZB, V[e])
+        X[e] = base + B @ min_residual(ZB, rhs[e])
     return X, n_apply
 
 
@@ -493,6 +502,8 @@ def study_item(ref: dict, geo: dict, k_list: Sequence[int], model: Optional[np.n
                 record("proj-exactQR+model", kp, Xp, exq, na)
                 Xp, na = projection_reconstruct(Z, V, coef, exact, [], tgt, global_basis=model[tgt])
                 record("proj-exact+modelall", kp, Xp, exact, na)
+                Xp, na = projection_reconstruct(Z, V, coef, exact, [], tgt, anchor=model)
+                record("model+exact-correction", kp, Xp, exact, na)
                 cands = [model] + ([po] if po is not None else [])
                 Xp, na = projection_reconstruct(Z, V, coef, exact, cands, tgt)
                 record("proj-exact+model+po", kp, Xp, exact, na)
@@ -746,9 +757,14 @@ def main(argv=None):
         it["solver_vs_python_sigma_rms_db"] = pooled_rms([it["sig_ref"]], [sig_shard[int(fi)]], [pol], [sc_ok])
         items.append(it)
         del ref
+        import pickle                                          # per-item results survive an interrupted run
+        with open(os.path.splitext(a.out)[0] + ".items.pkl", "wb") as fh:
+            pickle.dump([{k: v for k, v in x.items()} for x in items], fh)
     summ = summarize(items)
     ranks = rank_table(items)
-    res = dict(summary=summ, ranks=ranks,
+    per_freq = {f"{fz / 1e9:g}GHz": summarize([it for it in items if it["freq_hz"] == fz])
+                for fz in sorted({it["freq_hz"] for it in items})}
+    res = dict(summary=summ, summary_per_freq=per_freq, ranks=ranks,
                items=[dict(design=it["design"], freq_hz=it["freq_hz"], kL=it["kL"], rel_coef_err=it["rel_coef_err"],
                            max_rel_residual_exact=it.get("max_rel_residual_exact"),
                            solver_vs_python_sigma_rms_db=it["solver_vs_python_sigma_rms_db"],

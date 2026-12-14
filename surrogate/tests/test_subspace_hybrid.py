@@ -106,3 +106,17 @@ def test_operator_outputs_and_study(solve, tmp_path):
         X = np.asarray(f["coeff_re"]) + 1j * np.asarray(f["coeff_im"])
         assert f["sigma_m2"].shape == (E, 2)
     assert sh.current_rel_l2(X, ref["coef"]).max() < 1e-2
+
+
+def test_affine_correction_keeps_anchor():
+    rng = np.random.default_rng(2)
+    N, E = 30, 6
+    Z = np.eye(N) * 2 + 0.2 * rng.standard_normal((N, N))
+    X = rng.standard_normal((E, N)) + 1j * rng.standard_normal((E, N))
+    V = X @ Z.T
+    exact, tgt = np.array([0]), np.arange(1, E)
+    Xa, n = sh.projection_reconstruct(Z, V, X, exact, [], tgt, anchor=X)          # perfect anchor -> unchanged
+    assert n == tgt.size and sh.current_rel_l2(Xa, X).max() < 1e-10
+    Xa, _ = sh.projection_reconstruct(Z, V, X, exact, [], tgt, anchor=np.zeros_like(X))
+    Xp, _ = sh.projection_reconstruct(Z, V, X, exact, [], tgt)
+    np.testing.assert_allclose(Xa, Xp, atol=1e-10)                                 # zero anchor = plain projection
