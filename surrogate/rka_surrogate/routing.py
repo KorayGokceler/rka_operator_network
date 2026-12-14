@@ -769,7 +769,8 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
                 fracs: Optional[Sequence[float]] = None, heads: Optional[Sequence[dict]] = None,
                 verbose: bool = True) -> dict:
     """Full routing study for one block definition and both target families (current first, then sigma)."""
-    fracs = list(fracs) if fracs is not None else [0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0]
+    fracs = list(fracs) if fracs is not None else [0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9,
+                                                   0.95, 1.0]
     heads = list(heads) if heads is not None else default_heads()
     targets = {k: {n: dict(t) for n, t in v.items()} for k, v in (targets or DEFAULT_TARGETS).items()}
     splits = [train_split, val_split] + [s for s in eval_splits if s not in (train_split, val_split)]
@@ -909,7 +910,9 @@ def plot_curves(res: dict, path: str, splits=("test", "ood"), signals: Optional[
         for c_, sp in enumerate(splits):
             ax = axes[r_, c_]
             cur = res["families"][fam]["splits"][sp]["curves_kept" if "kept" in key else "curves"]
-            names = ["oracle", "random"] + [k for k in (signals or cur) if k in cur and k not in ("oracle", "random")]
+            other = ("std_", "dev_") if fam == "current" else ("cstd_", "cdev_")   # draw the family's own signals
+            names = ["oracle", "random"] + [k for k in (signals or cur) if k in cur and k not in ("oracle", "random")
+                                            and not k.startswith(other)]
             for k in names:
                 x = [p["cost_frac"] for p in cur[k]]
                 y = [p[key] for p in cur[k]]
