@@ -314,7 +314,10 @@ class RcsLightning(pl.LightningModule):
 # ------------------------------------------------------------------------------------------------ run
 def build_datasets(cfg: dict, seed: int = 0):
     dc = to_plain(cfg["data"])
-    train = RcsDataset(dc["shards"], dc, splits=dc["train_splits"], mode="train", seed=seed)
+    tc = dict(dc)
+    if dc.get("train_freq_indices") is not None:   # hold frequencies out of training (val / test keep data.freq_indices)
+        tc["freq_indices"] = list(dc["train_freq_indices"])
+    train = RcsDataset(dc["shards"], tc, splits=dc["train_splits"], mode="train", seed=seed)
     val = None
     try:
         vc = dict(dc, label_fraction=1.0)
@@ -381,8 +384,14 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     if tc.get("val_coef") and val_ds is not None:
         module.coef_val_ds = build_coef_val_dataset(cfg, int(tc.get("val_coef_exc", 16)))
     os.makedirs(run_dir, exist_ok=True)
-    monitor = "val/loss" if vl is not None else None
-    ckpt = ModelCheckpoint(dirpath=run_dir, filename="best-epoch={epoch:02d}-val_loss={val/loss:.4f}" if monitor else "last",
+    monitor = None
+    if vl is not None:   # train.monitor: val/loss (default) or val/coef_rel (needs train.val_coef: surface-current error)
+        monitor = str(tc.get("monitor") or "val/loss")
+        if monitor.startswith("val/coef") and module.coef_val_ds is None:
+            print(f"[train] monitor {monitor} needs train.val_coef and stored coefficients on val -> val/loss", flush=True)
+            monitor = "val/loss"
+    tag = "val_loss" if monitor == "val/loss" else (monitor or "").split("/")[-1]
+    ckpt = ModelCheckpoint(dirpath=run_dir, filename=f"best-epoch={{epoch:02d}}-{tag}={{{monitor}:.4f}}" if monitor else "last",
                            auto_insert_metric_name=False, save_top_k=1 if monitor else 0, save_last=True, monitor=monitor, mode="min")
     cbs = [ckpt, LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
            RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds), *extra_callbacks]
@@ -405,7 +414,7 @@ def find_checkpoint(path: str) -> str:
         return path
     cands = glob.glob(os.path.join(path, "best-*.ckpt"))
     if cands:
-        return min(cands, key=lambda p: float(p.rsplit("val_loss=", 1)[1][:-5]))
+        return min(cands, key=lambda p: float(p.rsplit("=", 1)[1][:-5]))     # best-epoch=NN-<metric>=<score>.ckpt
     last = os.path.join(path, "last.ckpt")
     if os.path.isfile(last):
         return last

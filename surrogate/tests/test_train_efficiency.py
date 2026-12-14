@@ -89,3 +89,33 @@ def test_ema_wsd_val_coef_training_and_resume(tiny_shard, tmp_path):
     ov2 = dict(ov, **{"train.max_epochs": 5})
     train_one(load_config(None, ov2), 0, run, resume=os.path.join(run, "last.ckpt"))
     assert json.load(open(os.path.join(run, "progress.json")))["status"] == "finished"
+
+
+@pytest.mark.slow
+def test_monitor_coef_rel_held_out_frequency_and_freq_terms(tiny_shard, tmp_path):
+    """train.monitor = val/coef_rel names / selects the best checkpoint by the surface-current error;
+    data.train_freq_indices keeps frequencies out of training only; model.freq_terms sizes the kL embedding."""
+    import glob
+    from rka_surrogate.config import load_config
+    from rka_surrogate.inference import load_model
+    from rka_surrogate.train import build_datasets, find_checkpoint, train_one
+    torch.set_num_threads(2)
+    ov = {"data.shards": str(tiny_shard), "data.token_budget": 120, "data.n_exc_per_item": 12, "data.batch_size": 2,
+          "model.dim": 32, "model.n_blocks": 1, "model.rff_dim": 16, "model.head_dim": 32, "model.cond_dim": 16,
+          "model.exc_chunk": 12, "model.freq_terms": 3, "train.max_epochs": 2, "train.max_steps": -1,
+          "train.warmup_steps": 2, "train.val_coef": True, "train.val_coef_exc": 4, "train.monitor": "val/coef_rel",
+          "train.log_every_n_steps": 1, "train.progress_bar": False, "log_dir": str(tmp_path)}
+    cfg = load_config(None, ov)
+    train_all, val = build_datasets(cfg)
+    nf = len({f for _, f in val.items})
+    if nf > 1:
+        held = load_config(None, dict(ov, **{"data.train_freq_indices": [0]}))
+        tr, va = build_datasets(held)
+        assert {f for _, f in tr.items} == {0} and {f for _, f in va.items} == {f for _, f in val.items}
+    run = str(tmp_path / "run")
+    train_one(cfg, 0, run)
+    best = glob.glob(os.path.join(run, "best-*.ckpt"))
+    assert len(best) == 1 and "-coef_rel=" in os.path.basename(best[0])
+    assert find_checkpoint(run) == best[0]
+    model, _ = load_model(best[0])
+    assert model.freq.mlp[0].in_features == 2 + 2 * 3

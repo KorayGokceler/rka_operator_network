@@ -44,6 +44,7 @@ DEFAULT_MODEL = dict(
     dim=128, n_blocks=3, n_heads=4, dropout=0.0,
     rff_dim=64, rff_body_scales=[0.1, 0.3, 1.0], rff_lambda_scales=[0.5, 2.0],   # unit: L (body) / wavelength
     head_dim=128, head_layers=2, cond_dim=64,
+    freq_terms=6,                    # sin/cos(2^i/2 log kL) terms of the frequency embedding (3: smoother between trained kL)
     exc_chunk=16, fine_chunk=None, grad_checkpoint=False,
     po_residual=True, phase_extraction=True, rule_points=6,
     # token mixer of the trunk (backbones.py, docs/SURROGATE_RESEARCH.md): galerkin | transolver | anchor
@@ -142,7 +143,7 @@ class RcsOperator(nn.Module):
         self.rffs = nn.ModuleList([m for _, m in banks])
         in_dim = sum(m.out_dim for m in self.rffs) + self.n_feat
         self.encoder = MLPEncoder(in_dim, D)
-        self.freq = FrequencyEmbedding(D)
+        self.freq = FrequencyEmbedding(D, int(c["freq_terms"]))
         if c["backbone"] not in BACKBONES:
             raise ValueError(f"unknown backbone {c['backbone']!r} (choices: {BACKBONES})")
         if c["backbone"] == "galerkin":
