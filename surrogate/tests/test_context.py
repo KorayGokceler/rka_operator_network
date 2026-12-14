@@ -147,3 +147,52 @@ def test_finetune_init_from_and_context_eval(tiny_shard, tmp_path):
     n = {(r["run"], r["k"]): r["n_coef"] for r in rows}
     assert n[("base", 2)] < n[("base", 0)]                             # solved contexts are not scored
     assert "| ctx | val | 2 |" in table(rows)
+    ref = run_context_eval({"base": base_ck}, str(tiny_shard), splits=["val"], ks=[2], transfer=True)
+    assert [r["run"] for r in ref] == ["base", "base+nearest", "base+span"]
+    assert all(np.isfinite(r["rms_db"]) and np.isfinite(r["coef_rel_mean"]) for r in ref)
+    # both references reproduce the solved context excitations themselves
+    from rka_surrogate.context_eval import _transfer_item
+    from rka_surrogate.inference import load_model
+    model, cfg = load_model(base_ck)
+    ds = RcsDataset(str(tiny_shard), dict(cfg["data"], ctx_eval=2), splits=["val"], mode="eval")
+    it = ds[0]
+    d, f = ds.items[0]
+    cre, cim = ds.read_coefficients(d, f, it["ctx_id"])
+    for mode in ("nearest", "span"):
+        _, pc = _transfer_item(model, collate([it]), ds, d, f, it["ctx_id"], mode, ridge=1e-8)
+        tr = cre + 1j * cim
+        err = np.linalg.norm(pc[it["ctx_id"]].numpy() - tr, axis=1) / np.linalg.norm(tr, axis=1)
+        assert err.max() < 1e-3, (mode, err)
+
+
+def test_context_transfer_head(tiny_shard):
+    """ctx_transfer: residual transfer at RWG resolution; null-dominated = no transfer, a context transferred to itself
+    reproduces its solved coefficients, gradients reach the transfer weights."""
+    ds = RcsDataset(tiny_shard, dict(token_budget=60, n_exc_per_item=8, max_coef_exc=1, ctx_max=3), splits=["train"], seed=1)
+    items = [it for it in (ds[i] for i in range(len(ds))) if it["ctx_id"].size > 0][:2]
+    b = collate(items)
+    torch.manual_seed(0)
+    plain = RcsOperator(**SMALL, context=True)
+    torch.manual_seed(0)
+    m = RcsOperator(**SMALL, context=True, ctx_transfer=True)
+    m.load_state_dict(plain.state_dict(), strict=False)
+    with torch.no_grad():
+        m.tr_null.fill_(60.0)
+        np.testing.assert_allclose(m(b)["F"].numpy(), plain(b)["F"].numpy(), rtol=1e-5, atol=1e-12)
+        # target = the first context excitation, all weight on it -> the solved coefficients (envelope residual exact)
+        m.tr_null.fill_(-60.0)
+        m.tr_bias[2].weight.zero_()
+        m.tr_bias[2].bias.fill_(0.0)
+        one = dict(b, exc_theta=b["ctx_theta"][:, :1], exc_phi=b["ctx_phi"][:, :1], exc_pol=b["ctx_pol"][:, :1],
+                   ctx_mask=b["ctx_mask"] & (torch.arange(b["ctx_mask"].shape[1]) == 0)[None])
+        pc = m.predict_coefficients(one)[:, 0]
+    tr = torch.complex(b["ctx_re"][:, 0], b["ctx_im"][:, 0])
+    rel = (pc - tr).abs().pow(2).sum(-1).sqrt() / tr.abs().pow(2).sum(-1).sqrt()
+    assert float(rel.max()) < 1e-4, rel
+    m.tr_null.data.fill_(6.0)
+    m.train()
+    from rka_surrogate.losses import compute_loss
+    compute_loss(m(b), b, {})["total"].backward()
+    for name in ("tr_q.weight", "tr_bias.2.weight", "tr_null"):        # (tr_bias.2 was zeroed above)
+        g = dict(m.named_parameters())[name].grad
+        assert g is not None and torch.isfinite(g).all() and g.abs().sum() > 0, name

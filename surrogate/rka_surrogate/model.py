@@ -28,6 +28,10 @@ excitation, and enter the model twice: (i) as a masked mean added to the trunk i
 (ii) as k extra keys/values of a per-token cross-attention in the excitation head (target query x context key, plus a
 learned bias of the angular relation of the two excitations and a learned null key, so k = 0 is valid). Both output
 projections are zero-initialised: a context model starts as the unconditioned model it is fine-tuned from.
+`ctx_transfer: true` adds a learned residual transfer at full RWG resolution (no token floor): the model first predicts
+the context excitations itself (no context), the envelope residuals r_c = solved - predicted are formed at every RWG,
+and every target adds sum_c A_nc r_c(n) with A = per-token softmax weights over [null, contexts] (target query x context
+key + a learned function of the angular relation; null logit 6 at init, i.e. ~no transfer) interpolated to the RWGs.
 """
 from __future__ import annotations
 
@@ -69,6 +73,9 @@ DEFAULT_MODEL = dict(
     decoder="interp", dec_dim=64, dec_heads=4, dec_head_dim=64, dec_chunk=4096,
     # context conditioning on solved excitations of the same design / frequency (batch keys ctx_*, data.ctx_max)
     context=False, ctx_heads=4, ctx_trunk=True, ctx_damp=1e-2,
+    # learned residual transfer at RWG resolution (needs context, decoder interp): target envelope +=
+    # sum_c alpha_ic(token) [solved - own prediction]_c envelope of context c, alpha = attention with a null option
+    ctx_transfer=False,
 )
 N_CTX_FEAT = 7 + 11          # projected context envelope (re-PO, im, PO, fit weight) + local incidence features
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
@@ -169,6 +176,15 @@ class RcsOperator(nn.Module):
             self.ctx_out = nn.Linear(D, D)
             nn.init.zeros_(self.ctx_out.weight)
             nn.init.zeros_(self.ctx_out.bias)
+            if c["ctx_transfer"]:
+                if c["decoder"] != "interp" or not c["phase_extraction"] or int(c["enrich_waves"]):
+                    raise ValueError("ctx_transfer needs decoder=interp, phase_extraction, enrich_waves=0")
+                self.tr_q = nn.Linear(D + 11, 16)
+                self.tr_k = nn.Linear(D + N_CTX_FEAT, 16)
+                nn.init.zeros_(self.tr_q.weight)                    # token-dependent part starts at 0
+                nn.init.zeros_(self.tr_q.bias)
+                self.tr_bias = nn.Sequential(nn.Linear(5, 32), nn.GELU(), nn.Linear(32, 1))
+                self.tr_null = nn.Parameter(torch.tensor(6.0))      # null logit: starts as ~no transfer
         if c["decoder"] not in ("interp", "xattn"):
             raise ValueError(f"unknown decoder {c['decoder']!r} (choices: interp, xattn)")
         if c["decoder"] == "xattn":
@@ -312,6 +328,53 @@ class RcsOperator(nn.Module):
         kk, vv = self.ctx_kv(u).view(B, C, T, 2, nh, h.shape[-1] // nh).unbind(3)
         return dict(ctx, k=kk, v=vv)
 
+    @staticmethod
+    def _ctx_relation(khat, e, pol, ctx):
+        """Angular relation of E target and C context excitations (B,E,C,5): khat.khat_c, e.e_c, h.h_c, e.h_c, same pol."""
+        dot = lambda a, b: torch.einsum("bex,bcx->bec", a, b)                            # noqa: E731
+        hi, hc = torch.cross(khat, e, dim=-1), torch.cross(ctx["khat"], ctx["e"], dim=-1)
+        return torch.stack([dot(khat, ctx["khat"]), dot(e, ctx["e"]), dot(hi, hc), dot(e, hc),
+                            (pol[:, :, None] == ctx["pol"][:, None, :]).to(khat.dtype)], dim=-1)
+
+    def _transfer_setup(self, h, batch, quad, k, kL_emb, ctx):
+        """ctx_transfer: envelope residuals r (B,C,N) = solved - own (context-free) prediction of every context at every
+        RWG, and the transfer keys (B,C,T,16)."""
+        B, C, T, _ = ctx["feat"].shape
+        N = batch["interp_idx"].shape[1]
+        dev = h.device
+        key = self.tr_k(torch.cat([h[:, None].expand(B, C, T, h.shape[-1]), ctx["feat"]], dim=-1))
+        if C == 0:
+            z = torch.zeros(B, 0, N, device=dev, dtype=torch.float32)
+            return dict(key=key, r_re=z, r_im=z)
+        Jre, Jim, _ = self._token_currents(h, batch, ctx["khat"], ctx["e"], ctx["pol"], kL_emb, None)
+        ar = torch.arange(B, device=dev)[:, None, None]
+        idx = batch["interp_idx"].long()
+        w = batch["interp_w"].float()[..., None, None]
+        nu = quad.nu.float()[:, :, None, :]
+        env = []
+        for J in (Jre, Jim):
+            g = (J.float().permute(0, 2, 1, 3)[ar, idx] * w).sum(2)                    # (B,N,C,3)
+            env.append((g * nu).sum(-1).permute(0, 2, 1))                               # (B,C,N)
+        arg = k.float()[:, None, None] * torch.einsum("bnx,bcx->bcn", quad.mid.float(), ctx["khat"].float())
+        cs, sn = torch.cos(arg), torch.sin(arg)
+        cre, cim = batch["ctx_re"].float(), batch["ctx_im"].float()
+        m = ctx["mask"].float()[..., None] * batch["rwg_mask"].float()[:, None]
+        r_re = (cre * cs - cim * sn - env[0]) * m
+        r_im = (cre * sn + cim * cs - env[1]) * m
+        return dict(key=key, r_re=r_re, r_im=r_im)
+
+    def _transfer_alpha(self, h, batch, khat, e, pol, ctx, tr):
+        """Per-token transfer weights alpha (B,E,T,C) of E targets: softmax over [null, contexts] without the null."""
+        B, E = khat.shape[:2]
+        T = h.shape[1]
+        lf, _, _, _ = self._incidence(batch["tok_n"][:, None], batch["tok_x"][:, None], khat[:, :, None], e[:, :, None])
+        q = self.tr_q(torch.cat([h[:, None].expand(B, E, T, h.shape[-1]), lf], dim=-1))       # (B,E,T,16)
+        s = torch.einsum("betd,bctd->betc", q, tr["key"]) / 4.0
+        s = s + self.tr_bias(self._ctx_relation(khat, e, pol, ctx).to(h.dtype))[..., 0][:, :, None, :]
+        s = s.masked_fill(~ctx["mask"][:, None, None, :], float("-inf"))
+        s0 = self.tr_null.expand(B, E, T, 1)
+        return torch.softmax(torch.cat([s0, s], dim=-1), dim=-1)[..., 1:]
+
     def _context_attend(self, z, lf, khat, e, pol, ctx):
         """Head cross-attention of E target excitations (z (B,E,T,D), lf (B,E,T,11)) to the C context excitations
         (+ a learned null key/value). Returns the (zero-initialised) update of z."""
@@ -321,10 +384,7 @@ class RcsOperator(nn.Module):
         q = self.ctx_q(torch.cat([z, lf], dim=-1)).view(B, E, T, nh, hd)
         kk, vv = ctx["k"], ctx["v"]                                                      # (B,C,T,nh,hd)
         s = torch.einsum("betnd,bctnd->betnc", q, kk) / math.sqrt(hd)                    # (B,E,T,nh,C)
-        dot = lambda a, b: torch.einsum("bex,bcx->bec", a, b)                            # noqa: E731
-        hi, hc = torch.cross(khat, e, dim=-1), torch.cross(ctx["khat"], ctx["e"], dim=-1)
-        rel = torch.stack([dot(khat, ctx["khat"]), dot(e, ctx["e"]), dot(hi, hc), dot(e, hc),
-                           (pol[:, :, None] == ctx["pol"][:, None, :]).to(z.dtype)], dim=-1)   # (B,E,C,5)
+        rel = self._ctx_relation(khat, e, pol, ctx).to(z.dtype)
         s = s + self.ctx_bias(rel).permute(0, 1, 3, 2)[:, :, None]                       # (B,E,1,nh,C)
         s = s.masked_fill(~ctx["mask"][:, None, None, None, :], float("-inf"))
         s0 = torch.einsum("betnd,nd->betn", q, self.ctx_null[0])[..., None] / math.sqrt(hd)
@@ -448,7 +508,7 @@ class RcsOperator(nn.Module):
         return Jre, Jim, G
 
     # ------------------------------------------------------------------------------------------ fine coefficients
-    def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat, G=None, fine=None):
+    def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat, G=None, fine=None, trans=None):
         """coef_fn(a, b) for radiation_vector: coefficients (re, im) (B, E, b-a) of RWGs [a, b). G = (g, J_re, J_im)
         (B,E,T,M,3) each: the extra plane waves of the enriched decoder (None = plain interpolation). fine = dict(u, n, x
         from _fine_context, e, cond (B,E,.)) adds the learned per-RWG part of decoder=xattn."""
@@ -490,6 +550,11 @@ class RcsOperator(nn.Module):
                 else:
                     dr, di = self._fine_chunk(*args)
                 er, ei = er + dr, ei + di
+            if trans is not None:          # ctx_transfer: + sum_c A_nc r_c(n), A = interpolated token weights
+                al = trans["alpha"].float().permute(0, 2, 1, 3)                        # (B,T,E,C)
+                A = (al[ar, idx] * w[..., None]).sum(2)                                # (B,c,E,C)
+                er = er + torch.einsum("bnec,bcn->ben", A, trans["r_re"][:, :, a:b])
+                ei = ei + torch.einsum("bnec,bcn->ben", A, trans["r_im"][:, :, a:b])
             if phase:
                 arg = -k.to(er.dtype)[:, None, None] * torch.einsum("bcx,bex->bec", quad.mid[:, a:b].to(er.dtype), khat)
                 cs, sn = torch.cos(arg), torch.sin(arg)
@@ -516,6 +581,7 @@ class RcsOperator(nn.Module):
         fctx = self._fine_context(batch, h) if c["decoder"] == "xattn" else None
         kL = (k * batch["L"].to(torch.float64)).to(dtype)
         kL_emb = self.freq(kL)
+        tr = self._transfer_setup(h, batch, quad, k, kL_emb, ctx) if (ctx is not None and c["ctx_transfer"]) else None
         theta, phi = torch.deg2rad(batch["exc_theta"].to(dtype)), torch.deg2rad(batch["exc_phi"].to(dtype))
         khat_all, e_all = incident_vectors(theta, phi, batch["exc_pol"])
         N, Q = quad.pts.shape[1], quad.pts.shape[2]
@@ -533,7 +599,8 @@ class RcsOperator(nn.Module):
             else:
                 Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb, ctx)
             fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
-            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
+            trans = None if tr is None else dict(tr, alpha=self._transfer_alpha(h, batch, kh, ee, pl, ctx, tr))
+            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine, trans)
             store = []
             if s0 == 0 and kc > 0:
                 def capture(a, b, _fn=fn, _store=store):
@@ -573,6 +640,7 @@ class RcsOperator(nn.Module):
             ctx = self._context_keys(h, ctx)
         fctx = self._fine_context(batch, h) if self.cfg["decoder"] == "xattn" else None
         kL_emb = self.freq((k * batch["L"].to(torch.float64)).to(dtype))
+        tr = self._transfer_setup(h, batch, quad, k, kL_emb, ctx) if (ctx is not None and self.cfg["ctx_transfer"]) else None
         theta, phi = torch.deg2rad(batch["exc_theta"].to(dtype)), torch.deg2rad(batch["exc_phi"].to(dtype))
         khat_all, e_all = incident_vectors(theta, phi, batch["exc_pol"])
         B, K = theta.shape
@@ -584,7 +652,8 @@ class RcsOperator(nn.Module):
             pl = batch["exc_pol"][:, sl]
             Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb, ctx)
             fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
-            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
+            trans = None if tr is None else dict(tr, alpha=self._transfer_alpha(h, batch, kh, ee, pl, ctx, tr))
+            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine, trans)
             per = max(24, 3 * int(self.cfg["dec_head_dim"]) if fctx is not None else 0)
             step = max(1024, DEFAULT_ELEMENTS // max(1, B * kh.shape[1] * per))
             for a in range(0, N, step):

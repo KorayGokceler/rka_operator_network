@@ -109,6 +109,14 @@ Yazıcı: `python -m rka_surrogate.export_guess --run <run> --result eski_sonuc.
 `--shard S --design ID --freq-index i --job-config job.json`. Mükemmel tahmin 0 iterasyon verir; %5 bozulmuş tahmin soğuk
 başlangıçtan az iterasyon alır (entegrasyon testi, küre N≈270/1080: yoğun GMRES 13 → 11, MLFMA GMRES 15 → 10 iterasyon).
 
+### Hibrit mod: çözülmüş uyarımlarla koşullama (`model.context`)
+
+Aynı tasarım ve frekansın MLFMA ile çözülmüş k uyarımı (saklanan RWG katsayıları) bağlam olarak verilir; model geri kalan
+uyarımları tahmin eder. `model.context: true` + `data.ctx_max: 8` (eğitimde k ~ U{0..8}, k = 0 da geçerli: tek model iki modu
+da kapsar), değerlendirme `data.ctx_eval: k` ya da `python -m rka_surrogate.context_eval --runs ... --ks 0 2 4 8 [--transfer]`.
+Eğitilmiş koşulsuz bir modelden ince ayar: `train.init_from=<run>` (yeni katmanlar sıfır başlatılır, model başta aynıdır).
+Ayrıntı ve ölçümler: `docs/research/conditioned-context.md`.
+
 ## 6. Colab'da eğitim
 
 1. Shard'ları (TRUBA → Drive) `MyDrive/rka/shards/*.h5` altına kopyalayın.
