@@ -80,6 +80,13 @@ train:
   lr: 1.0e-3
   weight_decay: 1.0e-4
   warmup_steps: 100
+  schedule: cosine               # cosine | wsd (warm-up/stable/decay) | onecycle | constant   (train.lr_factor)
+  min_lr_ratio: 0.01             # final lr / peak lr
+  decay_frac: 0.2                # wsd: fraction of the steps spent in the final linear decay
+  ema_decay: 0.0                 # > 0: EMA of the weights; validation + saved checkpoints use the EMA weights
+  ema_val_raw: true              #   EMA on: also log val_raw/rms_db of the raw weights
+  val_coef: false                # true: log val/coef_rel (relative L2 RWG-coefficient error on stored-coefficient excitations)
+  val_coef_exc: 16               #   stored-coefficient excitations per val item used for val/coef_rel
   gradient_clip_val: 1.0
   accelerator: auto
   precision: "32-true"

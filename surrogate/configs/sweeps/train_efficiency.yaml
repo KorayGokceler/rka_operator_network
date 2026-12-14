@@ -1,0 +1,35 @@
+# Training-efficiency screen on the CPU mini benchmark (docs/research/train-efficiency.md): anchor_T256 of minibench.yaml
+# at an EQUAL short budget of 2000 steps, one change per variant. Every variant keeps an EMA of the weights
+# (train.ema_decay 0.999): val/* = EMA weights, val_raw/* = raw weights of the same run.
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/train_efficiency.yaml \
+#       --shards "data/minibench/shards/*.h5" --out sweeps/train_efficiency --device cpu
+# Primary metric: val/coef_rel (relative L2 RWG-coefficient error = surface-current error), then val/rms_db.
+name: train_efficiency
+base: ../base.yaml
+seeds: [0]
+common:
+  train.max_steps: 2000
+  train.max_epochs: 1000
+  train.warmup_steps: 100
+  train.accelerator: cpu
+  train.progress_bar: false
+  train.log_every_n_steps: 25
+  train.ema_decay: 0.999
+  train.val_coef: true
+  train.val_coef_exc: 16
+  data.token_budget: 256
+  data.n_exc_per_item: 16
+  data.batch_size: 2
+  model.dim: 96
+  model.head_dim: 96
+  model.rff_dim: 48
+  model.cond_dim: 48
+  model.backbone: anchor
+  model.n_anchors: 128
+variants:
+  base_ema: {}                                                  # = minibench anchor_T256 (+ EMA, 2000 steps)
+  lr3e3_ema: {train.lr: 3.0e-3, train.warmup_steps: 200}       # higher peak lr
+  coef3_ema: {loss.coef: 3.0}                                   # weight on the current (coefficient) loss
+  coef8_ema: {data.max_coef_exc: 8}                             # 8 of the 16 excitations per item carry coefficient labels
+  nexc8_ema: {data.n_exc_per_item: 8}                           # half the excitations per item (0.79x step cost)
+  wsd_ema: {train.schedule: wsd, train.decay_frac: 0.3}         # warm-up / stable / decay (extendable runs)
