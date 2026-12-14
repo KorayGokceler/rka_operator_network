@@ -16,7 +16,8 @@ corrected coefficients):
   <run>+nearest : model coefficients + the phase-extracted residual (solved - predicted) of the nearest context
                   excitation of the same polarisation;
   <run>+span    : linearity of Z I = V: V_i ~ sum_c a_ic V_c (ridge LS on the RWG excitation vectors), then
-                  I_i = model_i + sum_c a_ic (I_c - model_c).
+                  I_i = model_i + sum_c a_ic (I_c - model_c);
+  <run>+span_only: the same fit without the model, I_i = sum_c a_ic I_c (what the solved excitations alone give).
 """
 from __future__ import annotations
 
@@ -43,8 +44,11 @@ def _transfer_item(model, b, ds, d, f, ctx_ids, mode: str = "nearest", ridge: fl
     mode "nearest": add the envelope residual of the nearest same-polarisation context. mode "span" (linearity of the
     MoM system Z I = V): fit the target's excitation vector by the contexts', V_i ~ sum_c a_ic V_c (ridge least squares,
     V_n = nu_n . e exp(-j k khat . c_n) at the RWG midpoints), then I_i = model_i + sum_c a_ic (I_c - model_c): exact
-    if V_i is in the span and the model is linear; the model only has to supply the out-of-span part."""
+    if V_i is in the span and the model is linear; the model only has to supply the out-of-span part. mode "span_only":
+    the same fit without the model (I_i = sum_c a_ic I_c), i.e. what the solved excitations alone give."""
     pc = model.predict_coefficients(b)[0].to(torch.complex128)                    # (E, N) all excitations
+    if mode == "span_only":                                   # no model prior: I_i = sum_c a_ic I_c (pure subspace)
+        pc = torch.zeros_like(pc)
     dtype = torch.float64
     rwg = {key: b[f"rwg_{key}"].long() for key in RWG_KEYS}
     quad = rwg_quadrature(b["verts"].double(), b["tris"].long(), rwg, b["rwg_mask"], model.cfg["rule_points"], dtype=dtype)
@@ -63,7 +67,7 @@ def _transfer_item(model, b, ds, d, f, ctx_ids, mode: str = "nearest", ridge: fl
             score = torch.where(same, cosang, cosang - 10.0)                           # prefer the same polarisation
             near = score.argmax(1)
             pc = pc + res[near] / ph_e
-        elif mode == "span":
+        elif mode in ("span", "span_only"):
             _, ee = incident_vectors(th, ph, b["exc_pol"][0])
             nv = quad.nu[0].double()
             V = (nv @ ee.T).T.to(torch.complex128) / ph_e                             # (E, N): nu . e exp(-jk khat.c)
@@ -130,13 +134,13 @@ def evaluate_context(model, cfg: dict, shards, split: str, k: int, device: str =
 
 
 def run_context_eval(runs: dict, shards, splits=("val", "test"), ks=(0, 2, 4, 8), device="cpu", coefficients=True,
-                     design_ids=None, cache_dir=None, transfer=()) -> list[dict]:
+                     design_ids=None, cache_dir=None, transfer=(), model_rows: bool = True) -> list[dict]:
     """transfer: modes of the non-learned references to add per run ("nearest", "span"; True = both)."""
-    modes = ["nearest", "span"] if transfer is True else list(transfer or [])
+    modes = ["nearest", "span", "span_only"] if transfer is True else list(transfer or [])
     rows = []
     for name, path in runs.items():
         model, cfg = load_model(path, device)
-        for tr in [False] + modes:
+        for tr in ([False] if model_rows else []) + modes:
             for sp in splits:
                 for k in ks:
                     if tr and k == 0:
@@ -173,13 +177,14 @@ def main(argv=None):
     ap.add_argument("--no-coefficients", action="store_true")
     ap.add_argument("--design-ids", nargs="*", default=None)
     ap.add_argument("--cache-dir", default=None)
-    ap.add_argument("--transfer", nargs="*", default=[], choices=["nearest", "span"],
+    ap.add_argument("--transfer", nargs="*", default=[], choices=["nearest", "span", "span_only"],
                     help="also the non-learned references: nearest-context residual transfer / span (linearity) correction")
+    ap.add_argument("--references-only", action="store_true", help="with --transfer: skip the plain model rows")
     ap.add_argument("--out", default=None, help="JSON output (a .md table is written next to it)")
     args = ap.parse_args(argv)
     runs = dict((r.split("=", 1) if "=" in r else (os.path.basename(r.rstrip("/")), r)) for r in args.runs)
     rows = run_context_eval(runs, args.shards, args.splits, args.ks, args.device, not args.no_coefficients,
-                            args.design_ids, args.cache_dir, args.transfer)
+                            args.design_ids, args.cache_dir, args.transfer, not args.references_only)
     md = table(rows)
     print(md)
     if args.out:

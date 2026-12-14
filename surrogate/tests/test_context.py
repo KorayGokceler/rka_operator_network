@@ -148,7 +148,7 @@ def test_finetune_init_from_and_context_eval(tiny_shard, tmp_path):
     assert n[("base", 2)] < n[("base", 0)]                             # solved contexts are not scored
     assert "| ctx | val | 2 |" in table(rows)
     ref = run_context_eval({"base": base_ck}, str(tiny_shard), splits=["val"], ks=[2], transfer=True)
-    assert [r["run"] for r in ref] == ["base", "base+nearest", "base+span"]
+    assert [r["run"] for r in ref] == ["base", "base+nearest", "base+span", "base+span_only"]
     assert all(np.isfinite(r["rms_db"]) and np.isfinite(r["coef_rel_mean"]) for r in ref)
     # both references reproduce the solved context excitations themselves
     from rka_surrogate.context_eval import _transfer_item
@@ -158,7 +158,7 @@ def test_finetune_init_from_and_context_eval(tiny_shard, tmp_path):
     it = ds[0]
     d, f = ds.items[0]
     cre, cim = ds.read_coefficients(d, f, it["ctx_id"])
-    for mode in ("nearest", "span"):
+    for mode in ("nearest", "span", "span_only"):
         _, pc = _transfer_item(model, collate([it]), ds, d, f, it["ctx_id"], mode, ridge=1e-8)
         tr = cre + 1j * cim
         err = np.linalg.norm(pc[it["ctx_id"]].numpy() - tr, axis=1) / np.linalg.norm(tr, axis=1)
