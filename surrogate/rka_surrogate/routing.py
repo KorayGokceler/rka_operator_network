@@ -641,6 +641,10 @@ def oracle_order(bs: BlockSet, family: str = "sigma") -> np.ndarray:
     return order_by_score(bs, getattr(bs, FAMILIES[family]["truth"]), family)
 
 
+def _is_kept(targets: dict) -> bool:
+    return any("kept" in k for k in targets)
+
+
 def meets(m: dict, targets: dict) -> bool:
     return all(m[k] <= v for k, v in targets.items())
 
@@ -658,7 +662,7 @@ def min_route_for_target(bs: BlockSet, order: np.ndarray, targets: dict, n_grid:
     m0 = ev(0)
     if meets(m0, targets):
         return m0
-    if any("kept" in k for k in targets):
+    if _is_kept(targets):
         ks = np.unique(np.linspace(1, len(order), min(n_grid, len(order))).round().astype(int))
         for k in ks:
             m = ev(int(k))
@@ -815,13 +819,20 @@ def run_routing(P: dict, primary: Sequence[str], groups: dict, granularity: str 
             if s == train_split:
                 fr["splits"][s] = dict(base=r["base"], spearman=r["spearman"])
                 continue
+            # error mass per solver second for the 'routed = 0' metrics; plain predicted error (worst first) for the
+            # '*_kept' metrics, which only ask which blocks the model may keep
             orders = {k: order_by_score(bs, v, fam) for k, v in S[s].items()}
             orders["oracle"] = oracle_order(bs, fam)
+            orders_k = {k: order_by_score(bs, v, fam, per_cost=False) for k, v in S[s].items()}
+            orders_k["oracle"] = order_by_score(bs, y[s], fam, per_cost=False)
+            r["curves_kept"] = {}
             for k, o in orders.items():
                 r["curves"][k] = selective_curve(bs, o, fracs)
+                r["curves_kept"][k] = selective_curve(bs, orders_k[k], fracs)
                 for tn, tg in tsets.items():
-                    r["min_route"][tn][k] = min_route_for_target(bs, o, tg)
+                    r["min_route"][tn][k] = min_route_for_target(bs, orders_k[k] if _is_kept(tg) else o, tg)
             r["curves"]["random"] = random_curve(bs, fracs)
+            r["curves_kept"]["random"] = r["curves"]["random"]
             for tn, tg in tsets.items():
                 rng = np.random.default_rng(1)
                 reps = [min_route_for_target(bs, rng.permutation(len(bs)), tg) for _ in range(10)]
@@ -897,7 +908,7 @@ def plot_curves(res: dict, path: str, splits=("test", "ood"), signals: Optional[
     for r_, (fam, key) in enumerate(rows):
         for c_, sp in enumerate(splits):
             ax = axes[r_, c_]
-            cur = res["families"][fam]["splits"][sp]["curves"]
+            cur = res["families"][fam]["splits"][sp]["curves_kept" if "kept" in key else "curves"]
             names = ["oracle", "random"] + [k for k in (signals or cur) if k in cur and k not in ("oracle", "random")]
             for k in names:
                 x = [p["cost_frac"] for p in cur[k]]
