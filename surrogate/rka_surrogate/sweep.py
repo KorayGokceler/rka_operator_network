@@ -32,6 +32,8 @@ import numpy as np
 from .config import load_config, parse_overrides, resolve_derived, to_plain
 
 METRIC_KEYS = ("rms_db", "rms_db_all", "sector_err_db", "spearman")
+# surface-current accuracy (primary metric): relative L2 error of the RWG coefficients, current_metrics.py
+CURRENT_COLS = ("coef_rel_l2", "coef_rel_l2_median")
 
 
 def load_sweep(path: str, extra: dict | None = None) -> dict:
@@ -81,7 +83,7 @@ def _last_ckpt(run_dir: str):
     return p if os.path.isfile(p) else None
 
 
-def evaluate_run(run_dir: str, shards: str, splits, device: str, thresh_dbsm: float, nose) -> dict:
+def evaluate_run(run_dir: str, shards: str, splits, device: str, thresh_dbsm: float, nose, currents: bool = True) -> dict:
     """Metrics of a trained run on each split that exists in the shards (+ inference seconds per excitation)."""
     from .data import RcsDataset
     from .evaluate import evaluate_predictions
@@ -103,6 +105,10 @@ def evaluate_run(run_dir: str, shards: str, splits, device: str, thresh_dbsm: fl
         out[sp] = {k: (float(m[k]) if k in m else float("nan")) for k in METRIC_KEYS}
         out[sp].update(per_frequency_rms_db={str(f): float(v["rms_db"]) for f, v in m.get("per_frequency", {}).items()},
                        n_items=len(ds.items), infer_ms_per_exc=1e3 * dt / max(1, n_exc))
+        if currents:
+            from .current_metrics import CURRENT_KEYS, current_errors
+            c = current_errors(ens.models, ds, device)
+            out[sp].update({k: c[k] for k in CURRENT_KEYS}, coef_rel_l2_per_frequency=c["per_frequency"])
     return out
 
 
@@ -135,7 +141,7 @@ def run_one(sw: dict, name: str, seed: int, args) -> dict:
     lc = cfg["loss"]
     ev = {} if args.skip_eval else evaluate_run(
         run_dir, args.shards, args.splits, args.device, float(cfg.get("metrics", {}).get("thresh_dbsm", -80.0)),
-        (float(lc.get("nose_theta_deg", 90.0)), float(lc.get("nose_phi_deg", 180.0))))
+        (float(lc.get("nose_theta_deg", 90.0)), float(lc.get("nose_phi_deg", 180.0))), currents=not args.no_currents)
     res = dict(variant=name, seed=seed, run_dir=run_dir, n_params=n_par, train_wall_s=wall,
                train_seconds=meta.get("train_seconds", wall), peak_gpu_gb=peak, overrides=sw["variants"][name] or {},
                splits=ev)
@@ -158,27 +164,34 @@ def summarize(results: list[dict], splits) -> tuple[list[dict], str]:
         row = dict(variant=name, n_seeds=len(rs), n_params=rs[0]["n_params"],
                    train_h=_ms([r["train_seconds"] / 3600 for r in rs])[0], peak_gpu_gb=_ms([r["peak_gpu_gb"] for r in rs])[0])
         for sp in splits:
-            for k in METRIC_KEYS + ("infer_ms_per_exc",):
+            for k in METRIC_KEYS + CURRENT_COLS + ("infer_ms_per_exc",):
                 row[f"{sp}/{k}"] = _ms([r["splits"].get(sp, {}).get(k, float("nan")) for r in rs])
         rows.append(row)
-    key = next((f"{sp}/rms_db" for sp in splits if any(np.isfinite(r[f"{sp}/rms_db"][0]) for r in rows)), None)
+    # sorted by the current error (primary metric) when every run has it, else by sigma RMS dB
+    key = next((f"{sp}/coef_rel_l2" for sp in splits if all(np.isfinite(r[f"{sp}/coef_rel_l2"][0]) for r in rows)), None) \
+        or next((f"{sp}/rms_db" for sp in splits if any(np.isfinite(r[f"{sp}/rms_db"][0]) for r in rows)), None)
     if key:
         rows.sort(key=lambda r: (not np.isfinite(r[key][0]), r[key][0]))
     f = lambda m: "–" if not np.isfinite(m[0]) else (f"{m[0]:.2f}" if m[1] == 0 or not np.isfinite(m[1]) else f"{m[0]:.2f} ± {m[1]:.2f}")  # noqa: E731
     shown = [sp for sp in splits if any(np.isfinite(r[f"{sp}/rms_db"][0]) for r in rows)]
     hdr = ["variant", "seeds", "params (M)", "train (h)", "GPU (GB)"]
+    pct = lambda m: "–" if not np.isfinite(m[0]) else (f"{100 * m[0]:.1f}" if m[1] == 0 or not np.isfinite(m[1])  # noqa: E731
+                                                      else f"{100 * m[0]:.1f} ± {100 * m[1]:.1f}")
     for sp in shown:
-        hdr += [f"{sp} RMS dB", f"{sp} sector dB", f"{sp} Spearman"]
+        hdr += [f"{sp} current relL2 %", f"{sp} current median %", f"{sp} RMS dB", f"{sp} sector dB", f"{sp} Spearman"]
     hdr += ["infer ms/exc"]
     lines = ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
     for r in rows:
         cells = [r["variant"], str(r["n_seeds"]), f"{r['n_params'] / 1e6:.2f}", f"{r['train_h']:.2f}",
                  "–" if not np.isfinite(r["peak_gpu_gb"]) else f"{r['peak_gpu_gb']:.1f}"]
         for sp in shown:
-            cells += [f(r[f"{sp}/rms_db"]), f(r[f"{sp}/sector_err_db"]), f(r[f"{sp}/spearman"])]
+            cells += [pct(r[f"{sp}/coef_rel_l2"]), pct(r[f"{sp}/coef_rel_l2_median"]), f(r[f"{sp}/rms_db"]),
+                      f(r[f"{sp}/sector_err_db"]), f(r[f"{sp}/spearman"])]
         cells.append(f(r[f"{shown[0]}/infer_ms_per_exc"]) if shown else "–")
         lines.append("| " + " | ".join(cells) + " |")
-    note = (f"\nSorted by {key} (lower is better). Selection uses val only; test/ood are for reporting.\n" if key else "")
+    note = (f"\nSorted by {key} (lower is better). current relL2 = relative L2 error of the RWG coefficients "
+            f"||I_pred - I_true|| / ||I_true|| over the stored-coefficient excitations (mean / median, %). "
+            f"Checkpoint selection uses val only; test/ood are for reporting.\n" if key else "")
     return rows, "\n".join(lines) + "\n" + note
 
 
@@ -193,6 +206,7 @@ def main(argv=None):
     ap.add_argument("--splits", nargs="*", default=["val", "test", "ood"])
     ap.add_argument("--device", default="cuda" if _cuda() else "cpu")
     ap.add_argument("--skip-eval", action="store_true")
+    ap.add_argument("--no-currents", action="store_true", help="skip the surface-current (coefficient) metrics")
     ap.add_argument("--list", action="store_true", help="print the variants with their parameter counts and exit")
     ap.add_argument("--names", action="store_true", help="print the variant names (one line, space separated) and exit")
     ap.add_argument("--summary-only", action="store_true", help="only rebuild results.md/json from the finished runs")

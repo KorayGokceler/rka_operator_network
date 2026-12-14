@@ -25,8 +25,9 @@ def test_sweep_runs_variants_and_resumes(tiny_shard, tmp_path):
     for r in res:
         assert set(r["splits"]) == {"val", "test"}                        # the tiny shard has no ood designs
         assert r["splits"]["val"]["rms_db"] > 0 and r["n_params"] > 0
+        assert 0 < r["splits"]["val"]["coef_rel_l2"] < 10                # surface-current error (primary metric)
     md = (out / "results.md").read_text()
-    assert "anchor_mix" in md and "val RMS dB" in md and "ood RMS" not in md
+    assert "anchor_mix" in md and "val RMS dB" in md and "ood RMS" not in md and "val current relL2 %" in md
     mtime = os.path.getmtime(out / "galerkin" / "s0" / "result.json")
     res2 = main(args + ["--only", "galerkin"])                             # finished runs are not retrained
     assert os.path.getmtime(out / "galerkin" / "s0" / "result.json") == mtime and len(res2) == 3
