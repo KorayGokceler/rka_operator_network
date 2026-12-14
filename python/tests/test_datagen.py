@@ -172,6 +172,32 @@ def test_interrupted_design_is_rewritten(tmp_path):
         assert w.has_design("d000000")
 
 
+def test_truncated_shard_is_set_aside(tmp_path):
+    """A shard cut off while being created (job killed at start, HDF5 'truncated file') must not fail the task."""
+    prof = tiny_profile()
+    path = tmp_path / "s.h5"
+    with ShardWriter(path, prof) as w:
+        pass
+    raw = path.read_bytes()
+    path.write_bytes(raw[:96])                                                  # what TRUBA left behind: eof = 96
+    with pytest.raises(OSError):
+        h5py.File(path, "r")
+    with ShardWriter(path, prof) as w:
+        w.write_design(fake_record(prof, "d000000"))
+    assert len(list(tmp_path.glob("s.h5.truncated-*"))) == 1
+    with h5py.File(path, "r") as f:
+        assert "d000000" in f["designs"]
+
+
+def test_large_unreadable_shard_is_not_touched(tmp_path):
+    prof = tiny_profile()
+    path = tmp_path / "s.h5"
+    path.write_bytes(b"\0" * (200 * 1024))                                      # not HDF5, but too big to be empty
+    with pytest.raises(OSError):
+        ShardWriter(path, prof)
+    assert path.stat().st_size == 200 * 1024 and not list(tmp_path.glob("*.truncated-*"))
+
+
 def test_merge_rule_latest_round_wins_and_coeff_union(tmp_path):
     prof = tiny_profile()
     nf, ne = prof.n_freq, prof.n_exc

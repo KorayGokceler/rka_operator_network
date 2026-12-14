@@ -76,6 +76,31 @@ def _topo_equal(tri_a: np.ndarray, rwg_a: Optional[dict], tri_b: np.ndarray, rwg
     return all(np.array_equal(rwg_a[k], rwg_b[k]) for k in RWG_KEYS)
 
 
+# A shard holds at least one design mesh once anything was written: a file this small that HDF5 cannot open was cut
+# off while being created (job killed / cancelled at start) and holds no data.
+TRUNCATED_MAX_BYTES = 64 * 1024
+
+
+def _set_aside_truncated(path: Path) -> Optional[Path]:
+    """Rename an unreadable, (nearly) empty shard to <name>.truncated-<time> so that the task starts it afresh.
+
+    The finished solver runs of its designs stay in the work directory, so nothing is recomputed. A larger unreadable
+    file is left alone (the open fails with the HDF5 error) because it may hold designs worth recovering by hand."""
+    if not path.is_file() or path.stat().st_size > TRUNCATED_MAX_BYTES:
+        return None
+    try:
+        with h5py.File(path, "r"):
+            return None
+    except BlockingIOError:
+        return None                                  # locked by a reader: a valid file
+    except OSError:
+        dst = path.with_name(f"{path.name}.truncated-{time.strftime('%Y%m%dT%H%M%S')}")
+        path.rename(dst)
+        print(f"{path}: truncated / unreadable ({dst.stat().st_size} bytes, no data) -> moved to {dst.name}, "
+              f"starting the shard afresh", flush=True)
+        return dst
+
+
 class ShardWriter:
     """Append-only shard file."""
 
@@ -86,6 +111,7 @@ class ShardWriter:
         self.path = Path(path)
         self.profile = profile
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        _set_aside_truncated(self.path)
         new = not self.path.exists()
         # a reader (status.sh / inspect) may hold the file lock for a moment: retry instead of failing the task
         for attempt in range(30):
