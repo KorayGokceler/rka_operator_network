@@ -73,6 +73,7 @@ def test_summarize_and_fit():
     assert summ["noise_10"]["saving_vs_builtin"] == pytest.approx(0.0)
     fit = wb.fit_saving(recs, "mlfma", 1e-3)
     assert fit["r0"]["its_per_decade"] == pytest.approx(10.0) and fit["r0"]["cold_its"] == pytest.approx(30.0)
+    assert fit["err"]["n"] == 6
     assert "saving vs cold" in wb.markdown(wb.summarize(recs), {"mlfma tol 0.001": fit})
 
 

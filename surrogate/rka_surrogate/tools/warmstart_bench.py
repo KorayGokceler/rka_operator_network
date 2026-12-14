@@ -18,8 +18,8 @@ different initial guesses (`solver.initial_guess`, docs/contracts/solver_cli.md)
     mdir_XX    truth + XX % of the model's own error direction (x + s ||x|| (m - x)/||m - x||)
     podir_XX   truth + XX % of the PO error direction
 
-"truth" is a direct-LU solve of the same mesh (method mom, solver direct), checked against the shard coefficients and
-labels. The residual-space quantities need the dense impedance matrix: a small C++ helper (tools/zdump.cpp) is built
+"truth" is a direct-LU solve of the same mesh (method mom, solver direct; `--reference mlfma` for large N: MLFMA at
+tol 1e-6), checked against the shard coefficients and labels. The residual-space quantities need the dense impedance matrix: a small C++ helper (tools/zdump.cpp) is built
 against an existing rka build tree; without it those variants (and r0) are skipped. "previous solution" is the exact
 solution of the previous excitation of the same polarisation in the window (the solver's converged one differs by tol).
 
@@ -296,7 +296,7 @@ def po_guess(case: dict) -> np.ndarray:
 # ------------------------------------------------------------------------------------------------ benchmark
 def bench_case(case: dict, solver: str, out: Path, *, run: Optional[str], methods: Sequence[str], tols: Sequence[float],
                levels: Sequence[float], zdump: Optional[str], dense_variants: Sequence[str], threads: int = 1,
-               all_tol_variants: Sequence[str] = (),
+               all_tol_variants: Sequence[str] = (), reference: str = "lu", reference_tol: float = 1e-6,
                seed: int = 0, variants: Optional[Sequence[str]] = None, log=None) -> list[dict]:
     """All runs of one (design, frequency): returns per-run records (with per-excitation arrays as lists)."""
     log = log or (lambda *a: print(*a, flush=True))
@@ -309,8 +309,12 @@ def bench_case(case: dict, solver: str, out: Path, *, run: Optional[str], method
     eidx = np.arange(n_exc)
 
     # ---- reference: direct LU on the same mesh, all coefficients + RWG ordering
-    ref = run_solver(solver, job_config(case, mesh, method="mom", tol=1e-6, solver="direct", save_coefficients=True,
-                                        save_rwg=True), wd, "reference", threads)
+    if reference == "lu":
+        rjob = job_config(case, mesh, method="mom", tol=1e-6, solver="direct", save_coefficients=True, save_rwg=True)
+    else:                                   # large N: tight-tolerance MLFMA as "truth" (LU would need 16 N^2 bytes)
+        rjob = job_config(case, mesh, method="mlfma", tol=reference_tol, save_coefficients=True, save_rwg=True,
+                          max_iter=2000)
+    ref = run_solver(solver, rjob, wd, "reference", threads)
     same_rwg = all(np.array_equal(ref["rwg"][k], case["rwg"][k]) for k in RWG_KEYS)
     same_tri = np.array_equal(ref["triangles"], case["triangles"])
     X = ref["coeff"][np.argsort(ref["coeff_index"])]                           # (E, N) exact
@@ -318,7 +322,7 @@ def bench_case(case: dict, solver: str, out: Path, *, run: Optional[str], method
     lab = {int(e): i for i, e in enumerate(case["label_coeff_index"])}
     stored = [(j, lab[int(g)]) for j, g in enumerate(case["global_exc"]) if int(g) in lab]
     coef_vs_label = float(np.max([rel_err(X[j], case["label_coeff"][i]) for j, i in stored])) if stored else float("nan")
-    log(f"[{tag}] reference LU: rwg order equal {same_rwg}, triangles equal {same_tri}, sigma vs labels "
+    log(f"[{tag}] reference ({reference}): rwg order equal {same_rwg}, triangles equal {same_tri}, sigma vs labels "
         f"rms {ref_db[0]:.2e} dB (max {ref_db[1]:.2e}), max coeff rel diff vs shard {coef_vs_label:.2e} "
         f"({len(stored)} stored exc), {ref['total_seconds']:.1f} s")
     if not same_rwg:
@@ -504,26 +508,26 @@ def fit_saving(records: list[dict], method: str, tol: float) -> dict:
     """Least-squares fit of iterations(e) = a + s * log10(r0_e) over all explicit-guess excitations (cold: r0 = 1).
     -s = iterations saved per decade of initial residual; a = cold iterations. Also the same against the coefficient
     error (log10 err), which is what a surrogate's accuracy is measured in."""
-    its, r0s, errs = [], [], []
+    pts = {"r0": ([], []), "err": ([], [])}
     for r in records:
         if r["method"] != method or r["tol"] != tol or r["variant"] in ("builtin", "model_first"):
             continue
         for i, a, b in zip(r["iterations"], r["guess_r0"], r["guess_rel_err"]):
             if r["variant"] == "cold":
                 a, b = 1.0, 1.0
-            if a is None or not np.isfinite(a) or b is None or not np.isfinite(b):
-                continue
-            its.append(i); r0s.append(max(a, 1e-12)); errs.append(max(b, 1e-12))
-    if len(its) < 3:
-        return {}
-    y = np.asarray(its, float)
-    out = {"n": len(y)}
-    for key, xs in (("r0", r0s), ("err", errs)):
-        x = np.log10(np.asarray(xs))
+            for key, val in (("r0", a), ("err", b)):
+                if val is not None and np.isfinite(val):
+                    pts[key][0].append(np.log10(max(val, 1e-12)))
+                    pts[key][1].append(i)
+    out = {}
+    for key, (xs, ys) in pts.items():
+        x, y = np.asarray(xs, float), np.asarray(ys, float)
+        if x.size < 3 or np.ptp(x) == 0:
+            continue
         A = np.stack([np.ones_like(x), x], 1)
-        (a, s), *_ = np.linalg.lstsq(A, y, rcond=None)
-        resid = y - A @ np.array([a, s])
-        out[key] = {"cold_its": float(a), "its_per_decade": float(s), "rms": float(np.sqrt(np.mean(resid ** 2)))}
+        (c0, sl), *_ = np.linalg.lstsq(A, y, rcond=None)
+        out[key] = {"cold_its": float(c0), "its_per_decade": float(sl), "rms": float(np.sqrt(np.mean((y - A @ [c0, sl]) ** 2))),
+                    "n": int(x.size)}
     return out
 
 
@@ -539,10 +543,10 @@ def markdown(summary: list[dict], fits: dict) -> str:
                      f"{s['sigma_rms_db']:.3f} |")
     lines.append("")
     for k, f in fits.items():
-        if f:
-            lines.append(f"- fit {k}: iterations = {f['r0']['cold_its']:.1f} + {f['r0']['its_per_decade']:.2f} log10(r0) "
-                         f"(rms {f['r0']['rms']:.1f});  = {f['err']['cold_its']:.1f} + {f['err']['its_per_decade']:.2f} "
-                         f"log10(coef err) (rms {f['err']['rms']:.1f}); n = {f['n']}")
+        for key, label in (("r0", "log10(r0)"), ("err", "log10(current err)")):
+            if key in f:
+                lines.append(f"- fit {k}: iterations = {f[key]['cold_its']:.1f} + {f[key]['its_per_decade']:.2f} {label} "
+                             f"(rms {f[key]['rms']:.1f}, n = {f[key]['n']})")
     return "\n".join(lines)
 
 
@@ -582,7 +586,11 @@ def main(argv=None):
     ap.add_argument("--variants", nargs="*", default=None, help="restrict to these guess variants")
     ap.add_argument("--all-tol-variants", nargs="*", default=[],
                     help="explicit-guess variants also solved at every tol (default: tightest tol + history read-off)")
-    ap.add_argument("--no-dense-matrix", action="store_true", help="skip zdump (no r0, no residual-LS variants)")
+    ap.add_argument("--no-dense-matrix", action="store_true", help="skip zdump (no r0, no residual-LS variants; needed for "
+                    "large N: Z takes 16 N^2 bytes)")
+    ap.add_argument("--reference", choices=["lu", "mlfma"], default="lu",
+                    help="truth solve: dense LU (small N) or MLFMA at --reference-tol (large N)")
+    ap.add_argument("--reference-tol", type=float, default=1e-6)
     ap.add_argument("--threads", type=int, default=1), ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--summarize", action="store_true", help="only rebuild summary.md from records.jsonl")
     a = ap.parse_args(argv)
@@ -600,7 +608,8 @@ def main(argv=None):
                 case = load_case(a.shard, d, fi, parse_phi(a.phi))
                 recs = bench_case(case, solver, out, run=a.run, methods=a.methods, tols=a.tols, levels=a.levels, zdump=zd,
                                   dense_variants=a.dense_variants, threads=a.threads, seed=a.seed, variants=a.variants,
-                                  all_tol_variants=a.all_tol_variants)
+                                  all_tol_variants=a.all_tol_variants, reference=a.reference,
+                                  reference_tol=a.reference_tol)
                 with open(out / "records.jsonl", "a") as fh:
                     for r in recs:
                         fh.write(json.dumps(r) + "\n")
