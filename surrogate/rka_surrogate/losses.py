@@ -4,6 +4,10 @@
   F      : relative error of the complex far field (phase information)
   coef   : relative L2 error of the RWG coefficients on the stored subset (first Kc excitations)
   sector : error of the nose-sector mean (|angle to the nose direction| <= sector_deg) in dB, co-polar
+  rank   : pairwise logistic ranking loss of the nose-sector means across the items of the batch (per polarisation,
+           pairs of the same frequency only; data.group_by_freq makes every batch one frequency):
+           softplus(-sign(dl_i - dl_j) (dp_i - dp_j) / rank_temp_db) over pairs whose labels differ by > rank_margin_db.
+           Targets the business metric (Spearman of designs); needs batch_size >= 2 (more is better). Default weight 0.
 
 The network works with the non-dimensional sigma_norm = sigma / lambda^2 (docs: input-encoding spec); dB differences
 are identical to dBsm differences, only the offset changes.
@@ -17,7 +21,8 @@ import torch
 from .constants import C0
 
 DEFAULT_LOSS = dict(sigma=1.0, F=0.3, coef=1.0, sector=0.3, lobe_weight=1.0, floor_db=50.0, sector_deg=30.0,
-                    nose_theta_deg=90.0, nose_phi_deg=180.0, f_eps=1e-2)
+                    nose_theta_deg=90.0, nose_phi_deg=180.0, f_eps=1e-2,
+                    rank=0.0, rank_temp_db=1.0, rank_margin_db=0.25)
 
 
 def _lambda2(batch):
@@ -77,6 +82,7 @@ def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
     cp, cl = copol(sp, pol), copol(sl, pol)
     sec = 0.0
     nsec = sp.new_zeros(())
+    rank, nrank = sp.new_zeros(()), sp.new_zeros(())
     for p in (0, 1):
         s = (sm & (pol == p)).to(torch.float32)
         n = s.sum(1)
@@ -86,6 +92,16 @@ def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
         d = (10.0 * torch.log10(mp + floor[:, 0, 0]) - 10.0 * torch.log10(ml + floor[:, 0, 0])) / 10.0
         sec = sec + (ok * d ** 2).sum()
         nsec = nsec + ok.sum()
+        if c["rank"] > 0 and mp.shape[0] > 1:
+            dbp_s = 10.0 * torch.log10(mp + floor[:, 0, 0])
+            dbl_s = 10.0 * torch.log10(ml + floor[:, 0, 0])
+            dl_ij = dbl_s[:, None] - dbl_s[None, :]
+            dp_ij = dbp_s[:, None] - dbp_s[None, :]
+            same_f = (batch["freq_idx"][:, None] == batch["freq_idx"][None, :]) if "freq_idx" in batch else True
+            pair = (ok[:, None] * ok[None, :] * ((dl_ij > c["rank_margin_db"]) & same_f).to(torch.float32))   # i above j
+            rank = rank + (pair * torch.nn.functional.softplus(-dp_ij / c["rank_temp_db"])).sum()
+            nrank = nrank + pair.sum()
     terms["sector"] = sec / nsec.clamp(min=1.0) if torch.is_tensor(sec) else sp.new_zeros(())
-    terms["total"] = sum(c[k] * terms[k] for k in ("sigma", "F", "coef", "sector"))
+    terms["rank"] = rank / nrank.clamp(min=1.0)
+    terms["total"] = sum(c[k] * terms[k] for k in ("sigma", "F", "coef", "sector", "rank"))
     return terms

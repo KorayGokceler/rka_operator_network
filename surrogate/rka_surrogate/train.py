@@ -20,7 +20,7 @@ from pytorch_lightning.callbacks import EarlyStopping, LearningRateMonitor, Mode
 from pytorch_lightning.loggers import TensorBoardLogger
 from torch.utils.data import DataLoader
 
-from .config import ConfigDict, load_config, parse_overrides, to_plain
+from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
 from .losses import compute_loss
 from .metrics import sigma_metrics
@@ -88,10 +88,22 @@ class RunMeta(pl.Callback):
 
     def on_train_start(self, trainer, pl_module):
         self.t0 = time.time()
+        self.prev = 0.0                       # resumed run: add the time spent before the interruption
+        if getattr(trainer, "ckpt_path", None) and os.path.isfile(self.path):
+            try:
+                self.prev = float(json.load(open(self.path)).get("train_seconds", 0.0))
+            except (ValueError, OSError):
+                self.prev = 0.0
+
+    def on_train_epoch_end(self, trainer, pl_module):   # keep a running total (an interrupted run keeps its time)
+        self._write(trainer, pl_module)
 
     def on_train_end(self, trainer, pl_module):
+        self._write(trainer, pl_module)
+
+    def _write(self, trainer, pl_module):
         spent, full = self.ds.label_cost()
-        meta = dict(config=self.cfg, train_seconds=time.time() - self.t0, steps=int(trainer.global_step),
+        meta = dict(config=self.cfg, train_seconds=self.prev + time.time() - self.t0, steps=int(trainer.global_step),
                     label_fraction=float(self.cfg["data"].get("label_fraction", 1.0)), label_seconds_spent=spent,
                     label_seconds_full=full, n_designs=len(self.ds.designs), n_items=len(self.ds),
                     n_params=int(sum(p.numel() for p in pl_module.parameters())))
@@ -172,14 +184,49 @@ def build_datasets(cfg: dict, seed: int = 0):
     return train, val
 
 
+class FreqGroupedBatchSampler(torch.utils.data.Sampler):
+    """Batches of item indices that share the frequency index (shuffled within and across frequencies every epoch)."""
+
+    def __init__(self, freq_of_item, batch_size: int, seed: int = 0):
+        self.f = np.asarray(freq_of_item)
+        self.bs = max(1, int(batch_size))
+        self.seed, self.epoch = seed, 0
+
+    def _batches(self):
+        rng = np.random.default_rng(self.seed + self.epoch)
+        out = []
+        for f in np.unique(self.f):
+            ids = rng.permutation(np.flatnonzero(self.f == f))
+            out += [ids[i:i + self.bs].tolist() for i in range(0, ids.size, self.bs)]
+        return [out[i] for i in rng.permutation(len(out))]
+
+    def __iter__(self):
+        b = self._batches()
+        self.epoch += 1
+        return iter(b)
+
+    def __len__(self):
+        return sum(-(-int((self.f == f).sum()) // self.bs) for f in np.unique(self.f))
+
+
 def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=()) -> str:
-    cfg = to_plain(cfg)
+    cfg = resolve_derived(to_plain(cfg))
     pl.seed_everything(seed, workers=True)
     tc, dc = cfg["train"], cfg["data"]
+    if tc.get("matmul_precision"):       # "high": TF32 matmuls on Ampere+ for the fp32 parts (default: torch default)
+        torch.set_float32_matmul_precision(str(tc["matmul_precision"]))
+    nw = int(dc.get("num_workers", 0))
+    loader_kw = dict(collate_fn=collate, num_workers=nw, persistent_workers=nw > 0, pin_memory=bool(dc.get("pin_memory", False)))
+    if nw > 0 and dc.get("prefetch_factor"):
+        loader_kw["prefetch_factor"] = int(dc["prefetch_factor"])
     train_ds, val_ds = build_datasets(cfg, seed)
-    tl = DataLoader(train_ds, batch_size=dc["batch_size"], shuffle=True, collate_fn=collate, num_workers=dc["num_workers"],
-                    drop_last=False, persistent_workers=dc["num_workers"] > 0)
-    vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0) if val_ds is not None else None
+    if dc.get("group_by_freq"):          # every batch = designs at ONE frequency (ranking loss compares them)
+        tl = DataLoader(train_ds, batch_sampler=FreqGroupedBatchSampler([f for _, f in train_ds.items], dc["batch_size"], seed),
+                        **loader_kw)
+    else:
+        tl = DataLoader(train_ds, batch_size=dc["batch_size"], shuffle=True, drop_last=False, **loader_kw)
+    vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0,
+                    pin_memory=loader_kw["pin_memory"]) if val_ds is not None else None
     module = RcsLightning(cfg)
     os.makedirs(run_dir, exist_ok=True)
     monitor = "val/loss" if vl is not None else None

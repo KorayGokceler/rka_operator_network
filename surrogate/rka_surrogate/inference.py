@@ -10,6 +10,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from .config import resolve_derived
 from .data import RcsDataset, collate, to_device
 from .metrics import dbsm
 from .model import RcsOperator
@@ -25,7 +26,7 @@ def member_dirs(run: str) -> list[str]:
 def load_model(ckpt_or_run: str, device="cpu") -> tuple[RcsOperator, dict]:
     path = find_checkpoint(ckpt_or_run)
     ck = torch.load(path, map_location="cpu", weights_only=False)
-    cfg = ck["hyper_parameters"]["cfg"]
+    cfg = resolve_derived(ck["hyper_parameters"]["cfg"])
     model = RcsOperator(**cfg["model"])
     model.load_state_dict({k[len("model."):]: v for k, v in ck["state_dict"].items() if k.startswith("model.")})
     return model.to(device).eval(), cfg

@@ -42,10 +42,13 @@ def _chunk_nvec(cr: torch.Tensor, ci: torch.Tensor, pts: torch.Tensor, wf: torch
 
 
 def radiation_vector(coef_fn: Callable[[int, int], Pair], quad: RwgQuadrature, k: torch.Tensor, rhat: torch.Tensor,
-                     chunk: int | None = None, grad_checkpoint: bool = False) -> Pair:
+                     chunk: int | None = None, grad_checkpoint: bool = False, kernel: Callable | None = None) -> Pair:
     """N(rhat_e) = sum_n I_n sum_q wf_nq exp(jk rhat_e . (r_q - c)) as float64 (re, im) (B,E,3), c = quad.center.
 
-    coef_fn(a, b) returns the coefficients (re, im), each (B, E, b-a), of RWGs [a, b)."""
+    coef_fn(a, b) returns the coefficients (re, im), each (B, E, b-a), of RWGs [a, b). kernel: replacement of
+    `_chunk_nvec` (e.g. its torch.compile'd version, model.compile). Callers keep this section in fp32: the phase
+    k rhat . r_q reaches k L / 2 ~ 150 rad (fp32 error ~1e-5 rad; bf16 would be ~0.6 rad)."""
+    kernel = kernel or _chunk_nvec
     B, E = rhat.shape[0], rhat.shape[1]
     N, Q = quad.pts.shape[1], quad.pts.shape[2]
     if chunk is None:
@@ -58,9 +61,9 @@ def radiation_vector(coef_fn: Callable[[int, int], Pair], quad: RwgQuadrature, k
         cr, ci = coef_fn(a, b)
         pts, wf = quad.pts[:, a:b], quad.wf[:, a:b]
         if use_ckpt:
-            part = checkpoint(_chunk_nvec, cr, ci, pts, wf, k, rhat, use_reentrant=False)
+            part = checkpoint(kernel, cr, ci, pts, wf, k, rhat, use_reentrant=False)
         else:
-            part = _chunk_nvec(cr, ci, pts, wf, k, rhat)
+            part = kernel(cr, ci, pts, wf, k, rhat)
         acc = acc + part.to(torch.float64)
     return acc[0], acc[1]
 
