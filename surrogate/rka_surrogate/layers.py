@@ -29,7 +29,11 @@ class RandomFourierFeatures(nn.Module):
         self.register_buffer('scale', torch.tensor((2.0 / out_dim) ** 0.5))
 
     def forward(self, x):
-        proj = x @ self.B
+        # The projection is a PHASE (|Bx| reaches ~10^2 rad for the wavelength-scaled bank at kL ~ 300): under bf16/fp16
+        # autocast `x @ B` would run in half precision (bf16 phase error ~ |Bx| * 2^-8 ~ 1 rad), so it is pinned to
+        # fp32 (a no-op in fp32 runs). The cos/sin features (|.| <= 1) are then returned in fp32; the next Linear casts.
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            proj = x.float() @ self.B.float()
         return self.scale * torch.cat([torch.cos(proj), torch.sin(proj)], dim=-1)
 
 
@@ -65,6 +69,16 @@ class LinearAttention(nn.Module):
         q = self.q_proj(query).view(b, n_q, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
         k = self.k_proj(key).view(b, n_k, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
         v = self.v_proj(value).view(b, n_k, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+        lowp = q.dtype in (torch.float16, torch.bfloat16)
+        with torch.autocast(device_type=q.device.type, enabled=False):
+            out = self._kernel(q.float(), k.float(), v.float(), mask, weights) if lowp else self._kernel(q, k, v, mask, weights)
+        return self.dropout(self.out_proj(out))
+
+    def _kernel(self, q, k, v, mask, weights):
+        """The global reductions over the tokens. Under bf16/fp16 autocast they run in fp32 (a no-op in fp32 runs):
+        the key factor phi(k) * w has w ~ 1/T (1.5e-5 at T = 66k), below the fp16 normal range."""
+        b, _, n_q, _ = q.shape
+        d = self.num_heads * self.head_dim
         q, k = F.elu(q) + 1.0, F.elu(k) + 1.0
         kw = None                                                  # key factor: mask and quadrature weight
         if mask is not None:
@@ -78,8 +92,7 @@ class LinearAttention(nn.Module):
         kv = torch.einsum('bhnd,bhne->bhde', k, v)
         z = torch.einsum('bhnd,bhde->bhne', q, kv)
         z_norm = torch.einsum('bhnd,bhmd->bhn', q, k.sum(dim=2, keepdim=True)).unsqueeze(-1)
-        out = (z / (z_norm + self.eps)).permute(0, 2, 1, 3).contiguous().reshape(b, n_q, d)
-        return self.dropout(self.out_proj(out))
+        return (z / (z_norm + self.eps)).permute(0, 2, 1, 3).contiguous().reshape(b, n_q, d)
 
 
 def mass_weights(area: torch.Tensor | None, mask: torch.Tensor) -> torch.Tensor:
@@ -168,11 +181,16 @@ class LocalMessagePassing(nn.Module):
     collate function offsets them per design, padded tokens have no edges). geometry_ij = (x_i - x_j)/spacing, its
     norm and n_i . n_j. Implemented with index_add_ (scatter), memory O(E*D)."""
 
-    def __init__(self, dim: int, dropout: float = 0.0):
+    def __init__(self, dim: int, dropout: float = 0.0, fused: bool = False):
         super().__init__()
         self.norm = nn.LayerNorm(dim)
         self.msg = nn.Sequential(nn.Linear(2 * dim + 5, dim), nn.GELU(), nn.Linear(dim, dim))
         self.upd = nn.Sequential(nn.Linear(2 * dim, dim), nn.GELU(), nn.Dropout(dropout), nn.Linear(dim, dim))
+        # fused (model.fused_mp; same parameters, exact algebra): the first message Linear is split into per-NODE
+        # projections W_s h, W_d h gathered on the edges (+ W_g geo) instead of a Linear over the (E, 2D+5) concat,
+        # and the second (linear) layer is applied after the mean aggregation: mean_i W2 a_i + b2 = W2 mean_i a_i + b2.
+        # Edge-level work drops from two (E,.)x(.,D) matmuls + the concat to gathers/adds; E = knn * T edges.
+        self.fused = fused
 
     def forward(self, h, x, n, spacing, edge_index, mask, film=None):
         B, T, D = h.shape
@@ -187,9 +205,17 @@ class LocalMessagePassing(nn.Module):
         sp = spacing[:, None].expand(B, T).reshape(B * T)
         rel = (xf[src] - xf[dst]) / sp[dst, None]
         geo = torch.cat([rel, rel.norm(dim=-1, keepdim=True), (nf[src] * nf[dst]).sum(-1, keepdim=True)], dim=-1)
-        m = self.msg(torch.cat([hf[src], hf[dst], geo], dim=-1))
-        agg = torch.zeros_like(hf).index_add_(0, dst, m)
         deg = torch.zeros(B * T, dtype=hf.dtype, device=hf.device).index_add_(0, dst, torch.ones_like(dst, dtype=hf.dtype))
-        agg = agg / deg.clamp(min=1.0)[:, None]
+        if self.fused:
+            l1, l2 = self.msg[0], self.msg[2]
+            w = l1.weight
+            ps, pd = F.linear(hf, w[:, :D]), F.linear(hf, w[:, D:2 * D])                  # (B*T, D) per node
+            a = self.msg[1](ps[src] + pd[dst] + F.linear(geo, w[:, 2 * D:], l1.bias))        # (E, D)
+            agg = torch.zeros_like(hf).index_add_(0, dst, a.to(hf.dtype)) / deg.clamp(min=1.0)[:, None]
+            agg = F.linear(agg, l2.weight) + l2.bias * (deg > 0).to(hf.dtype)[:, None]      # isolated node: 0
+        else:
+            m = self.msg(torch.cat([hf[src], hf[dst], geo], dim=-1))
+            agg = torch.zeros_like(hf).index_add_(0, dst, m.to(hf.dtype))     # mixed precision: m is bf16/fp16, sum in fp32
+            agg = agg / deg.clamp(min=1.0)[:, None]
         out = self.upd(torch.cat([hf, agg], dim=-1)).reshape(B, T, D)
         return h + out * mask.unsqueeze(-1).to(h.dtype)

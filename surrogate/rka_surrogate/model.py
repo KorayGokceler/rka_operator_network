@@ -58,6 +58,12 @@ DEFAULT_MODEL = dict(
     # cross-attends to its interp_k nearest tokens once per (design, frequency) and a per-excitation MLP adds a
     # fine-scale correction at every RWG (PO evaluated per RWG; needs data.fine_features, set by train.py)
     decoder="interp", dec_dim=64, dec_heads=4, dec_head_dim=64, dec_chunk=4096,
+    # GPU efficiency (docs/research/gpu-efficiency.md; numerically equivalent, defaults off):
+    # fused_head: FiLM + concat + first Linear of the excitation head as one (T,D) x (D, E*H) matmul per design
+    #   (W diag(1+g) h + W b + W_lf lf), never materialising the (B,E,T,D) FiLM output and its concat copy
+    # compile: torch.compile (dynamic shapes) of the far-field chunk kernel, the head MLP and the trunk blocks
+    # fused_mp: local message passing with per-node projections and Linear-after-mean (layers.LocalMessagePassing)
+    fused_head=False, fused_mp=False, compile=False,
 )
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 
@@ -77,6 +83,32 @@ def _enriched_chunk(mid, idx, w, nu, xt, Gt, Wr, Wi, kf):
     gr = ((jr * cs - ji * sn) * wk).sum((2, 4))                                 # (B,c,E,3)
     gi = ((jr * sn + ji * cs) * wk).sum((2, 4))
     return (gr * nu).sum(-1).permute(0, 2, 1), (gi * nu).sum(-1).permute(0, 2, 1)
+
+
+def film_linear(lin: nn.Linear, h: torch.Tensor, g: torch.Tensor, b: torch.Tensor, extra: torch.Tensor) -> torch.Tensor:
+    """lin(cat([h * (1 + g) + b, extra], -1)) for h (B,P,D) shared by E excitations with FiLM (g, b) (B,E,D) and
+    per-excitation extra features (B,E,P,X) -> (B,E,P,H), computed as one bmm h (B,P,D) @ [(1+g_e) * W_h^T]_e
+    (B,D,E*H) + (W_h b_e + bias) + W_x extra. Exact algebra; saves the (B,E,P,D) and (B,E,P,D+X) intermediates
+    (and their activation memory in backward)."""
+    B, P, D = h.shape
+    E = g.shape[1]
+    W = lin.weight
+    H = W.shape[0]
+    wz, wx = W[:, :D], W[:, D:]
+    weff = (1.0 + g)[..., None] * wz.t()                                       # (B,E,D,H)
+    y = torch.bmm(h, weff.permute(0, 2, 1, 3).reshape(B, D, E * H)).view(B, P, E, H).permute(0, 2, 1, 3)
+    const = torch.nn.functional.linear(b, wz, lin.bias)                          # (B,E,H)
+    return y + const[:, :, None, :] + torch.nn.functional.linear(extra, wx)
+
+
+def _amp_state(device_type: str):
+    """(enabled, dtype) of the autocast context the forward pass runs in (re-entered by the per-RWG learned decoder
+    inside the fp32 far-field section)."""
+    try:
+        return torch.is_autocast_enabled(device_type), torch.get_autocast_dtype(device_type)
+    except (TypeError, AttributeError):                                        # older torch
+        return (torch.is_autocast_enabled() if device_type == "cuda" else torch.is_autocast_cpu_enabled(),
+                torch.get_autocast_gpu_dtype() if device_type == "cuda" else torch.get_autocast_cpu_dtype())
 
 
 def tangent_frame(n: torch.Tensor):
@@ -118,7 +150,8 @@ class RcsOperator(nn.Module):
         else:
             self.blocks = nn.ModuleList([MixerBlock(D, make_mixer(c["backbone"], D, c["n_heads"], c["dropout"], c), c["dropout"])
                                          for _ in range(c["n_blocks"])])
-        self.mps = nn.ModuleList([LocalMessagePassing(D, c["dropout"]) for _ in range(c["n_blocks"])]) if c["local_mp"] else None
+        self.mps = nn.ModuleList([LocalMessagePassing(D, c["dropout"], bool(c["fused_mp"])) for _ in range(c["n_blocks"])]) \
+            if c["local_mp"] else None
         self.films = nn.ModuleList([nn.ModuleList([FiLM(D, D) for _ in range(3)]) for _ in range(c["n_blocks"])])
         self.norm = nn.LayerNorm(D)
         # excitation head
@@ -151,6 +184,22 @@ class RcsOperator(nn.Module):
             self.fine_out = nn.Linear(Hf, 4)
             nn.init.zeros_(self.fine_out.weight)
             nn.init.zeros_(self.fine_out.bias)
+        self._amp = (False, torch.bfloat16)
+        self._ff_kernel = None                      # far-field chunk kernel (None = farfield._chunk_nvec)
+        self._head_compiled = None
+        if c["compile"]:
+            self._compile_parts()
+
+    def _compile_parts(self) -> None:
+        """model.compile: torch.compile the elementwise-heavy pure-tensor parts (dynamic shapes: N and T vary per
+        design). The far-field kernel (phase -> cos/sin -> complex product -> weighted sum) fuses into one kernel
+        instead of ~8 passes over B*E*chunk*Q elements (CPU inductor: 3.3x on fwd+bwd). Compilation takes ~1 min per
+        part on first use."""
+        from .farfield import _chunk_nvec
+        self._ff_kernel = torch.compile(_chunk_nvec, dynamic=True)
+        self._head_compiled = torch.compile(self._head_mlp_eager, dynamic=True)
+        for blk in self.blocks:
+            blk.compile(dynamic=True)
 
     # ------------------------------------------------------------------------------------------ helpers
     def mc_dropout(self, enabled: bool = True) -> None:
@@ -193,7 +242,11 @@ class RcsOperator(nn.Module):
         else:
             ctx = dict(w=w, x=x)
             if self.cfg["backbone"] == "anchor":
-                ctx.update(anchor_context(x, w, mask, int(self.cfg["n_anchors"])))
+                A = int(self.cfg["n_anchors"])
+                pre = None
+                if "anchor_idx" in batch and batch["anchor_idx"].shape[1] == A and A < x.shape[1]:
+                    pre = (batch["anchor_idx"], batch["anchor_valid"], batch["anchor_mass"])
+                ctx.update(anchor_context(x, w, mask, A, pre))
         mps = self.mps if self.mps is not None else [None] * len(self.blocks)
         for blk, mp, fl in zip(self.blocks, mps, self.films):
             film = [tuple(t[:, None, :] for t in fl[i](cond)) for i in range(3)]
@@ -265,9 +318,15 @@ class RcsOperator(nn.Module):
         """Per-excitation correction at the RWGs of one chunk: (re, im) (B,E,c) of nu_n . [J~_PO(n_n) + dJ~_n] / eta0.
         u (B,c,du), n/x/nu (B,c,3), kh/ee (B,E,3), cond (B,E,cd)."""
         lf, po, t1, t2 = self._incidence(n[:, None], x[:, None], kh[:, :, None, :], ee[:, :, None, :])   # (B,E,c,.)
-        g, b = self.fine_film(cond)                                             # (B,E,du)
-        z = u[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
-        out = self.fine_out(self.fine_head(torch.cat([z, lf], dim=-1)))         # (B,E,c,4)
+        amp, amp_dtype = self._amp            # the MLP may run in bf16/fp16; geometry and output stay fp32
+        with torch.autocast(device_type=u.device.type, dtype=amp_dtype, enabled=amp):
+            g, b = self.fine_film(cond)                                         # (B,E,du)
+            if self.cfg["fused_head"]:
+                out = self.fine_out(self.fine_head[1:](film_linear(self.fine_head[0], u, g, b, lf)))
+            else:
+                z = u[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
+                out = self.fine_out(self.fine_head(torch.cat([z, lf], dim=-1)))     # (B,E,c,4)
+        out = out.float()
         a_re, a_im = out[..., 0:2], out[..., 2:4]
         if self.cfg["po_residual"]:
             a_re = a_re + 2.0 * torch.stack([(po * t1).sum(-1), (po * t2).sum(-1)], dim=-1)
@@ -275,6 +334,10 @@ class RcsOperator(nn.Module):
         cr = (a_re[..., 0] * tn1 + a_re[..., 1] * tn2) / ETA0
         ci = (a_im[..., 0] * tn1 + a_im[..., 1] * tn2) / ETA0
         return cr, ci
+
+    def _head_mlp_eager(self, y, skip_first: bool = False):
+        """head_out(head(y)); skip_first: y is already the output of head[0] (fused_head)."""
+        return self.head_out((self.head[1:] if skip_first else self.head)(y))
 
     def _token_currents(self, h, batch, khat, e, pol, kL_emb):
         """Token current envelope for E excitations: returns (Jre, Jim) (B, E, T, 3) in A/m (phase extracted).
@@ -286,17 +349,23 @@ class RcsOperator(nn.Module):
         dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
         cond = self._exc_cond(khat, e, pol, kL_emb)
         g, b = self.exc_film(cond)                                              # (B,E,D)
-        z = h[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
-        y = torch.cat([z, lf], dim=-1)
+        first = self.head_in if c["head_mix_layers"] > 0 else (self.head[0] if len(self.head) else None)
+        fused = bool(c["fused_head"]) and first is not None
+        if fused:       # y = first(cat([FiLM(h), lf])) without the (B,E,T,D) intermediates
+            y = film_linear(first, h, g, b, lf)
+        else:
+            z = h[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
+            y = torch.cat([z, lf], dim=-1)
         if c["head_mix_layers"] > 0:
             B_, E_, T_ = y.shape[:3]
-            y = self.head_in(y).reshape(B_ * E_, T_, -1)
+            y = (y if fused else self.head_in(y)).reshape(B_ * E_, T_, -1)
             m_ = batch["tok_mask"][:, None].expand(B_, E_, T_).reshape(B_ * E_, T_)
             hctx = dict(w=mass_weights(batch["tok_w"], batch["tok_mask"])[:, None].expand(B_, E_, T_).reshape(B_ * E_, T_))
             for blk in self.head_mix:
                 y = blk(y, m_, hctx)
             y = y.reshape(B_, E_, T_, -1)
-        out = self.head_out(self.head(y))                                       # (B,E,T,4)
+            fused = False                                                       # head_in done; run the full head
+        out = (self._head_compiled or self._head_mlp_eager)(y, fused)          # (B,E,T,4)
         a_re = out[..., 0:2]
         a_im = out[..., 2:4]
         if c["po_residual"] and c["decoder"] == "interp":       # (xattn: PO is evaluated at every RWG instead)
@@ -342,6 +411,10 @@ class RcsOperator(nn.Module):
             kf = k.float()
 
         def fn(a, b):
+            with torch.autocast(device_type=Jr.device.type, enabled=False):    # phases k r ~ 1e2 rad: fp32 only
+                return fn32(a, b)
+
+        def fn32(a, b):
             idx = idx_all[:, a:b].long()
             w = w_all[:, a:b, :, None].to(Jr.dtype)
             nu = quad.nu[:, a:b, None, :].to(Jr.dtype)
@@ -380,6 +453,7 @@ class RcsOperator(nn.Module):
         c = self.cfg
         dev = batch["tok_feat"].device
         dtype = batch["tok_feat"].dtype
+        self._amp = _amp_state(dev.type)
         h = self.encode(batch)
         fctx = self._fine_context(batch, h) if c["decoder"] == "xattn" else None
         B, K = batch["exc_theta"].shape
@@ -419,7 +493,7 @@ class RcsOperator(nn.Module):
             chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * per))
             rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
             with torch.autocast(device_type=dev.type, enabled=False):
-                nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"])
+                nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"], self._ff_kernel)
                 Fs.append(far_field_from_radiation(nvec, quad, k, theta[:, sl], phi[:, sl]))
             if store:
                 coeff = torch.complex(torch.cat([a for a, _ in store], dim=-1), torch.cat([b for _, b in store], dim=-1))
@@ -436,6 +510,7 @@ class RcsOperator(nn.Module):
     def predict_coefficients(self, batch, chunk_exc: int = 8):
         """Fine RWG coefficients (B, K, N) complex64 on the CPU for all excitations of the batch (export_guess)."""
         dtype = batch["tok_feat"].dtype
+        self._amp = _amp_state(batch["tok_feat"].device.type)
         h = self.encode(batch)
         fctx = self._fine_context(batch, h) if self.cfg["decoder"] == "xattn" else None
         k = self.wavenumber(batch)

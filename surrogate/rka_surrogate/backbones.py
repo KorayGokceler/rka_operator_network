@@ -53,6 +53,22 @@ def batched_fps(x: torch.Tensor, mask: torch.Tensor, n: int) -> tuple[torch.Tens
     return idx, valid
 
 
+def precompute_anchors(tok_x, tok_w, n_anchors: int):
+    """Per-design anchors for the data pipeline (numpy in, numpy out): (idx (A,) i64, valid (A,) bool, mass (A,) f32)
+    with exactly the computation of `anchor_context` (same FPS start and tie breaking), or None if A >= T (then every
+    token is an anchor and nothing needs precomputing)."""
+    x = torch.as_tensor(tok_x, dtype=torch.float32)[None]
+    T = x.shape[1]
+    if n_anchors >= T:
+        return None
+    mask = torch.ones(1, T, dtype=torch.bool)
+    w = torch.as_tensor(tok_w, dtype=torch.float32)[None]
+    w = w / w.sum().clamp(min=1e-30)
+    idx, valid = batched_fps(x, mask, int(n_anchors))
+    mass = anchor_mass(x, w, mask, idx, valid)
+    return idx[0].numpy(), valid[0].numpy(), mass[0].numpy().astype("float32")
+
+
 @torch.no_grad()
 def anchor_mass(x: torch.Tensor, w: torch.Tensor, mask: torch.Tensor, idx: torch.Tensor, valid: torch.Tensor,
                 chunk: int = 4096) -> torch.Tensor:
@@ -161,6 +177,7 @@ class AnchorAttention(nn.Module):
         if self.rope is not None:
             q, k = self.rope(q, ctx["x"]), self.rope(k, ctx["anchor_x"])
         bias = ctx["anchor_logw"][:, None, None, :].to(q.dtype)                             # [B,1,1,A]
+        # float bias -> SDPA picks the memory-efficient kernel on GPU (flash takes no mask); cost O(T A D) is small
         o = F.scaled_dot_product_attention(q, k, v, attn_mask=bias, dropout_p=self.p if self.training else 0.0)
         return self.drop(self.out(o.transpose(1, 2).reshape(B, T, D)))
 
@@ -200,11 +217,15 @@ def make_mixer(kind: str, dim: int, n_heads: int, dropout: float, cfg: dict) -> 
     raise ValueError(f"unknown mixer {kind!r} (choices: transolver, anchor; galerkin uses layers.MassAwareBlock)")
 
 
-def anchor_context(x: torch.Tensor, w: torch.Tensor, mask: torch.Tensor, n_anchors: int) -> dict:
+def anchor_context(x: torch.Tensor, w: torch.Tensor, mask: torch.Tensor, n_anchors: int, pre: Optional[tuple] = None) -> dict:
     """Anchors (farthest-point subset) + their Voronoi masses as attention log-bias. With n_anchors >= T every
-    valid token is an anchor with its own mass (plain mass-aware softmax attention)."""
+    valid token is an anchor with its own mass (plain mass-aware softmax attention).
+    pre = (idx [B, A], valid [B, A], mass [B, A]) precomputed once per design by the data pipeline (data.anchors):
+    the farthest-point loop costs ~8 small kernels per anchor, i.e. thousands of kernel launches per GPU step."""
     B, T, _ = x.shape
-    if n_anchors >= T:
+    if pre is not None:
+        idx, valid, mass = pre[0].long(), pre[1].bool(), pre[2].float()
+    elif n_anchors >= T:
         idx = torch.arange(T, device=x.device)[None].expand(B, T)
         valid, mass = mask.bool(), (w * mask).float()
     else:

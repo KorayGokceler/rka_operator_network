@@ -1,0 +1,192 @@
+"""GPU smoke test + profile of the surrogate at the large profile (docs/research/gpu-efficiency.md).
+
+Synthetic design (UV sphere with N RWG unknowns, T tokens; the cost does not depend on the shape) or the first items
+of real shards; measures on the actual device:
+  train : ms / optimizer step (AdamW, autocast bf16/fp16 + GradScaler for fp16, gradient checkpointing), steps/hour,
+          peak memory (torch.cuda.max_memory_allocated)
+  infer : ms / excitation for a full 362-excitation sweep of one (design, frequency), peak memory, and the speed-up vs.
+          an MLFMA solve (--mlfma-s-per-exc, default 1.7 s wall per excitation = the large-profile budget estimate,
+          20 threads, N = 66.5k; docs/DATA_GENERATION.md section 7)
+and optionally writes a torch.profiler trace (chrome://tracing / Perfetto) + the top-25 kernel table.
+
+    # Colab / TRUBA (one GPU):
+    python -m rka_surrogate.tools.gpu_profile --N 66000 --T 8192 --E 32 --precision auto --mode both --profile prof66k
+    python -m rka_surrogate.tools.gpu_profile --N 1000000 --T 65536 --E 16 --mode infer --precision auto
+    # same flags as configs/gpu16.yaml / gpu24.yaml: --fused --anchors 1024 --grad-checkpoint (defaults on here)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+
+import torch
+
+from ..data import to_device
+from ..gpu_cost import synthetic_batch
+from ..losses import compute_loss
+from ..model import RcsOperator
+
+MLFMA_S_PER_EXC = 1.7     # large profile, N = 66.5k, 20 threads, GMRES iterations x3.5 of the sphere (budget model)
+
+
+def _sync(dev):
+    if dev.type == "cuda":
+        torch.cuda.synchronize(dev)
+
+
+def _peak_reset(dev):
+    if dev.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(dev)
+
+
+def _peak_gb(dev):
+    return torch.cuda.max_memory_allocated(dev) / 1e9 if dev.type == "cuda" else float("nan")
+
+
+def resolve_precision(p: str, dev) -> str:
+    if p != "auto":
+        return p
+    if dev.type != "cuda":
+        return "fp32"
+    return "bf16" if torch.cuda.is_bf16_supported() and torch.cuda.get_device_capability(dev)[0] >= 8 else "fp16"
+
+
+def make_model(a, dev):
+    torch.manual_seed(0)
+    m = RcsOperator(backbone="anchor", n_anchors=a.anchors, dim=a.dim, head_dim=a.dim, fused_head=a.fused, fused_mp=a.fused,
+                    grad_checkpoint=a.grad_checkpoint, exc_chunk=a.exc_chunk, compile=a.compile, decoder=a.decoder)
+    for p in m.head_out.parameters():         # a non-trivial head (an untrained head is exactly PO)
+        torch.nn.init.normal_(p, std=0.02)
+    return m.to(dev)
+
+
+def bench_train(a, dev, prec, batch):
+    m = make_model(a, dev).train()
+    opt = torch.optim.AdamW(m.parameters(), lr=1e-4, fused=dev.type == "cuda")
+    dt = {"fp32": None, "bf16": torch.bfloat16, "fp16": torch.float16}[prec]
+    scaler = torch.amp.GradScaler(dev.type, enabled=prec == "fp16")
+
+    def step():
+        opt.zero_grad(set_to_none=True)
+        with torch.autocast(dev.type, dtype=dt or torch.float32, enabled=dt is not None):
+            loss = compute_loss(m(batch), batch, {})["total"]
+        scaler.scale(loss).backward()
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+        scaler.step(opt)
+        scaler.update()
+        return loss
+
+    for _ in range(a.warmup):
+        step()
+    _sync(dev)
+    _peak_reset(dev)
+    t0 = time.perf_counter()
+    for _ in range(a.steps):
+        loss = step()
+    _sync(dev)
+    ms = 1e3 * (time.perf_counter() - t0) / a.steps
+    res = dict(mode="train", ms_per_step=ms, steps_per_hour=3.6e6 / ms, peak_gb=_peak_gb(dev), loss=float(loss))
+    if a.profile:
+        res["profile"] = profile(step, dev, f"{a.profile}_train")
+    return res
+
+
+def bench_infer(a, dev, prec, batch):
+    m = make_model(a, dev).eval()
+    dt = {"fp32": None, "bf16": torch.bfloat16, "fp16": torch.float16}[prec]
+    E = batch["exc_theta"].shape[1]
+
+    def run():
+        with torch.no_grad(), torch.autocast(dev.type, dtype=dt or torch.float32, enabled=dt is not None):
+            return m(batch, return_coefficients=False)
+
+    for _ in range(max(1, a.warmup // 2)):
+        run()
+    _sync(dev)
+    _peak_reset(dev)
+    t0 = time.perf_counter()
+    reps = max(1, a.steps // 4)
+    for _ in range(reps):
+        run()
+    _sync(dev)
+    ms = 1e3 * (time.perf_counter() - t0) / reps
+    res = dict(mode="infer", exc=E, ms_per_sweep=ms, ms_per_exc=ms / E, peak_gb=_peak_gb(dev),
+               speedup_vs_mlfma=a.mlfma_s_per_exc * 1e3 / (ms / E))
+    if a.profile:
+        res["profile"] = profile(run, dev, f"{a.profile}_infer")
+    return res
+
+
+def profile(fn, dev, out: str) -> str:
+    from torch.profiler import ProfilerActivity, profile as tprof, schedule
+    acts = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if dev.type == "cuda" else [])
+    with tprof(activities=acts, schedule=schedule(wait=1, warmup=1, active=2), profile_memory=True, record_shapes=False) as p:
+        for _ in range(4):
+            fn()
+            _sync(dev)
+            p.step()
+    path = f"{out}.trace.json"
+    p.export_chrome_trace(path)
+    key = "cuda_time_total" if dev.type == "cuda" else "cpu_time_total"
+    print(p.key_averages().table(sort_by=key, row_limit=25), flush=True)
+    return path
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--N", type=int, nargs="+", default=[66000])
+    ap.add_argument("--T", type=int, default=8192)
+    ap.add_argument("--E", type=int, default=32, help="excitations per training item")
+    ap.add_argument("--E-infer", type=int, default=362, help="excitations of the inference sweep")
+    ap.add_argument("--B", type=int, default=1, help="designs per training batch")
+    ap.add_argument("--Kc", type=int, default=2)
+    ap.add_argument("--anchors", type=int, default=1024)
+    ap.add_argument("--dim", type=int, default=128)
+    ap.add_argument("--exc-chunk", type=int, default=16)
+    ap.add_argument("--decoder", default="interp")
+    ap.add_argument("--precision", default="auto", choices=["auto", "fp32", "bf16", "fp16"])
+    ap.add_argument("--mode", default="both", choices=["train", "infer", "both"])
+    ap.add_argument("--no-fused", dest="fused", action="store_false")
+    ap.add_argument("--no-grad-checkpoint", dest="grad_checkpoint", action="store_false")
+    ap.add_argument("--compile", action="store_true")
+    ap.add_argument("--tf32", action="store_true", help="TF32 matmuls for the fp32 parts (Ampere+)")
+    ap.add_argument("--steps", type=int, default=20)
+    ap.add_argument("--warmup", type=int, default=5)
+    ap.add_argument("--freq-hz", type=float, default=15e9)
+    ap.add_argument("--mlfma-s-per-exc", type=float, default=MLFMA_S_PER_EXC)
+    ap.add_argument("--profile", default=None, help="prefix of the torch.profiler outputs (None = no profile)")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--out", default=None, help="append JSON rows here")
+    a = ap.parse_args(argv)
+    dev = torch.device(a.device)
+    if a.tf32:
+        torch.set_float32_matmul_precision("high")
+    prec = resolve_precision(a.precision, dev)
+    name = torch.cuda.get_device_name(dev) if dev.type == "cuda" else "cpu"
+    print(f"[gpu_profile] device {name}  precision {prec}  torch {torch.__version__}", flush=True)
+    for N in a.N:
+        rows = []
+        if a.mode in ("train", "both"):
+            batch, cache = synthetic_batch(N, a.T, a.E, a.B, a.Kc, a.freq_hz, anchors=a.anchors, fine_features=a.decoder == "xattn")
+            rows.append(bench_train(a, dev, prec, to_device(batch, dev)))
+            del batch
+        if a.mode in ("infer", "both"):
+            batch, cache = synthetic_batch(N, a.T, a.E_infer, 1, 0, a.freq_hz, anchors=a.anchors, fine_features=a.decoder == "xattn")
+            rows.append(bench_infer(a, dev, prec, to_device(batch, dev)))
+            del batch
+        for r in rows:
+            r.update(device=name, precision=prec, N=int(cache.rwg["tri_plus"].size), T=int(cache.n_tokens), E=a.E, B=a.B,
+                     anchors=a.anchors, fused=a.fused, compile=a.compile, grad_checkpoint=a.grad_checkpoint)
+            print(json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()}), flush=True)
+            if a.out:
+                with open(a.out, "a") as f:
+                    f.write(json.dumps(r) + "\n")
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
+
+
+if __name__ == "__main__":
+    main()

@@ -31,6 +31,9 @@ DEFAULT_DATA = dict(
     n_exc_per_item=32, max_coef_exc=2, label_fraction=1.0, label_block=1, label_seed=0, mirror_augment=False,
     cache_dir=None, freq_indices=None, design_ids=None, batch_size=1, num_workers=0, preload=True,
     fine_features=False,     # also ship the static features of EVERY RWG (rwg_feat, (N,F)): needed by model.decoder=xattn
+    anchors=None,            # int: precompute the model's farthest-point anchors (+ Voronoi masses) once per design and
+                             # ship them in the batch (model.backbone=anchor with model.n_anchors == this; GPU speed)
+    pin_memory=False,        # DataLoader pin_memory (GPU: asynchronous host -> device copies)
 )
 
 
@@ -116,6 +119,19 @@ class DesignCache:
     symmetric: bool
     n_tokens: int
     rwg_feat: Optional[np.ndarray] = None    # (N,F) f32 features of all RWGs (data.fine_features)
+    anchor_idx: Optional[np.ndarray] = None  # (A,) i64 farthest-point anchors of the tokens (data.anchors)
+    anchor_valid: Optional[np.ndarray] = None
+    anchor_mass: Optional[np.ndarray] = None
+
+
+def _attach_anchors(dc: "DesignCache", n_anchors) -> "DesignCache":
+    """data.anchors: farthest-point anchors + masses of the design's tokens (backbones.precompute_anchors)."""
+    if n_anchors:
+        from .backbones import precompute_anchors
+        r = precompute_anchors(dc.tok_x, dc.tok_w, int(n_anchors))
+        if r is not None:
+            dc.anchor_idx, dc.anchor_valid, dc.anchor_mass = r
+    return dc
 
 
 def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
@@ -130,12 +146,13 @@ def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
     else:
         edge = knn_graph(embed_points(g["mid"][ids], g["n_avg"][ids], spacing), cfg.get("knn", 8))
     L = g["L"]
-    return DesignCache(
+    dc = DesignCache(
         vertices=v64.astype(np.float32), triangles=np.asarray(triangles, dtype=np.int32), rwg=rwg, L=float(L),
         center=g["center"].astype(np.float32), tok_feat=feat[ids], tok_x=((g["mid"][ids] - g["center"]) / L).astype(np.float32),
         tok_n=g["n_avg"][ids].astype(np.float32), tok_w=(mass / mass.sum()).astype(np.float32), tok_spacing=float(spacing / L),
         edge_index=edge, interp_idx=idx, interp_w=w, symmetric=mirror_symmetric(v64), n_tokens=int(ids.size),
         rwg_feat=feat if cfg.get("fine_features") else None)
+    return _attach_anchors(dc, cfg.get("anchors"))
 
 
 _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok_n", "tok_w", "tok_spacing", "edge_index",
@@ -273,6 +290,7 @@ class RcsDataset(torch.utils.data.Dataset):
                 if not fine or "rwg_feat" in z.files:          # a cache without rwg_feat is rebuilt when they are needed
                     dc = DesignCache(rwg=rwg, rwg_feat=z["rwg_feat"] if fine else None,
                                      **{k: (z[k].item() if z[k].ndim == 0 else z[k]) for k in _CACHE_KEYS})
+                    dc = _attach_anchors(dc, self.cfg.get("anchors"))    # cheap (tokens only); not stored
         if dc is None:
             dc = build_design_cache(verts, tri, rwg, self.cfg)
             if cd:
@@ -348,6 +366,8 @@ class RcsDataset(torch.utils.data.Dataset):
             F_im=F[sel].imag.astype(np.float32), **{f"rwg_{k}": dc.rwg[k] for k in RWG_KEYS})
         if dc.rwg_feat is not None:
             out["rwg_feat"] = dc.rwg_feat
+        if dc.anchor_idx is not None:
+            out.update(anchor_idx=dc.anchor_idx, anchor_valid=dc.anchor_valid, anchor_mass=dc.anchor_mass)
         if self.with_coeff and self.mode == "train":
             n = dc.rwg["tri_plus"].size
             cre = np.zeros((coef_pos.size, n), np.float32)
@@ -407,6 +427,10 @@ def collate(items: list[dict]) -> dict:
             b["exc_theta"][i, kx:], b["exc_phi"][i, kx:] = it["exc_theta"][0], it["exc_phi"][0]
         edges.append(it["edge_index"].astype(np.int64) + i * T)
         scal["L"][i], scal["tok_spacing"][i], freq[i], center[i] = it["L"], it["tok_spacing"], it["freq_hz"], it["center"]
+    if all("anchor_idx" in it for it in items) and len({it["anchor_idx"].shape[0] for it in items}) == 1:
+        b["anchor_idx"] = np.stack([it["anchor_idx"] for it in items]).astype(np.int64)
+        b["anchor_valid"] = np.stack([it["anchor_valid"] for it in items]).astype(bool)
+        b["anchor_mass"] = np.stack([it["anchor_mass"] for it in items]).astype(np.float32)
     batch = {k: torch.from_numpy(v) for k, v in b.items()}
     batch["edge_index"] = torch.from_numpy(np.concatenate(edges, axis=1))
     batch.update(L=torch.from_numpy(scal["L"]), tok_spacing=torch.from_numpy(scal["tok_spacing"]), freq_hz=torch.from_numpy(freq),

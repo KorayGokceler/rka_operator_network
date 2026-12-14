@@ -118,6 +118,11 @@ başlangıçtan az iterasyon alır (entegrasyon testi, küre N≈270/1080: yoğu
    σ(φ) tahmin/etiket grafikleri, hata histogramı, hız-kazancı tablosu → aktif öğrenme seçimi → sıcak başlangıç dosyası.
 3. Notebook `python notebooks/make_surrogate_notebook.py` ile üretilir (elle düzenlemeyin).
 
+GPU yapılandırmaları (large profili; `docs/research/gpu-efficiency.md`): `configs/gpu16.yaml` (T4, fp16 + GradScaler),
+`configs/gpu24.yaml` (L4/A10/4090, bf16), `configs/gpu24_1m.yaml` (N ≈ 1M). Önce ölçüm: `python -m rka_surrogate.tools.gpu_profile
+--N 66000 --T 8192 --E 32 --B 2 --precision auto --mode both --profile prof66k` (adım süresi, adım/saat, tepe bellek, uyarım başına
+çıkarım, torch.profiler tablosu). bf16/fp16 eğitimi bu sürümden önce `index_add_` hatasıyla çöküyordu; faz/uzak alan her zaman fp32.
+
 CPU'da hızlı deneme: `python -m rka_surrogate.train --override data.shards=… model.dim=48 train.max_steps=600 train.accelerator=cpu`.
 Veri yolu darboğazı olmasın diye özellikler/enterpolasyon tasarım başına bir kez hesaplanır (`data.cache_dir` ile npz önbelleği);
 `__getitem__` yalnız etiket dilimler.
