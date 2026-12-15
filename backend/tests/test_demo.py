@@ -249,3 +249,13 @@ def test_predict_real_mini_run(tmp_path):
         assert meta["reference"]["design"] == did and meta["reference"]["distance"] < 1e-9
         co, ref = np.array(meta["rcs"]["co_dbsm"]), np.array(meta["reference"]["rcs"]["co_dbsm"])
         assert np.sqrt(np.mean((co - ref) ** 2)) < 4.0
+
+
+def test_model_match_dataset_json_survives_missing_shards(tmp_path):
+    """A run trained on a local copy that is gone (Colab restart) still matches its family via dataset.json."""
+    fam = dm.Family(id="abc123def456", name="x", family="famzz", profile="profzz", files=[str(tmp_path / "a.h5")], meta=None)
+    cfg = {"data": {"shards": str(tmp_path / "gone" / "*.h5")}}
+    assert dm.model_match(cfg, fam, {}, str(tmp_path)) is None
+    (tmp_path / "dataset.json").write_text(json.dumps({"family_keys": ["abc123def456"]}))
+    assert dm.model_match(cfg, fam, {}, str(tmp_path)) == "family"
+    assert dm.model_match(cfg, fam, {}) is None

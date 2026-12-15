@@ -361,9 +361,20 @@ def best_val_loss(run: str) -> Optional[float]:
     return min(vals) if vals else None
 
 
-def model_match(cfg: dict[str, Any], fam: Family, fam_keys_of_file: dict[str, str]) -> Optional[str]:
+def model_match(cfg: dict[str, Any], fam: Family, fam_keys_of_file: dict[str, str],
+                run_dir: Optional[str] = None) -> Optional[str]:
     """How a run relates to a family: "exact" (trained on one of its files), "family" (trained on shards of the same
-    family/profile/topology), "pattern" (the training glob names files like the family's), else None."""
+    family/profile/topology), "pattern" (the training glob names files like the family's), else None.
+
+    ``<run>/dataset.json`` ({"family_keys": [...]}, written when the UI starts a training) decides first: the training
+    shards may have been a local copy that no longer exists (a Colab runtime restart)."""
+    if run_dir:
+        try:
+            keys = json.loads((Path(run_dir) / "dataset.json").read_text(encoding="utf-8")).get("family_keys") or []
+            if fam.id in keys:
+                return "family"
+        except (OSError, ValueError, AttributeError):
+            pass
     spec = (cfg.get("data") or {}).get("shards")
     if not spec:
         return None
@@ -684,7 +695,7 @@ class DemoService:
         out = []
         for r in runs:
             cfg = self.run_config(r["path"])
-            how = model_match(cfg, fam, self._fam_of_file)
+            how = model_match(cfg, fam, self._fam_of_file, r["path"])
             if how:
                 d = cfg.get("data") or {}
                 mc = cfg.get("model") or {}
