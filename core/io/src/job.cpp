@@ -196,7 +196,7 @@ JobConfig parse_job_config(const std::string& text) {
 
     // --- solver
     if (const json* s = section(root, "solver")) {
-      c.solver = choice(get_string(*s, "type", "solver", "auto"), {"auto", "gmres", "fgmres", "bicgstab", "direct"}, "solver.type");
+      c.solver = choice(get_string(*s, "type", "solver", "auto"), {"auto", "gmres", "fgmres", "bicgstab", "direct", "none"}, "solver.type");
       c.restart = get_int(*s, "restart", "solver", 50);
       c.tol = get_number(*s, "tol", "solver", 1e-3);
       c.max_iter = get_int(*s, "max_iter", "solver", 1000);
@@ -245,6 +245,9 @@ JobConfig parse_job_config(const std::string& text) {
     if (const json* o = section(root, "outputs")) {
       c.save_currents = choice(get_string(*o, "save_currents", "outputs", "first"), {"none", "first", "all"}, "outputs.save_currents");
       c.save_rwg = get_bool(*o, "save_rwg", "outputs", false);
+      c.save_rhs = get_bool(*o, "save_rhs", "outputs", false);
+      c.apply_operator = get_string(*o, "apply_operator", "outputs", "");
+      if (const json* a = find(*o, "apply_operator"); a && c.apply_operator.empty()) fail("outputs.apply_operator boş olamaz");
       if (const json* sc = find(*o, "save_coefficients")) {
         if (sc->is_boolean()) {
           c.coeff_all = sc->get<bool>();

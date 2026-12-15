@@ -171,6 +171,14 @@ public:
     iterations_[e] = iterations;
   }
 
+  // solver.type "none": nothing was solved; RCS / far field are NaN and iterations 0.
+  void mark_unsolved() {
+    std::fill(sigma_.begin(), sigma_.end(), std::nan(""));
+    std::fill(ffre_.begin(), ffre_.end(), std::nan(""));
+    std::fill(ffim_.begin(), ffim_.end(), std::nan(""));
+    for (auto& r : residuals_) r.assign(1, std::nan(""));
+  }
+
   void write_all() {
     std::vector<std::size_t> dims = cfg_.bistatic() ? std::vector<std::size_t>{na_, np_, no_, 2}
                                                     : std::vector<std::size_t>{na_, np_, 2};
@@ -208,6 +216,47 @@ void emit_excitation_done(Ctx& c, std::size_t e, int iterations, double residual
              {"iterations", iterations},
              {"residual", std::isfinite(residual) ? residual : 1.0},
              {"seconds", seconds}});
+}
+
+// ------------------------------------------------------------------------------------------------
+// Operator outputs (outputs.save_rhs, outputs.apply_operator): the right-hand sides of all excitations and the
+// products y = A x of user vectors (e.g. a reduced basis for a Galerkin / least-squares projection of model
+// predictions, docs/research/hybrid-subspace.md). Works with the dense matrix and with the MLFMA operator.
+void operator_outputs(Ctx& c, const LinearOperator& A, const mom::Assembler& asmb, io::ResultWriter& writer) {
+  const index_t N = A.size();
+  if (c.cfg.save_rhs) {
+    c.ev.stage("solve", "Sağ taraf vektörleri yazılıyor");
+    const std::size_t n_exc = c.cfg.n_excitations();
+    std::vector<std::int32_t> idx(n_exc);
+    for (std::size_t e = 0; e < n_exc; ++e) idx[e] = static_cast<std::int32_t>(e);
+    const int h = writer.begin_operator_rows("rhs", idx, static_cast<std::size_t>(N));
+    for (std::size_t e = 0; e < n_exc; ++e) {
+      c.check_stop();
+      const VectorXc b = mom::plane_wave_rhs(asmb, c.waves[e]);
+      writer.write_operator_row(h, e, b.data());
+    }
+  }
+  if (!c.cfg.apply_operator.empty()) {
+    std::unique_ptr<io::InitialGuessFile> vf;
+    try {
+      vf = std::make_unique<io::InitialGuessFile>(c.cfg.apply_operator, static_cast<std::size_t>(N));
+    } catch (const io::ConfigError& e) {
+      throw JobError(kExitInput, std::string("outputs.apply_operator: ") + e.what());
+    }
+    const auto& labels = vf->excitations();
+    c.ev.stage("solve", "Operatör " + std::to_string(labels.size()) + " vektöre uygulanıyor");
+    if (labels.empty()) return;
+    const int h = writer.begin_operator_rows("applied", labels, static_cast<std::size_t>(N));
+    VectorXc x(N), y(N);
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+      c.check_stop();
+      vf->read(static_cast<std::size_t>(labels[i]), x.data());
+      y.resize(N);
+      A.apply(x, y);
+      writer.write_operator_row(h, i, y.data());
+      c.ev.progress("solve", static_cast<double>(i + 1) / static_cast<double>(labels.size()), i + 1 == labels.size());
+    }
+  }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -300,8 +349,15 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
     const auto& cf = c.cfg;
     c.waves.push_back({cf.inc_theta_deg[e / np] * PI / 180.0, cf.inc_phi_deg[e / np] * PI / 180.0, pol_of(cf.polarizations[e % np])});
   }
+  {
+    const DenseOperator dop(Z);
+    operator_outputs(c, dop, asmb, writer);
+  }
 
-  if (c.solver_type == "direct") {
+  if (c.solver_type == "none") {
+    col.mark_unsolved();
+    solve_seconds = 0;
+  } else if (c.solver_type == "direct") {
     // ---- LU once, all right-hand sides in chunks
     c.ev.stage("precondition", "LU ayrıştırması (doğrudan çözücü)");
     c.ev.progress("precondition", 0.0, true);
@@ -460,10 +516,15 @@ void run_mlfma(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
     const auto& cf = c.cfg;
     c.waves.push_back({cf.inc_theta_deg[e / np] * PI / 180.0, cf.inc_phi_deg[e / np] * PI / 180.0, pol_of(cf.polarizations[e % np])});
   }
-  c.ev.stage("solve", std::to_string(n_exc) + " uyarım çözülüyor");
-  const auto ts = Clock::now();
-  iterative_solve_all(c, op, M.get(), op.assembler(), col);
-  solve_seconds = seconds_since(ts);
+  operator_outputs(c, op, op.assembler(), writer);
+  if (c.solver_type == "none") {
+    col.mark_unsolved();
+  } else {
+    c.ev.stage("solve", std::to_string(n_exc) + " uyarım çözülüyor");
+    const auto ts = Clock::now();
+    iterative_solve_all(c, op, M.get(), op.assembler(), col);
+    solve_seconds = seconds_since(ts);
+  }
 
   c.ev.stage("farfield", "Uzak alan ve RCS toplandı");
   c.ev.progress("farfield", 1.0, true);
@@ -566,7 +627,7 @@ static int run_inner(Ctx& c) {
   // auto: dense iterative -> block-Jacobi on spatial boxes; MLFMA -> SAI on the near field
   // (core/mlfma/README.md: the only preconditioner that converges for EFIE, robust and small for CFIE).
   if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" ? "sai" : "block_jacobi");
-  if (c.solver_type == "direct") c.precond = "none";
+  if (c.solver_type == "direct" || c.solver_type == "none") c.precond = "none";
   if (c.guess && c.solver_type == "direct")
     std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");
 

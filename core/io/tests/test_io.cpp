@@ -165,6 +165,15 @@ TEST(Job, SaveCoefficientsVariants) {
   EXPECT_TRUE(parse(R"({})").initial_guess.empty());
   EXPECT_THROW(parse(R"({})", R"("solver":{"initial_guess":""},)"), ConfigError);
   EXPECT_THROW(parse(R"({})", R"("solver":{"initial_guess":3},)"), ConfigError);
+  // operator outputs (projection / hybrid workflows) and the no-solve mode
+  c = parse(R"({"save_rhs": true, "apply_operator": "/x/v.h5"})", R"("solver":{"type":"none"},)");
+  EXPECT_TRUE(c.save_rhs);
+  EXPECT_EQ(c.apply_operator, "/x/v.h5");
+  EXPECT_EQ(c.solver, "none");
+  EXPECT_FALSE(parse(R"({})").save_rhs);
+  EXPECT_TRUE(parse(R"({})").apply_operator.empty());
+  EXPECT_THROW(parse(R"({"apply_operator": ""})"), ConfigError);
+  EXPECT_THROW(parse(R"({"save_rhs": 1})"), ConfigError);
 }
 
 TEST(Job, Validation) {

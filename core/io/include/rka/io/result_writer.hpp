@@ -68,6 +68,11 @@ public:
   void begin_coefficients(const std::vector<std::int32_t>& excitations, std::size_t n_coefficients);
   void write_coefficients(std::size_t slot, const std::complex<double>* coeffs);
 
+  // /operator/<name>_re/_im (M, N) + /operator/<name>_index (M,): rows produced from the system operator
+  // (outputs.save_rhs -> "rhs", outputs.apply_operator -> "applied"). Returns a handle for write_operator_row.
+  int begin_operator_rows(const std::string& name, const std::vector<std::int32_t>& index, std::size_t n);
+  void write_operator_row(int handle, std::size_t slot, const std::complex<double>* row);
+
   // /mesh/rwg/{edge_v0,edge_v1,tri_plus,tri_minus,vert_plus,vert_minus} (N,) int32, all of the same length.
   void write_rwg(std::span<const std::int32_t> edge_v0, std::span<const std::int32_t> edge_v1,
                  std::span<const std::int32_t> tri_plus, std::span<const std::int32_t> tri_minus,
