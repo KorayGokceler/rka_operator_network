@@ -20,6 +20,7 @@ from .catalog import get_catalog
 from .geom_jobs import GeometryManager
 from .jobs import JobManager
 from .routers import datasets, geometries, jobs, reference, results, system
+from .routers import demo as demo_router
 from .settings import Settings
 from .state import AppState
 from .storage import Store
@@ -84,6 +85,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     for r in (system.router, geometries.router, jobs.router, results.router, reference.router, datasets.router):
         app.include_router(r)
+    app.include_router(demo_router.router)
 
     _mount_frontend(app, settings.frontend_dist)
     return app
