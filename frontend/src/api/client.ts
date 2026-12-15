@@ -390,3 +390,17 @@ export function openJobStream(jobId: string, h: JobStreamHandlers): () => void {
     }
   };
 }
+
+/* --------------------------------------------------------------------- demo */
+
+/**
+ * Binary response through the active transport (live demo payloads, see src/api/demo.ts); `init.signal` aborts it.
+ * Returns null for 204 (the server dropped a request that a newer one superseded).
+ */
+export async function requestArrayBuffer(path: string, init?: RequestInit): Promise<ArrayBuffer | null> {
+  const res = await request(path, init);
+  if (res.status === 204) return null;
+  return res.arrayBuffer();
+}
+
+export const requestJson = json;

@@ -1,0 +1,137 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { setTransport } from '../api/client';
+import type { DemoFamily } from '../api/demo';
+import DemoPage from './DemoPage';
+
+vi.mock('./demo/DemoScene', () => ({
+  DemoScene: (p: { testId?: string; vertices: Float32Array | null; colors: Uint8Array | null; overlay?: unknown }) => (
+    <div data-testid={p.testId} data-nv={p.vertices?.length ?? 0} data-colored={p.colors ? '1' : '0'}>
+      {p.overlay as never}
+    </div>
+  ),
+}));
+vi.mock('./demo/RcsCutChart', () => ({ RcsCutChart: () => <div data-testid="rcs-chart-mock" /> }));
+
+const PARAMS = [
+  { name: 'sweep_deg', lo: -8, hi: 8, default: 0, unit: 'deg', description: '' },
+  { name: 'span_scale', lo: -0.12, hi: 0.12, default: 0, unit: '-', description: '' },
+];
+
+function family(models: DemoFamily['models']): DemoFamily {
+  return {
+    id: 'fam1', name: 'mini', family: 'f', profile: 'mini', files: [], n_designs: 3, n_unknowns: 3, n_triangles: 1,
+    params: PARAMS, frequencies_hz: [2e9, 2.5e9], phi_deg: [0, 90, 180], theta_deg: [90], polarizations: ['theta', 'phi'],
+    base_mesh: '/api/demo/families/fam1/mesh.bin', base_ready: true, models, other_models: [],
+  };
+}
+
+/** "RKAD" payload (backend/app/demo.py pack) with vertices f32 and an optional f16 current. */
+function payload(meta: Record<string, unknown>, withCurrent: boolean): ArrayBuffer {
+  const v = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const c = new Uint16Array([0x3c00, 0, 0, 0]); // 1 triangle (+ padding to 4 bytes)
+  const head = 1024;
+  const arrays = [{ name: 'vertices', dtype: 'f32', count: 9, offset: head }];
+  if (withCurrent) arrays.push({ name: 'current', dtype: 'f16', count: 1, offset: head + 36 });
+  const js = new TextEncoder().encode(JSON.stringify({ ...meta, arrays }).padEnd(head - 8, ' '));
+  const buf = new Uint8Array(head + 36 + 8);
+  buf.set([82, 75, 65, 68]);
+  new DataView(buf.buffer).setUint32(4, js.length, true);
+  buf.set(js, 8);
+  buf.set(new Uint8Array(v.buffer), head);
+  buf.set(new Uint8Array(c.buffer), head + 36);
+  return buf.buffer;
+}
+
+function meshBin(): ArrayBuffer {
+  const b = new ArrayBuffer(8 + 36 + 12);
+  const dv = new DataView(b);
+  dv.setUint32(0, 3, true);
+  dv.setUint32(4, 1, true);
+  new Float32Array(b, 8, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  new Uint32Array(b, 44, 3).set([0, 1, 2]);
+  return b;
+}
+
+afterEach(() => setTransport(null));
+
+function renderPage(fam: DemoFamily, opts: { predictFails?: boolean } = {}) {
+  const bodies: { url: string; body: Record<string, unknown> }[] = [];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    bodies.push({ url, body });
+    const meta = { family: 'fam1', params: body.params ?? {}, n_vertices: 3, n_triangles: 1, timings: { morph_ms: 1, total_ms: 5 } };
+    if (url === '/api/demo/families') return new Response(JSON.stringify({ families: [fam], n_models: fam.models.length, device: 'cpu' }));
+    if (url.endsWith('/mesh.bin')) return new Response(meshBin());
+    if (url === '/api/demo/warmup') return new Response(JSON.stringify({ family: 'fam1', model: null }));
+    if (url === '/api/demo/morph') return new Response(payload(meta, false));
+    if (url === '/api/demo/predict') {
+      if (opts.predictFails) return new Response(JSON.stringify({ detail: 'model patladı' }), { status: 422 });
+      const current = { max: 2, min: 0, unit: 'A/m', theta_deg: 90, phi_deg: body.phi_deg, pol: body.pol };
+      const rcs = body.want_rcs ? { phi_deg: [0, 90, 180], co_dbsm: [1, 2, 3], cross_dbsm: [0, 0, 0] } : null;
+      return new Response(payload({ ...meta, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model: { path: 'm', name: 'm', device: 'cpu' } }, true));
+    }
+    return new Response('{}', { status: 404 });
+  });
+  setTransport({ fetch, createSocket: () => { throw new Error('x'); } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <DemoPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return bodies;
+}
+
+describe('DemoPage', () => {
+  it('without a model shows the geometry morph only and morphs on slider moves', async () => {
+    const bodies = renderPage(family([]));
+    const slider = await screen.findByLabelText('Ok açısı (sweep)');
+    expect(screen.getByLabelText('Kanat açıklığı')).toBeInTheDocument();
+    expect(await screen.findByTestId('demo-no-model')).toHaveTextContent('eğitilmiş model bulunamadı');
+    await waitFor(() => expect(screen.getByTestId('demo-viewer').dataset.nv).toBe('9'));
+    fireEvent.change(slider, { target: { value: '4' } });
+    await waitFor(() =>
+      expect(bodies.some((b) => b.url === '/api/demo/morph' && (b.body.params as Record<string, number>).sweep_deg === 4)).toBe(true),
+    );
+    expect(screen.getByText('+4.0°')).toBeInTheDocument();
+    expect(bodies.some((b) => b.url === '/api/demo/predict')).toBe(false);
+    fireEvent.click(screen.getByTestId('demo-reset'));
+    expect(screen.getAllByText('±0.0°').length).toBeGreaterThan(0);
+  });
+
+  it('predicts the current (and the σ cut separately) with the first compatible model', async () => {
+    const bodies = renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false, val_loss: 0.02 }]));
+    await waitFor(() => expect(screen.getByTestId('demo-viewer').dataset.colored).toBe('1'));
+    expect(screen.getByTestId('demo-latency-predict')).toHaveTextContent(/Tahmin: [\d.]+ ms/);
+    const preds = bodies.filter((b) => b.url === '/api/demo/predict').map((b) => b.body);
+    expect(preds.some((b) => b.want_rcs === false && b.model === '/m/run' && b.frequency_hz === 2e9 && b.phi_deg === 30)).toBe(true);
+    await waitFor(() => expect(bodies.some((b) => b.url === '/api/demo/predict' && b.body.want_rcs === true)).toBe(true));
+    fireEvent.change(screen.getByTestId('demo-phi'), { target: { value: '60' } });
+    await waitFor(() => expect(bodies.some((b) => b.url === '/api/demo/predict' && b.body.phi_deg === 60)).toBe(true));
+    expect(screen.queryByTestId('demo-no-model')).toBeNull();
+  });
+
+  it('shows prediction errors inline and keeps the sliders usable', async () => {
+    renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false }]), { predictFails: true });
+    expect(await screen.findByTestId('demo-error')).toHaveTextContent('model patladı');
+    expect(screen.getByLabelText('Ok açısı (sweep)')).not.toBeDisabled();
+  });
+
+  it('explains when no family is available', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ families: [], n_models: 0, device: 'cpu' })));
+    setTransport({ fetch, createSocket: () => { throw new Error('x'); } });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <DemoPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId('demo-no-families')).toHaveTextContent('RKA_DATASET_DIRS');
+  });
+});
