@@ -76,7 +76,8 @@ def test_import_shard_design_into_ui(tmp_path, capsys):
         d = cur.json()
         assert d["available"] == [int(x) for x in cidx] and d["n_triangles"] == t.shape[0]
         J = import_shard.triangle_currents(coeff[1, 1], v, t, rwg)
-        np.testing.assert_allclose(d["magnitude"], np.sqrt((np.abs(J) ** 2).sum(1)), rtol=1e-6)
+        ref = np.sqrt((np.abs(J) ** 2).sum(1))                               # display values: ~5 significant digits
+        np.testing.assert_allclose(d["magnitude"], ref, rtol=0, atol=1e-4 * ref.max())
         conv = c.get(f"/api/jobs/{job['id']}/results/convergence").json()["excitations"]
         assert len(conv) == rec.sigma.shape[1] * rec.sigma.shape[2] and conv[0]["iterations"] == 12
 

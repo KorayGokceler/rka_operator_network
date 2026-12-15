@@ -10,11 +10,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from .. import datasets as ds
+from ..catalog import Catalog, get_catalog
 from ..state import AppState, get_state
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
 _IMPORT_LOCK = threading.Lock()   # one import at a time (the store's index is a plain dict)
+FIRST_SCAN_WAIT_S = 20.0          # the first request waits this long for the first folder scan, then gets partial rows
 
 
 class ImportRequest(BaseModel):
@@ -39,28 +41,69 @@ def inside(p: Path, roots: list[Path]) -> bool:
     return ds.inside(p, roots)
 
 
+def _catalog(st: AppState, refresh: bool = False) -> Catalog:
+    cat = get_catalog(st.settings)
+    if refresh:
+        cat.refresh()
+    if cat.scanned_at is None:
+        cat.ensure()
+        t = cat._thread
+        if t is not None:
+            t.join(FIRST_SCAN_WAIT_S)
+    return cat
+
+
+def _models(st: AppState, cat: Catalog) -> list[dict[str, Any]]:
+    """Cached runs of all model folders + a fresh look at the first one (where the UI's trainings are written)."""
+    out = {m["path"]: m for m in cat.models}
+    if st.settings.model_dirs:
+        for m in ds.list_model_runs(st.settings.model_dirs[:1]):
+            out.setdefault(m["path"], m)
+    return sorted(out.values(), key=lambda m: m["name"])
+
+
 @router.get("")
-def list_datasets(request: Request) -> dict[str, Any]:
+def list_datasets(request: Request, refresh: bool = False) -> dict[str, Any]:
     st = get_state(request)
-    roots = st.settings.dataset_dirs
+    cat = _catalog(st, refresh)
     return {
-        "roots": [{"path": str(r), "exists": r.is_dir()} for r in roots],
-        "files": ds.list_shard_files(roots),
+        "roots": [{"path": str(r), "exists": r.is_dir()} for r in st.settings.dataset_dirs],
+        "files": cat.files,
         "model_roots": [{"path": str(r), "exists": r.is_dir()} for r in st.settings.model_dirs],
-        "models": ds.list_model_runs(st.settings.model_dirs),
+        "models": _models(st, cat),
+        "catalog": cat.status(),
     }
+
+
+@router.get("/catalog")
+def catalog(request: Request, refresh: bool = False) -> dict[str, Any]:
+    """Every design of every shard file under the dataset folders (one table in the UI)."""
+    st = get_state(request)
+    cat = _catalog(st, refresh)
+    idx = ds.imported_index(st.store)
+    names = {f["path"]: f["name"] for f in cat.files}
+    rows = []
+    for path, designs in list(cat.designs.items()):
+        for r in designs:
+            rows.append({**r, "file_name": names.get(path, Path(path).name),
+                         "imported": idx.get((r["file"], r["id"]), [])})
+    rows.sort(key=lambda r: (r["id"], r["file_name"]))
+    return {"designs": rows, "n_files": len(cat.files), "models": _models(st, cat), **cat.status()}
 
 
 @router.get("/designs")
 def list_designs(request: Request, file: str = Query(...)) -> dict[str, Any]:
     st = get_state(request)
     p = _shard(st, file)
-    try:
-        with ds.Shards([p]) as sh:
-            rows = sh.describe()
-    except OSError as exc:
-        raise HTTPException(422, f"Shard okunamadı ({p.name}): {exc}") from exc
+    rows = get_catalog(st.settings).rows_of(str(p))
+    if rows is None:
+        try:
+            with ds.Shards([p]) as sh:
+                rows = sh.describe()
+        except OSError as exc:
+            raise HTTPException(422, f"Shard okunamadı ({p.name}): {exc}") from exc
     idx = ds.imported_index(st.store)
+    rows = [dict(r) for r in rows]
     for r in rows:
         r["imported"] = idx.get((r["file"], r["id"]), [])
     return {"file": str(p), "designs": rows}
