@@ -34,7 +34,7 @@ from .run_design import solver_path
 
 REF_ZIP = "Problem IV-PRIME Aircrafts/Problem Set IVA-PEC Closed-Duct PRIME Aircrafts/IVA-Reference Data.zip"
 
-__all__ = ["austin_error", "load_austin", "main"]
+__all__ = ["austin_error", "austin_phi_to_ours", "load_austin", "main"]
 
 
 def austin_error(phi_s: np.ndarray, s_db: np.ndarray, phi_r: np.ndarray, r_db: np.ndarray) -> float:
@@ -53,13 +53,22 @@ def fetch_reference(dest: Path) -> Path:
     return ref
 
 
+def austin_phi_to_ours(phi_austin: np.ndarray) -> np.ndarray:
+    """Austin's phi (0 deg = nose-on) in our frame (the IGES frame: nose at the smallest x, so phi = 0 deg is
+    tail-on and 180 deg nose-on): phi_ours = 180 - phi_austin.  Without this mapping the curves are mirrored
+    (PRIME 2.58 GHz: 5.1 / 3.5 dB Austin error for VV / HH instead of 0.5 / 0.6 dB)."""
+    return 180.0 - np.asarray(phi_austin, dtype=float)
+
+
 def load_austin(ref_dir: Path, kind: str, pol: str, freq_hz: float):
-    """(phi, dBsm, file name) of the Austin file of ``kind`` (``meas.m1_rcs`` / ``ref_rcs``) and polarization
-    (``V`` / ``H``) whose frequency matches ``freq_hz`` within 1 %."""
+    """(phi in OUR frame, ascending; dBsm; file name) of the Austin file of ``kind`` (``meas.m1_rcs`` / ``ref_rcs``)
+    and polarization (``V`` / ``H``) whose frequency matches ``freq_hz`` within 1 %."""
     for f in sorted(glob.glob(str(ref_dir / "**" / f"{kind}*.{pol}.txt"), recursive=True)):
         d = np.loadtxt(f)
         if abs(d[0, 0] - freq_hz) / freq_hz < 0.01:
-            return d[:, 2], d[:, 3], os.path.basename(f)
+            phi = austin_phi_to_ours(d[:, 2])
+            o = np.argsort(phi)
+            return phi[o], d[o, 3], os.path.basename(f)
     return None
 
 

@@ -426,7 +426,9 @@ def load_austin(kind, pol):
     for f in sorted(glob.glob(f"{PRIME_DIR}/ref/{kind}*.{pol}.txt")):
         d = np.loadtxt(f)
         if abs(d[0, 0] - f_job) / f_job < 0.01:
-            return d[:, 2], d[:, 3], os.path.basename(f)
+            # Austin: phi = 0 nose-on; ours (IGES frame, nose at min x): phi = 0 tail-on -> phi_ours = 180 - phi
+            o = np.argsort(180.0 - d[:, 2])
+            return 180.0 - d[o, 2], d[o, 3], os.path.basename(f)
     return None
 
 def austin_error(phi_s, s_db, phi_r, r_db):

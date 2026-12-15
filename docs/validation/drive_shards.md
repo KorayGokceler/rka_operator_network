@@ -291,3 +291,26 @@ bağımsızdır. Hesaplamalar en fazla 2 iş parçacığıyla yapıldı. Betikle
 sıkı referans `ref10_tight.json`, tarama `sweep10.json`, küre `sph_l5_8ghz.json` / `sph_l6_15ghz.json` (`scripts/jobs/` altında;
 ağ dosyası yolundaki `WORKDIR` yer tutucusu yerel dizinle değiştirilmelidir). Sayısal sonuçların tamamı
 `results/*.json` dosyalarındadır. Hiçbir `.h5` verisi depoya eklenmedi.
+
+
+## Ek: Austin ölçümüyle karşılaştırma (temel PRIME, 2,58 GHz)
+
+Austin RCS Benchmark Suite (UT Austin CEM grubu) bu uçak için **ölçüm** ve **referans simülasyonu** yayımlıyor
+(kapalı kanallı PRIME, ölçek modeli; 2,58 / 5,12 / 7,0 / 10,25 GHz; θ = 90°, φ 0–180°, VV ve HH; yalnızca σ, yüzey
+akımı yok). Temel (morph'suz) PRIME'ı 2,58 GHz'de bizim çözücüyle (MoM, λ/10 ağ, N ≈ 10,6 bin) çözüp karşılaştırdık.
+
+| | Austin referansı | Austin ölçümü |
+|---|---|---|
+| VV (σθθ) | **0,51 dB** | **0,86 dB** |
+| HH (σφφ) | **0,63 dB** | **0,77 dB** |
+
+(Austin ölçütü: iki eğri de max(ref) − 80 dB'de kırpılır, φ boyunca ortalama |fark|.) Kabul ölçütü ≲ 1 dB: ✅
+
+**Açı kuralı:** Austin'de φ = 0° burundan gelen dalga; bizim çerçevede (IGES, burun en küçük x'te) φ = 0° kuyruk,
+180° burun. Karşılaştırmada φ_bizim = 180° − φ_Austin kullanılmalı; bu dönüşüm yapılmazsa eğriler ayna görüntüsü olur
+ve hata yapay olarak 3,5–5 dB çıkar (`rka_py.datagen.baseline.load_austin` artık dönüşümü yapıyor).
+
+![Austin karşılaştırması 2,58 GHz](img/austin_2p58_karsilastirma.png)
+
+Yeniden üretmek: `python -m rka_py.datagen.baseline --freq-ghz 2.58 --out baseline_2p58 --threads 4` (yaklaşık
+birkaç dakika, 4 çekirdek). 5,12 / 7 / 10,25 GHz aynı komutla, daha uzun sürer.

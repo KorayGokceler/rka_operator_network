@@ -413,3 +413,14 @@ def test_austin_error_metric():
     assert austin_error(phi, ref, phi, ref) == 0.0
     assert austin_error(phi, ref + 1.5, phi, ref) == pytest.approx(1.5)
     assert austin_error(phi, np.full_like(ref, -300.0), phi, ref) <= 80.0        # floored at max(ref) - 80 dB
+
+
+def test_austin_phi_mapping(tmp_path):
+    """Austin files use phi = 0 nose-on; load_austin returns them in our frame (phi = 0 tail-on), ascending."""
+    from rka_py.datagen.baseline import load_austin
+    phi = np.arange(0.0, 180.5, 0.5)
+    db = -20.0 - phi / 10.0
+    np.savetxt(tmp_path / "ref_rcs.IV.A.s1.f10.V.txt", np.c_[np.full_like(phi, 5.12e9), np.full_like(phi, 90.0), phi, db])
+    p, d, _ = load_austin(tmp_path, "ref_rcs", "V", 5.12e9)
+    assert np.all(np.diff(p) > 0) and p[0] == 0.0
+    np.testing.assert_allclose(d, -20.0 - (180.0 - p) / 10.0)
