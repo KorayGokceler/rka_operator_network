@@ -37,6 +37,16 @@ def _clean(a: np.ndarray) -> list[float]:
     return np.nan_to_num(np.asarray(a, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0).tolist()
 
 
+def _clean_display(a: np.ndarray, digits: int = 5) -> list[float]:
+    """Like _clean, rounded to ~``digits`` significant digits of the largest |value| (colour maps / arrows need no
+    more): the JSON of a 66k-RWG design's currents shrinks ~2-3x, which matters behind the Colab proxy."""
+    a = np.nan_to_num(np.asarray(a, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    m = float(np.abs(a).max()) if a.size else 0.0
+    if m > 0:
+        a = np.round(a, max(0, digits - 1 - int(np.floor(np.log10(m)))))
+    return a.tolist()
+
+
 def _tx_index(rf: ResultFile, tx: str) -> int:
     pols = rf.polarizations
     if tx not in pols:
@@ -160,13 +170,13 @@ def currents(jid: str, request: Request, excitation: Optional[int] = Query(None,
                                      f"{'...' if len(avail) > 20 else ''})")
         mag = rf.current_magnitude(e)
         out: dict[str, Any] = {"excitation": e, "available": avail, "info": rf.excitation_info(e),
-                               "n_triangles": int(mag.size), "magnitude": _clean(mag),
+                               "n_triangles": int(mag.size), "magnitude": _clean_display(mag),
                                "min": float(mag.min()) if mag.size else 0.0,
                                "max": float(mag.max()) if mag.size else 0.0}
         if vectors:
             re, im = rf.current_vectors(e)
-            out["real"] = _clean(re.ravel())
-            out["imag"] = _clean(im.ravel())
+            out["real"] = _clean_display(re.ravel())
+            out["imag"] = _clean_display(im.ravel())
         return out
 
 

@@ -1,0 +1,33 @@
+# Presentation model: the large PRIME profile (N ~ 66.5k RWG, 9 freq 10-15 GHz, 362 exc/freq), surface-current oriented
+# (the ~200 TRUBA shards). Two token budgets side by side (one GPU each); the checkpoint with the lowest validation
+# surface-current error (val/coef_rel) is kept, and the sweep evaluates val/test/ood incl. the current rel-L2 at the end.
+#
+#   TRUBA (palamut A100, 2 GPUs at once, ~1-2 h):
+#     SWEEP=surrogate/configs/sweeps/prime_akim.yaml bash cluster/truba/submit_sweep.sh
+#   Colab: from the UI (notebooks/rka_sunum.ipynb -> "Model eğitimi" tab, preset based on this file).
+#   V100 / T4 (no bf16): add  --override train.precision=16-mixed
+#
+# A run dir <out>/<variant>/s0 (config.json + best-*.ckpt) is what the UI lists as a model: copy it to
+# MyDrive/rka/models/ (see cluster/truba/README.md "Sunum modeli").
+name: prime_akim
+base: ../gpu24.yaml
+seeds: [0]
+common:
+  train.max_steps: 40000           # A100 ~0.07-0.1 s/step -> ~1-1.5 h (+ validation); L4 ~0.2 s/step -> ~2.5 h
+  train.max_epochs: 10000
+  train.warmup_steps: 500
+  train.schedule: cosine
+  train.precision: "bf16-mixed"
+  train.ema_decay: 0.999           # validation + checkpoints use the EMA weights
+  train.val_coef: true             # log val/coef_rel = surface-current rel-L2 on the stored-coefficient excitations
+  train.val_coef_exc: 8
+  train.monitor: val/coef_rel      # keep the checkpoint with the lowest validation current error
+  train.check_val_every_n_epoch: 2
+  train.progress_bar: false
+  data.max_coef_exc: 8             # 8 of the 19 stored-coefficient excitations per item in the coefficient loss
+  data.n_exc_per_item: 32
+  loss.coef: 3.0                   # current-oriented (trainfast study: coef 3 + 8 coef exc: 39 % vs 55 % at 1.5k steps)
+  model.freq_terms: 3              # smoother frequency embedding (less degradation between the training frequencies)
+variants:
+  akim_T4096: {data.token_budget: 4096}
+  akim_T8192: {data.token_budget: 8192}

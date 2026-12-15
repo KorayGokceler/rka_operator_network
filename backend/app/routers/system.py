@@ -1,4 +1,4 @@
-"""GET /api/health, /api/system."""
+"""GET /api/health, /api/system, /api/system/usage."""
 from __future__ import annotations
 
 import os
@@ -42,3 +42,11 @@ def health(request: Request) -> dict:
 def system() -> dict:
     total, avail = _meminfo()
     return {"cpu_count": os.cpu_count() or 1, "memory_total_bytes": total, "memory_available_bytes": avail}
+
+
+@router.get("/system/usage")
+def usage(history: bool = True) -> dict:
+    """Total / per-core CPU %, RAM, every GPU (utilisation, memory, temperature, power) + the last ~5 min (ring buffer
+    sampled every ~2 s on the server, so a reloaded page shows the history at once)."""
+    from ..sysmon import get_monitor
+    return get_monitor().snapshot(history=history)

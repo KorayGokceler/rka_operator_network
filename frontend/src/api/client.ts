@@ -6,6 +6,11 @@ import type {
   ConvergenceResponse,
   CreateJobRequest,
   CurrentsResponse,
+  DatasetDesign,
+  DatasetImportRequest,
+  DatasetImportedJob,
+  DatasetList,
+  DatasetCatalog,
   Estimate,
   GenerateGeometryRequest,
   Geometry,
@@ -231,6 +236,15 @@ export async function getMesh(id: string): Promise<MeshData> {
 
 /* --------------------------------------------------------------------- jobs */
 
+export const listDatasets = (refresh = false) =>
+  json<DatasetList>('/datasets', undefined, refresh ? { refresh: 'true' } : undefined);
+export const getDatasetCatalog = (refresh = false) =>
+  json<DatasetCatalog>('/datasets/catalog', undefined, refresh ? { refresh: 'true' } : undefined);
+export const getDatasetDesigns = (file: string) =>
+  json<{ file: string; designs: DatasetDesign[] }>('/datasets/designs', undefined, { file });
+export const importDataset = (req: DatasetImportRequest) =>
+  json<{ jobs: DatasetImportedJob[] }>('/datasets/import', jsonBody('POST', req));
+
 export const listJobs = () => json<Job[]>('/jobs');
 export const getJob = (id: string) => json<Job>(`/jobs/${enc(id)}`);
 export const createJob = (req: CreateJobRequest) => json<Job>('/jobs', jsonBody('POST', req));
@@ -380,3 +394,23 @@ export function openJobStream(jobId: string, h: JobStreamHandlers): () => void {
     }
   };
 }
+
+/* ---------------------------------------------------- shared helpers (training API module) */
+
+/** JSON request helpers for API modules kept in their own files (src/api/training.ts). */
+export const apiJson = json;
+export const apiJsonBody = jsonBody;
+
+/* --------------------------------------------------------------------- demo */
+
+/**
+ * Binary response through the active transport (live demo payloads, see src/api/demo.ts); `init.signal` aborts it.
+ * Returns null for 204 (the server dropped a request that a newer one superseded).
+ */
+export async function requestArrayBuffer(path: string, init?: RequestInit): Promise<ArrayBuffer | null> {
+  const res = await request(path, init);
+  if (res.status === 204) return null;
+  return res.arrayBuffer();
+}
+
+export const requestJson = json;

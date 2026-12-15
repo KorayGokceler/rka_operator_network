@@ -12,12 +12,17 @@ from typing import Any, AsyncIterator, Optional
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .catalog import get_catalog
 from .geom_jobs import GeometryManager
 from .jobs import JobManager
-from .routers import geometries, jobs, reference, results, system
+from .routers import datasets, geometries, jobs, reference, results, system
+from .routers import training as training_router
+from .sysmon import get_monitor
+from .routers import demo as demo_router
 from .settings import Settings
 from .state import AppState
 from .storage import Store
@@ -54,10 +59,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await geoms.start()
         await manager.start()
+        get_monitor().start()                    # CPU / GPU usage history of the training page
+        if settings.dataset_dirs or settings.model_dirs:
+            get_catalog(settings).ensure()       # scan the (Drive) dataset folders in the background right away
         log.info("RKA backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
         try:
             yield
         finally:
+            get_monitor().stop()
             await manager.stop()
             await geoms.stop()
 
@@ -66,6 +75,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])
+    # JSON (meshes, currents, RCS sweeps) compresses 3-5x; it matters behind the Colab / tunnel proxies.
+    # Responses that already carry Content-Encoding (the pre-compressed SPA assets below) pass through untouched.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -75,28 +87,67 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def _http_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
-    for r in (system.router, geometries.router, jobs.router, results.router, reference.router):
+    for r in (system.router, geometries.router, jobs.router, results.router, reference.router, datasets.router):
         app.include_router(r)
+    app.include_router(training_router.router)
+    app.include_router(demo_router.router)
 
     _mount_frontend(app, settings.frontend_dist)
     return app
 
 
+_GZIP_TYPES = (".js", ".css", ".html", ".svg", ".json", ".txt", ".map", ".wasm")
+
+
+def _precompress(root: Path) -> None:
+    """Write <asset>.gz next to every compressible file of the built SPA once (plotly alone is 4.7 MB -> 1.4 MB)."""
+    import gzip
+    for p in root.rglob("*"):
+        if p.suffix not in _GZIP_TYPES or not p.is_file() or p.stat().st_size < 1024:
+            continue
+        gz = p.with_name(p.name + ".gz")
+        try:
+            if not gz.exists() or gz.stat().st_mtime < p.stat().st_mtime:
+                tmp = gz.with_name(gz.name + ".tmp")
+                tmp.write_bytes(gzip.compress(p.read_bytes(), compresslevel=9, mtime=0))
+                tmp.replace(gz)
+        except OSError as exc:            # read-only dist: assets are then gzipped per request by the middleware
+            log.warning("ön sıkıştırma yapılamadı (%s): %s", p.name, exc)
+            return
+
+
 def _mount_frontend(app: FastAPI, dist: Optional[Path]) -> None:
-    """Serve the built SPA from ``dist`` at "/" (SPA fallback to index.html)."""
+    """Serve the built SPA from ``dist`` at "/" (SPA fallback to index.html).
+
+    Hashed files under assets/ never change -> cached for a year; index.html is revalidated every time so a new
+    build is picked up at once. A pre-compressed <file>.gz is sent when the browser accepts gzip."""
     if dist is None or not (dist / "index.html").is_file():
         return
     root = dist.resolve()
+    _precompress(root)
+
+    def send(path: Path, request: Request) -> Response:
+        immutable = path.parent.name == "assets"
+        headers = {"Cache-Control": "public, max-age=31536000, immutable" if immutable else "no-cache"}
+        gz = path.with_name(path.name + ".gz")
+        if "gzip" in request.headers.get("accept-encoding", "") and gz.is_file():
+            import mimetypes
+            headers.update({"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+            mt = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            if mt.startswith("text/") or mt in ("application/javascript", "application/json"):
+                mt += "; charset=utf-8"
+            return FileResponse(gz, media_type=mt, headers=headers)
+        return FileResponse(path, headers=headers)
 
     @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
-    def spa(full_path: str) -> FileResponse | JSONResponse:
+    def spa(full_path: str, request: Request) -> Response:
         if full_path == "api" or full_path.startswith("api/"):
             return JSONResponse({"detail": "Bulunamadı"}, status_code=404)
         if full_path:
             cand = (root / full_path).resolve()
-            if cand.is_file() and (cand == root or root in cand.parents):
-                return FileResponse(cand)
-        return FileResponse(root / "index.html")
+            if cand.is_file() and (cand == root or root in cand.parents) and not cand.name.endswith(".gz"):
+                return send(cand, request)
+        return send(root / "index.html", request)
 
 
 app = create_app()

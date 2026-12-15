@@ -1,0 +1,149 @@
+import { lazy, Suspense, useCallback, useMemo } from 'react';
+import type { Data, Layout } from 'plotly.js';
+import { tr } from '../../i18n/tr';
+import type { RunMetrics } from '../../api/training';
+import { lossComponents, points } from '../../lib/training';
+import { useUi } from '../../store/ui';
+import { PLOT_COLORS } from '../../charts/PlotlyChart';
+import { Loading } from '../ui';
+
+const PlotlyChart = lazy(() => import('../../charts/PlotlyChart').then((m) => ({ default: m.PlotlyChart })));
+const t = tr.training;
+
+const EXTRA = ['#e8c547', '#ff6b81', '#7fd1d1', '#b0b0b0'];
+
+function Chart(props: { data: Data[]; layout: Partial<Layout>; height?: number; testId?: string; title: string; hint?: string }) {
+  return (
+    <div className="tr-chart">
+      <div className="tr-chart-title">
+        <span>{props.title}</span>
+        {props.hint && <span className="small faint">{props.hint}</span>}
+      </div>
+      <Suspense fallback={<Loading />}>
+        <PlotlyChart data={props.data} layout={props.layout} height={props.height ?? 280} testId={props.testId} />
+      </Suspense>
+    </div>
+  );
+}
+
+/** Loss (train vs val), per-component breakdown, validation metrics and learning rate of one run. */
+export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
+  const theme = useUi((s) => s.theme);
+  const colors = useMemo(() => [...PLOT_COLORS[theme].series, ...EXTRA], [theme]);
+
+  const lay = useCallback(
+    (ytitle: string, log = logY): Partial<Layout> => ({
+        margin: { l: 58, r: 14, t: 8, b: 44 },
+        xaxis: { title: { text: t.axisStep } },
+        yaxis: { title: { text: ytitle }, type: log ? 'log' : 'linear', exponentformat: 'power' },
+        legend: { orientation: 'h', y: -0.28 },
+        hovermode: 'x unified',
+    }),
+    [logY],
+  );
+
+  const loss = useMemo<Data[]>(() => {
+    const tr_ = points(m.train.step, m.train.series.total ?? m.train.series.loss);
+    const va = points(m.val.step, m.val.series.loss ?? m.val.series.total);
+    const out: Data[] = [];
+    if (tr_.x.length)
+      out.push({ ...tr_, name: t.train, type: 'scatter', mode: 'lines', line: { color: colors[0], width: 1.6 } });
+    if (va.x.length)
+      out.push({
+        ...va,
+        name: t.val,
+        type: 'scatter',
+        mode: 'lines+markers',
+        line: { color: colors[1], width: 2 },
+        marker: { size: 6 },
+      });
+    return out;
+  }, [m, colors]);
+
+  const comps = useMemo(() => lossComponents(m.train, m.val), [m]);
+  const compData = useMemo<Data[]>(() => {
+    const out: Data[] = [];
+    comps.forEach((c, i) => {
+      const color = colors[i % colors.length];
+      const label = t.comp[c] ?? c;
+      const a = points(m.train.step, m.train.series[c]);
+      const b = points(m.val.step, m.val.series[c]);
+      if (a.x.length)
+        out.push({ ...a, name: `${label} · ${t.train}`, legendgroup: c, type: 'scatter', mode: 'lines', line: { color, width: 1.5 } });
+      if (b.x.length)
+        out.push({
+          ...b,
+          name: `${label} · ${t.val}`,
+          legendgroup: c,
+          type: 'scatter',
+          mode: 'lines+markers',
+          line: { color, width: 2, dash: 'dash' },
+          marker: { size: 5 },
+        });
+    });
+    return out;
+  }, [comps, m, colors]);
+
+  const valData = useMemo<Data[]>(() => {
+    const out: Data[] = [];
+    const cr = points(m.val.step, m.val.series.coef_rel);
+    if (cr.x.length)
+      out.push({
+        x: cr.x,
+        y: cr.y.map((v) => 100 * v),
+        name: t.metric.coef_rel,
+        type: 'scatter',
+        mode: 'lines+markers',
+        line: { color: colors[2], width: 2 },
+      });
+    const rd = points(m.val.step, m.val.series.rms_db);
+    if (rd.x.length)
+      out.push({
+        ...rd,
+        name: t.metric.rms_db,
+        type: 'scatter',
+        mode: 'lines+markers',
+        yaxis: cr.x.length ? 'y2' : 'y',
+        line: { color: colors[3], width: 2 },
+      });
+    return out;
+  }, [m, colors]);
+  const valLayout = useMemo<Partial<Layout>>(() => {
+    const hasBoth = valData.length > 1;
+    const base = lay(valData[0]?.name ?? '', false);
+    return {
+      ...base,
+      yaxis: { ...base.yaxis, title: { text: String(valData[0]?.name ?? '') } },
+      ...(hasBoth
+        ? {
+            yaxis2: { title: { text: t.metric.rms_db }, overlaying: 'y', side: 'right', showgrid: false, color: colors[3] },
+            margin: { l: 58, r: 58, t: 8, b: 44 },
+          }
+        : {}),
+    } as Partial<Layout>;
+  }, [lay, valData, colors]);
+
+  const lrData = useMemo<Data[]>(
+    () =>
+      m.lr.step.length
+        ? [{ x: m.lr.step, y: m.lr.value, name: 'lr', type: 'scatter', mode: 'lines', line: { color: colors[0], width: 1.5 } }]
+        : [],
+    [m, colors],
+  );
+
+  const lossLayout = useMemo(() => lay(t.axisLoss), [lay]);
+  const compLayout = useMemo(() => lay(t.axisLoss), [lay]);
+  const lrLayout = useMemo(() => ({ ...lay('lr', false), showlegend: false }), [lay]);
+
+  if (!loss.length && !valData.length) return <div className="empty">{t.noMetrics}</div>;
+  return (
+    <div className="tr-charts">
+      <Chart title={t.lossChart} data={loss} layout={lossLayout} testId="chart-loss" />
+      {valData.length > 0 && <Chart title={t.valChart} data={valData} layout={valLayout} testId="chart-val" />}
+      {compData.length > 0 && (
+        <Chart title={t.compChart} hint={t.compHint} data={compData} layout={compLayout} height={320} testId="chart-comp" />
+      )}
+      {lrData.length > 0 && <Chart title={t.lrChart} data={lrData} layout={lrLayout} height={200} testId="chart-lr" />}
+    </div>
+  );
+}

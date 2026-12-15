@@ -1,0 +1,44 @@
+# Architecture screen v1 (docs/SURROGATE_RESEARCH.md §5). Same data, same steps, one seed; then the best 2-3 variants
+# go to arch_v1 stage 2 (3 seeds, longer training) with:  --only <names> --seeds 0 1 2 --override train.max_steps=30000
+#
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/arch_v1.yaml --shards "data/*.h5" --out sweeps/arch_v1
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/arch_v1.yaml --list        # parameter counts
+name: arch_v1
+base: ../base.yaml
+seeds: [0]
+common:
+  train.max_steps: 8000            # ~9 epochs of 200 designs x 9 frequencies at batch 2
+  train.max_epochs: 1000
+  train.warmup_steps: 300
+  train.precision: "32-true"       # bf16-mixed is faster on A100/H100 but not yet validated for these models
+  train.check_val_every_n_epoch: 1
+  train.progress_bar: false
+  data.token_budget: 2048
+  data.n_exc_per_item: 32
+  data.cache_dir: null             # set e.g. /content/cache on Colab to keep the per-design features between runs
+variants:
+  # --- untrained reference: zero-initialised head = physical optics (every variant starts here)
+  po: {train.max_steps: 0}
+  # --- phase-0 model (reference) and its excitation-mixing head
+  galerkin: {}
+  galerkin_headmix: {model.head_mix_layers: 2}
+  # --- Transolver++ physics attention (mass-weighted slices, adaptive temperature)
+  transolver: {model.backbone: transolver, model.n_slices: 32}
+  transolver_headmix: {model.backbone: transolver, model.n_slices: 32, model.head_mix_layers: 2}
+  # --- AB-UPT anchor attention (+3-D RoPE)
+  anchor: {model.backbone: anchor, model.n_anchors: 512}
+  anchor_headmix: {model.backbone: anchor, model.n_anchors: 512, model.head_mix_layers: 2}
+  # --- ablations of the anchor model
+  anchor_norope: {model.backbone: anchor, model.n_anchors: 512, model.rope: false}
+  anchor_nomp: {model.backbone: anchor, model.n_anchors: 512, model.local_mp: false}
+  # --- token budget (attention is linear in T; the per-excitation head and the graph are the cost): oracle first,
+  #     docs/SURROGATE_RESEARCH.md "token budget"; null = every RWG is a token (no interpolation)
+  anchor_T8192: {model.backbone: anchor, model.n_anchors: 1024, data.token_budget: 8192, model.grad_checkpoint: true}
+  anchor_Tall: {model.backbone: anchor, model.n_anchors: 1024, data.token_budget: null, model.grad_checkpoint: true,
+                model.exc_chunk: 8}
+  # --- learned cross-attention decoder (GNOT / AB-UPT style; model.decoder: xattn): every RWG attends to its 8 nearest
+  #     tokens, PO and a per-excitation correction are evaluated at every RWG -> no interpolation floor at T = 2048
+  anchor_xattn: {model.backbone: anchor, model.n_anchors: 512, model.decoder: xattn, data.interp_k: 8,
+                 model.grad_checkpoint: true}
+  galerkin_xattn: {model.decoder: xattn, data.interp_k: 8, model.grad_checkpoint: true}
+  po_fine: {train.max_steps: 0, model.decoder: xattn}     # untrained xattn = PO on the full solver mesh

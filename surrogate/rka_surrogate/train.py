@@ -20,7 +20,7 @@ from pytorch_lightning.callbacks import EarlyStopping, LearningRateMonitor, Mode
 from pytorch_lightning.loggers import TensorBoardLogger
 from torch.utils.data import DataLoader
 
-from .config import ConfigDict, load_config, parse_overrides, to_plain
+from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
 from .losses import compute_loss
 from .metrics import sigma_metrics
@@ -88,15 +88,183 @@ class RunMeta(pl.Callback):
 
     def on_train_start(self, trainer, pl_module):
         self.t0 = time.time()
+        self.prev = 0.0                       # resumed run: add the time spent before the interruption
+        if getattr(trainer, "ckpt_path", None) and os.path.isfile(self.path):
+            try:
+                self.prev = float(json.load(open(self.path)).get("train_seconds", 0.0))
+            except (ValueError, OSError):
+                self.prev = 0.0
+
+    def on_train_epoch_end(self, trainer, pl_module):   # keep a running total (an interrupted run keeps its time)
+        self._write(trainer, pl_module)
 
     def on_train_end(self, trainer, pl_module):
+        self._write(trainer, pl_module)
+
+    def _write(self, trainer, pl_module):
         spent, full = self.ds.label_cost()
-        meta = dict(config=self.cfg, train_seconds=time.time() - self.t0, steps=int(trainer.global_step),
+        meta = dict(config=self.cfg, train_seconds=self.prev + time.time() - self.t0, steps=int(trainer.global_step),
                     label_fraction=float(self.cfg["data"].get("label_fraction", 1.0)), label_seconds_spent=spent,
                     label_seconds_full=full, n_designs=len(self.ds.designs), n_items=len(self.ds),
                     n_params=int(sum(p.numel() for p in pl_module.parameters())))
         with open(self.path, "w") as f:
             json.dump(meta, f, indent=1)
+
+
+class MetricsLog(pl.Callback):
+    """<run dir>/metrics.jsonl: one JSON line per logging interval, appended (a resumed run continues the file).
+
+      {"event": "start", "t", "step", "total_steps", "max_steps", "max_epochs", "monitor", "n_params"}
+      {"split": "train", "t", "step", "epoch", "lr", "metrics": {"train/total": .., "train/sigma": .., ...}}
+      {"split": "val", "t", "step", "epoch", "metrics": {"val/loss": .., "val/sigma": .., "val/coef_rel": ..}}
+      {"event": "end", "t", "step", "status": "finished" | "failed", "best"?: {"path", "score", "monitor"}, "error"?}
+
+    Train rows hold the MEAN of every train/* loss term over the steps since the previous row (smooth curves without a
+    per-step GPU sync: the sums stay on the device and are read once per row). A row is written every `every_n` steps,
+    but at most every `min_interval_s` seconds. The web UI (backend/app/training.py) reads this file."""
+
+    def __init__(self, path: str, every_n: int = 10, min_interval_s: float = 1.0):
+        self.path, self.every_n, self.min_interval_s = path, max(1, int(every_n)), float(min_interval_s)
+        self._sum: dict = {}
+        self._n = 0
+        self._last_t = 0.0
+        self._last_step = -1
+
+    def _append(self, row: dict) -> None:
+        try:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            with open(self.path, "a") as f:
+                f.write(json.dumps(row, allow_nan=False, default=float) + "\n")
+        except (OSError, ValueError, TypeError):
+            pass                                   # metrics are a convenience: never stop the training for them
+
+    @staticmethod
+    def _finite(d: dict) -> dict:
+        out = {}
+        for k, v in d.items():
+            try:
+                x = float(v)
+            except (TypeError, ValueError, RuntimeError):
+                continue
+            if math.isfinite(x):
+                out[k] = x
+        return out
+
+    @staticmethod
+    def _lr(trainer):
+        try:
+            return float(trainer.optimizers[0].param_groups[0]["lr"])
+        except (IndexError, KeyError, AttributeError, TypeError):
+            return None
+
+    def on_train_start(self, trainer, pl_module):
+        cb = trainer.checkpoint_callback
+        try:
+            total = int(trainer.estimated_stepping_batches)
+        except (TypeError, ValueError, OverflowError):
+            total = None
+        self._last_t, self._last_step = time.time(), int(trainer.global_step)
+        self._append({"event": "start", "t": time.time(), "step": int(trainer.global_step), "total_steps": total,
+                      "max_steps": int(trainer.max_steps), "max_epochs": trainer.max_epochs,
+                      "monitor": getattr(cb, "monitor", None), "pid": os.getpid(),
+                      "n_params": int(sum(p.numel() for p in pl_module.parameters()))})
+
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        terms = getattr(pl_module, "_last_train_terms", None)
+        if terms:
+            for k, v in terms.items():
+                self._sum[k] = v if k not in self._sum else self._sum[k] + v
+            self._n += 1
+        step, now = int(trainer.global_step), time.time()
+        if step - self._last_step < self.every_n or now - self._last_t < self.min_interval_s or not self._n:
+            return
+        self._flush(trainer, step, now)
+
+    def _flush(self, trainer, step: int, now: float) -> None:
+        m = self._finite({f"train/{k}": v / self._n for k, v in self._sum.items()})
+        gn = trainer.callback_metrics.get("train/grad_norm")
+        if gn is not None:
+            m.update(self._finite({"train/grad_norm": gn}))
+        self._sum, self._n = {}, 0
+        self._last_t, self._last_step = now, step
+        self._append({"split": "train", "t": now, "step": step, "epoch": int(trainer.current_epoch), "lr": self._lr(trainer),
+                      "metrics": m})
+
+    def on_validation_end(self, trainer, pl_module):
+        if trainer.sanity_checking:
+            return
+        m = self._finite({k: v for k, v in trainer.callback_metrics.items() if k.startswith(("val/", "val_raw/"))})
+        self._append({"split": "val", "t": time.time(), "step": int(trainer.global_step), "epoch": int(trainer.current_epoch),
+                      "metrics": m})
+
+    def on_train_end(self, trainer, pl_module):
+        if self._n and int(trainer.global_step) > self._last_step:       # the steps since the last row
+            self._flush(trainer, int(trainer.global_step), time.time())
+        cb = trainer.checkpoint_callback          # (checkpoint callbacks run last: the best score is final only here)
+        best = None
+        if cb is not None and getattr(cb, "best_model_score", None) is not None:
+            best = {"path": cb.best_model_path, "score": float(cb.best_model_score), "monitor": cb.monitor}
+        self._append({"event": "end", "t": time.time(), "step": int(trainer.global_step), "status": "finished", "best": best})
+
+    def on_exception(self, trainer, pl_module, exception):
+        self._append({"event": "end", "t": time.time(), "step": int(trainer.global_step), "status": "failed",
+                      "error": f"{type(exception).__name__}: {exception}"[:500]})
+
+
+# ------------------------------------------------------------------------------------------------ schedules / EMA
+SCHEDULES = ("cosine", "wsd", "onecycle", "constant")
+
+
+def lr_factor(step: int, total: int, warmup: int = 0, schedule: str = "cosine", min_ratio: float = 0.01,
+              decay_frac: float = 0.2) -> float:
+    """Multiplier of the peak learning rate at optimiser step `step` of `total`.
+
+    cosine   : linear warm-up, then cosine from 1 to min_ratio over the remaining steps (the default)
+    wsd      : warm-up / stable / decay -- constant 1 until the last decay_frac of the run, then a linear decay to
+               min_ratio (a run can be extended from any checkpoint of the stable phase; the decay gives the final gain)
+    onecycle : cosine warm-up from min_ratio over `warmup` steps, then cosine to min_ratio (warm-up is smoother)
+    constant : warm-up, then 1
+    """
+    if schedule not in SCHEDULES:
+        raise ValueError(f"train.schedule must be one of {SCHEDULES}, got {schedule!r}")
+    total, warmup = max(1, int(total)), max(0, int(warmup))
+    if step < warmup:
+        if schedule == "onecycle":
+            return min_ratio + (1.0 - min_ratio) * 0.5 * (1.0 - math.cos(math.pi * (step + 1) / warmup))
+        return (step + 1) / warmup
+    if schedule == "constant":
+        return 1.0
+    if schedule == "wsd":
+        n_dec = max(1, int(round(decay_frac * total)))
+        start = max(warmup, total - n_dec)
+        if step < start:
+            return 1.0
+        p = min(1.0, (step - start + 1) / max(1, total - start))
+        return 1.0 - (1.0 - min_ratio) * p
+    p = min(1.0, (step - warmup) / max(1, total - warmup))
+    return min_ratio + (1.0 - min_ratio) * 0.5 * (1.0 + math.cos(math.pi * p))
+
+
+class Ema:
+    """Exponential moving average of the parameters (and a copy of the buffers): w_ema <- d w_ema + (1 - d) w, with the
+    usual warm-up d_t = min(decay, (1 + t) / (10 + t)) so that the average does not remember the random init."""
+
+    def __init__(self, model: torch.nn.Module, decay: float):
+        import copy
+        self.decay = float(decay)
+        self.model = copy.deepcopy(model).eval()
+        for p in self.model.parameters():
+            p.requires_grad_(False)
+        self.n = 0
+
+    @torch.no_grad()
+    def update(self, model: torch.nn.Module) -> None:
+        self.n += 1
+        d = min(self.decay, (1.0 + self.n) / (10.0 + self.n))
+        for pe, p in zip(self.model.parameters(), model.parameters()):
+            pe.mul_(d).add_(p.detach(), alpha=1.0 - d)
+        for be, b in zip(self.model.buffers(), model.buffers()):
+            be.copy_(b)
 
 
 # ------------------------------------------------------------------------------------------------ module
@@ -107,6 +275,11 @@ class RcsLightning(pl.LightningModule):
         self.save_hyperparameters({"cfg": self.cfg})
         self.model = RcsOperator(**self.cfg["model"])
         self._val: list = []
+        self._val_raw: list = []
+        tc = self.cfg["train"]
+        self.ema_decay = float(tc.get("ema_decay", 0.0) or 0.0)
+        self.ema = Ema(self.model, self.ema_decay) if self.ema_decay > 0 else None   # not a submodule (own state handling)
+        self.coef_val_ds = None          # set by train_one when train.val_coef (relative RWG-coefficient error on val)
 
     def forward(self, batch):
         return self.model(batch)
@@ -114,55 +287,143 @@ class RcsLightning(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         t = compute_loss(self.model(batch), batch, self.cfg["loss"])
         bs = batch["tok_feat"].shape[0]
+        self._last_train_terms = {k: v.detach() for k, v in t.items()}     # MetricsLog (no device sync here)
         for k, v in t.items():
             self.log(f"train/{k}", v, on_step=True, on_epoch=True, prog_bar=(k == "total"), batch_size=bs)
         return t["total"]
 
+    def on_before_optimizer_step(self, optimizer):
+        """Log the gradient norm before clipping (how often gradient_clip_val is active = effective step size)."""
+        if self.global_step % max(1, int(self.cfg["train"].get("log_every_n_steps", 50))) == 0:
+            g = [p.grad.detach().norm() for p in self.parameters() if p.grad is not None]
+            if g:
+                self.log("train/grad_norm", torch.stack(g).norm(), on_step=True, on_epoch=False)
+
+    def on_train_batch_end(self, outputs, batch, batch_idx):
+        if self.ema is not None:
+            self.ema.update(self.model)
+
+    def on_fit_start(self):
+        if self.ema is not None:
+            self.ema.model.to(self.device)
+
+    def _eval_model(self):
+        return self.ema.model if self.ema is not None else self.model
+
+    @staticmethod
+    def _record(out, batch):
+        return dict(pred=out["sigma"].float().cpu().numpy(), label=batch["sigma"].cpu().numpy(),
+                    mask=batch["exc_mask"].cpu().numpy(), theta=batch["exc_theta"].cpu().numpy(),
+                    phi=batch["exc_phi"].cpu().numpy(), pol=batch["exc_pol"].cpu().numpy(), group=batch["freq_idx"].cpu().numpy())
+
     def validation_step(self, batch, batch_idx):
-        out = self.model(batch)
+        out = self._eval_model()(batch)
         t = compute_loss(out, batch, self.cfg["loss"])
         self.log("val/loss", t["total"], on_epoch=True, prog_bar=True, batch_size=batch["tok_feat"].shape[0])
-        self._val.append(dict(pred=out["sigma"].float().cpu().numpy(), label=batch["sigma"].cpu().numpy(),
-                              mask=batch["exc_mask"].cpu().numpy(), theta=batch["exc_theta"].cpu().numpy(),
-                              phi=batch["exc_phi"].cpu().numpy(), pol=batch["exc_pol"].cpu().numpy(),
-                              group=batch["freq_idx"].cpu().numpy()))
+        for k, v in t.items():          # per-term validation losses (the coefficient term only where val has coefficients)
+            if k == "total" or (k == "coef" and not ("coef_re" in batch and batch["coef_re"].shape[1] > 0)) \
+                    or (k == "rank" and not float(self.cfg["loss"].get("rank", 0.0) or 0.0) > 0):
+                continue
+            self.log(f"val/{k}", v, on_epoch=True, batch_size=batch["tok_feat"].shape[0])
+        self._val.append(self._record(out, batch))
+        if self.ema is not None and self.cfg["train"].get("ema_val_raw", True):     # also the raw weights (comparison)
+            self._val_raw.append(self._record(self.model(batch), batch))
+
+    def _sigma_metrics(self, recs):
+        cat = lambda k: np.concatenate([v[k] for v in recs], axis=0)          # noqa: E731
+        if len({v["pred"].shape[1] for v in recs}) != 1:
+            return {}
+        return sigma_metrics(cat("pred"), cat("label"), cat("mask"), cat("theta"), cat("phi"), cat("pol"), group=cat("group"),
+                             thresh_dbsm=self.cfg.get("metrics", {}).get("thresh_dbsm", -80.0),
+                             sector_deg=self.cfg["loss"].get("sector_deg", 30.0),
+                             nose_theta_deg=self.cfg["loss"].get("nose_theta_deg", 90.0),
+                             nose_phi_deg=self.cfg["loss"].get("nose_phi_deg", 180.0))
+
+    @torch.no_grad()
+    def coef_metrics(self, model=None) -> dict:
+        """Relative L2 error ||I_pred - I|| / ||I|| of the RWG coefficients on the stored-coefficient excitations of
+        coef_val_ds (the same excitations every call): mean, median and RMS over (design, frequency, excitation)."""
+        ds = self.coef_val_ds
+        if ds is None:
+            return {}
+        model = model if model is not None else self._eval_model()
+        ds.rng = np.random.default_rng(0)
+        rel = []
+        for i in range(len(ds)):
+            b = collate([ds[i]])
+            b = {k: (v.to(self.device) if torch.is_tensor(v) else v) for k, v in b.items()}
+            if b["coef_re"].shape[1] == 0:
+                continue
+            out = model(b)
+            kc = b["coef_re"].shape[1]
+            Il = torch.complex(b["coef_re"], b["coef_im"])
+            d = out["coeff"][:, :kc] - Il
+            r = ((d.abs() ** 2).sum(-1) / (Il.abs() ** 2).sum(-1).clamp(min=1e-30)).sqrt()
+            rel.append(r[b["coef_mask"]].float().cpu().numpy())
+        if not rel:
+            return {}
+        r = np.concatenate(rel)
+        return {"coef_rel": float(r.mean()), "coef_rel_median": float(np.median(r)), "coef_rel_rms": float(np.sqrt((r ** 2).mean()))}
 
     def on_validation_epoch_end(self):
         if not self._val:
             return
-        cat = lambda k: np.concatenate([v[k] for v in self._val], axis=0)          # noqa: E731
-        sizes = {v["pred"].shape[1] for v in self._val}
-        if len(sizes) == 1:
-            m = sigma_metrics(cat("pred"), cat("label"), cat("mask"), cat("theta"), cat("phi"), cat("pol"), group=cat("group"),
-                              thresh_dbsm=self.cfg.get("metrics", {}).get("thresh_dbsm", -80.0),
-                              sector_deg=self.cfg["loss"].get("sector_deg", 30.0),
-                              nose_theta_deg=self.cfg["loss"].get("nose_theta_deg", 90.0),
-                              nose_phi_deg=self.cfg["loss"].get("nose_phi_deg", 180.0))
-            for k in ("rms_db", "rms_db_all", "sector_err_db", "spearman"):
-                if np.isfinite(m[k]):
-                    self.log(f"val/{k}", float(m[k]), prog_bar=(k == "rms_db"))
+        m = self._sigma_metrics(self._val)
+        for k in ("rms_db", "rms_db_all", "sector_err_db", "spearman"):
+            if k in m and np.isfinite(m[k]):
+                self.log(f"val/{k}", float(m[k]), prog_bar=(k == "rms_db"))
+        if self._val_raw:
+            mr = self._sigma_metrics(self._val_raw)
+            for k in ("rms_db", "sector_err_db"):
+                if k in mr and np.isfinite(mr[k]):
+                    self.log(f"val_raw/{k}", float(mr[k]))
+        if self.coef_val_ds is not None and not self.trainer.sanity_checking:
+            was = self.model.training
+            for k, v in self.coef_metrics().items():
+                self.log(f"val/{k}", v)
+            self.model.train(was)
         self._val.clear()
+        self._val_raw.clear()
+
+    # EMA: the checkpoint's "model.*" weights are the EMA weights (evaluate / inference / export use them unchanged);
+    # the raw weights travel in "raw_model_state" so that --resume continues the optimisation exactly.
+    def on_save_checkpoint(self, checkpoint):
+        if self.ema is None:
+            return
+        sd = checkpoint["state_dict"]
+        checkpoint["raw_model_state"] = {k: v for k, v in sd.items() if k.startswith("model.")}
+        for k, v in self.ema.model.state_dict().items():
+            sd[f"model.{k}"] = v.detach().clone()
+        checkpoint["ema_n"] = self.ema.n
+
+    def on_load_checkpoint(self, checkpoint):
+        raw = checkpoint.get("raw_model_state")
+        if raw is None or self.ema is None:
+            return
+        sd = checkpoint["state_dict"]
+        self.ema.model.load_state_dict({k[len("model."):]: v for k, v in sd.items() if k.startswith("model.")})
+        self.ema.n = int(checkpoint.get("ema_n", 0))
+        sd.update(raw)
 
     def configure_optimizers(self):
         tc = self.cfg["train"]
         opt = torch.optim.AdamW(self.parameters(), lr=tc["lr"], weight_decay=tc["weight_decay"])
         total = max(1, int(self.trainer.estimated_stepping_batches))
         warm = int(tc.get("warmup_steps", 0))
-
-        def lam(step):
-            if step < warm:
-                return (step + 1) / max(1, warm)
-            p = (step - warm) / max(1, total - warm)
-            return 0.5 * (1.0 + math.cos(math.pi * min(1.0, p))) * 0.99 + 0.01
-
-        sched = torch.optim.lr_scheduler.LambdaLR(opt, lam)
+        kw = dict(schedule=tc.get("schedule", "cosine"), min_ratio=float(tc.get("min_lr_ratio", 0.01)),
+                  decay_frac=float(tc.get("decay_frac", 0.2)))
+        lr_factor(0, total, warm, **kw)          # validate the options before training starts
+        sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda step: lr_factor(step, total, warm, **kw))
         return {"optimizer": opt, "lr_scheduler": {"scheduler": sched, "interval": "step"}}
 
 
 # ------------------------------------------------------------------------------------------------ run
 def build_datasets(cfg: dict, seed: int = 0):
     dc = to_plain(cfg["data"])
-    train = RcsDataset(dc["shards"], dc, splits=dc["train_splits"], mode="train", seed=seed)
+    tc = dict(dc)
+    if dc.get("train_freq_indices") is not None:   # hold frequencies out of training (val / test keep data.freq_indices)
+        tc["freq_indices"] = list(dc["train_freq_indices"])
+    train = RcsDataset(dc["shards"], tc, splits=dc["train_splits"], mode="train", seed=seed)
     val = None
     try:
         vc = dict(dc, label_fraction=1.0)
@@ -172,30 +433,89 @@ def build_datasets(cfg: dict, seed: int = 0):
     return train, val
 
 
+def build_coef_val_dataset(cfg: dict, n_exc: int):
+    """Val designs, first n_exc stored-coefficient excitations per item (fixed rng per call -> same excitations)."""
+    dc = dict(to_plain(cfg["data"]), label_fraction=1.0, n_exc_per_item=int(n_exc), max_coef_exc=int(n_exc),
+              mirror_augment=False)
+    try:
+        return RcsDataset(dc["shards"], dc, splits=dc["val_splits"], mode="train", with_coefficients=True, seed=0)
+    except ValueError:
+        return None
+
+
+class FreqGroupedBatchSampler(torch.utils.data.Sampler):
+    """Batches of item indices that share the frequency index (shuffled within and across frequencies every epoch)."""
+
+    def __init__(self, freq_of_item, batch_size: int, seed: int = 0):
+        self.f = np.asarray(freq_of_item)
+        self.bs = max(1, int(batch_size))
+        self.seed, self.epoch = seed, 0
+
+    def _batches(self):
+        rng = np.random.default_rng(self.seed + self.epoch)
+        out = []
+        for f in np.unique(self.f):
+            ids = rng.permutation(np.flatnonzero(self.f == f))
+            out += [ids[i:i + self.bs].tolist() for i in range(0, ids.size, self.bs)]
+        return [out[i] for i in rng.permutation(len(out))]
+
+    def __iter__(self):
+        b = self._batches()
+        self.epoch += 1
+        return iter(b)
+
+    def __len__(self):
+        return sum(-(-int((self.f == f).sum()) // self.bs) for f in np.unique(self.f))
+
+
 def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=()) -> str:
-    cfg = to_plain(cfg)
+    cfg = resolve_derived(to_plain(cfg))
     pl.seed_everything(seed, workers=True)
     tc, dc = cfg["train"], cfg["data"]
+    if tc.get("matmul_precision"):       # "high": TF32 matmuls on Ampere+ for the fp32 parts (default: torch default)
+        torch.set_float32_matmul_precision(str(tc["matmul_precision"]))
+    nw = int(dc.get("num_workers", 0))
+    loader_kw = dict(collate_fn=collate, num_workers=nw, persistent_workers=nw > 0, pin_memory=bool(dc.get("pin_memory", False)))
+    if nw > 0 and dc.get("prefetch_factor"):
+        loader_kw["prefetch_factor"] = int(dc["prefetch_factor"])
     train_ds, val_ds = build_datasets(cfg, seed)
-    tl = DataLoader(train_ds, batch_size=dc["batch_size"], shuffle=True, collate_fn=collate, num_workers=dc["num_workers"],
-                    drop_last=False, persistent_workers=dc["num_workers"] > 0)
-    vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0) if val_ds is not None else None
+    if dc.get("group_by_freq"):          # every batch = designs at ONE frequency (ranking loss compares them)
+        tl = DataLoader(train_ds, batch_sampler=FreqGroupedBatchSampler([f for _, f in train_ds.items], dc["batch_size"], seed),
+                        **loader_kw)
+    else:
+        tl = DataLoader(train_ds, batch_size=dc["batch_size"], shuffle=True, drop_last=False, **loader_kw)
+    vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0,
+                    pin_memory=loader_kw["pin_memory"]) if val_ds is not None else None
     module = RcsLightning(cfg)
+    if tc.get("val_coef") and val_ds is not None:
+        module.coef_val_ds = build_coef_val_dataset(cfg, int(tc.get("val_coef_exc", 16)))
     os.makedirs(run_dir, exist_ok=True)
-    monitor = "val/loss" if vl is not None else None
-    ckpt = ModelCheckpoint(dirpath=run_dir, filename="best-epoch={epoch:02d}-val_loss={val/loss:.4f}" if monitor else "last",
+    monitor = None
+    if vl is not None:   # train.monitor: val/loss (default) or val/coef_rel (needs train.val_coef: surface-current error)
+        monitor = str(tc.get("monitor") or "val/loss")
+        if monitor.startswith("val/coef") and module.coef_val_ds is None:
+            print(f"[train] monitor {monitor} needs train.val_coef and stored coefficients on val -> val/loss", flush=True)
+            monitor = "val/loss"
+    tag = "val_loss" if monitor == "val/loss" else (monitor or "").split("/")[-1]
+    ckpt = ModelCheckpoint(dirpath=run_dir, filename=f"best-epoch={{epoch:02d}}-{tag}={{{monitor}:.4f}}" if monitor else "last",
                            auto_insert_metric_name=False, save_top_k=1 if monitor else 0, save_last=True, monitor=monitor, mode="min")
     cbs = [ckpt, LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
            RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds), *extra_callbacks]
+    if tc.get("metrics_jsonl", True):     # <run>/metrics.jsonl: loss curves per term for the web UI
+        cbs.append(MetricsLog(os.path.join(run_dir, "metrics.jsonl"), every_n=int(tc.get("log_every_n_steps", 10))))
     if monitor and tc.get("patience", 0):
         cbs.append(EarlyStopping(monitor=monitor, patience=int(tc["patience"]), mode="min"))
     logger = TensorBoardLogger(save_dir=os.path.dirname(run_dir.rstrip("/")) or ".", name=os.path.basename(run_dir.rstrip("/")),
                                version="tb")
-    trainer = pl.Trainer(max_epochs=tc["max_epochs"], max_steps=tc["max_steps"], accelerator=tc["accelerator"], devices=1,
-                         precision=tc["precision"], gradient_clip_val=tc["gradient_clip_val"], callbacks=cbs, logger=logger,
-                         log_every_n_steps=tc["log_every_n_steps"], check_val_every_n_epoch=tc["check_val_every_n_epoch"],
-                         enable_progress_bar=bool(tc.get("progress_bar", True)), default_root_dir=run_dir,
-                         num_sanity_val_steps=0)
+    trainer_kw = dict(max_epochs=tc["max_epochs"], max_steps=tc["max_steps"], accelerator=tc["accelerator"], devices=1,
+                      precision=tc["precision"], gradient_clip_val=tc["gradient_clip_val"], callbacks=cbs, logger=logger,
+                      log_every_n_steps=tc["log_every_n_steps"], check_val_every_n_epoch=tc["check_val_every_n_epoch"],
+                      enable_progress_bar=bool(tc.get("progress_bar", True)), default_root_dir=run_dir,
+                      num_sanity_val_steps=0)
+    # train.trainer_kwargs: further pl.Trainer options, e.g. {val_check_interval: 500, check_val_every_n_epoch: null}
+    # (validate every 500 optimiser steps across epochs) or {limit_val_batches: 24}
+    trainer_kw.update({k: v for k, v in (tc.get("trainer_kwargs") or {}).items() if k not in ("callbacks", "logger")})
+    trainer = pl.Trainer(**trainer_kw)
     trainer.fit(module, tl, vl, ckpt_path=resume)
     return ckpt.best_model_path or ckpt.last_model_path
 
@@ -206,7 +526,7 @@ def find_checkpoint(path: str) -> str:
         return path
     cands = glob.glob(os.path.join(path, "best-*.ckpt"))
     if cands:
-        return min(cands, key=lambda p: float(p.rsplit("val_loss=", 1)[1][:-5]))
+        return min(cands, key=lambda p: float(p.rsplit("=", 1)[1][:-5]))     # best-epoch=NN-<metric>=<score>.ckpt
     last = os.path.join(path, "last.ckpt")
     if os.path.isfile(last):
         return last

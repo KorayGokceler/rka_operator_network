@@ -18,11 +18,12 @@ import torch
 from ..constants import wavenumber
 from ..farfield import far_field
 from ..features import rwg_features
-from ..interp import build_interpolation, fit_token_vectors, interpolate_numpy, select_tokens
+from ..interp import (build_interpolation, choose_token_wavevectors, fit_token_vectors, fit_token_vectors_enriched,
+                      interpolate_enriched, interpolate_numpy, select_tokens)
 from ..rwg import RWG_KEYS, rwg_quadrature
 
 
-def study(result_path: str, budgets, k_interp: int = 4, method: str = "fps") -> list[dict]:
+def study(result_path: str, budgets, k_interp: int = 4, method: str = "fps", enriched: bool = False) -> list[dict]:
     with h5py.File(result_path, "r") as f:
         v, tri = np.asarray(f["mesh/vertices"]), np.asarray(f["mesh/triangles"])
         rwg = {k: np.asarray(f[f"mesh/rwg/{k}"]) for k in RWG_KEYS}
@@ -55,6 +56,16 @@ def study(result_path: str, budgets, k_interp: int = 4, method: str = "fps") -> 
             J = fit_token_vectors(env[e], g["nu"], idx, w, ids.size)
             rec[e] = (g["nu"] * interpolate_numpy(J, idx, w)).sum(-1) * phase[e]
         F = far_field(tt(rec)[None], quad, kk_t, th_t, ph_t)[0].numpy()
+        if enriched:                                       # plane-wave enriched decoder (oracle wave vectors)
+            rec_e = np.empty_like(C)
+            n_wave = []
+            for e in range(C.shape[0]):
+                plain = rec[e] / phase[e]                                # plain decoder's envelope
+                gv = choose_token_wavevectors(env[e] - plain, g["mid"], g["n_avg"], ids, idx, w, k, residual=True)
+                J0, J1 = fit_token_vectors_enriched(env[e], g["nu"], g["mid"], g["mid"][ids], idx, w, gv, k)
+                rec_e[e] = (g["nu"] * interpolate_enriched(J0, J1, g["mid"], g["mid"][ids], idx, w, gv, k)).sum(-1) * phase[e]
+                n_wave.append(float((np.abs(gv).sum(-1) > 0).mean()))
+            Fe = far_field(tt(rec_e)[None], quad, kk_t, th_t, ph_t)[0].numpy()
         sub = np.zeros_like(C)
         s = (mass / np.maximum(g["support"][ids], 1e-30))
         sub[:, ids] = C[:, ids] * s[None, :]
@@ -70,6 +81,9 @@ def study(result_path: str, budgets, k_interp: int = 4, method: str = "fps") -> 
                         sigma_rms_db_interp=float(np.sqrt(np.mean((db(sig(F)) - db(sig(ref)))[sel] ** 2))),
                         F_rel_err_subsample=float(np.abs(Fs - ref).max() / np.abs(ref).max()),
                         sigma_rms_db_subsample=float(np.sqrt(np.mean((db(sig(Fs)) - db(sig(ref)))[sel] ** 2)))))
+        if enriched:
+            out[-1].update(tokens_with_wave=float(np.mean(n_wave)), coef_rel_err_enriched=float(np.linalg.norm(rec_e - C) / np.linalg.norm(C)),
+                           sigma_rms_db_enriched=float(np.sqrt(np.mean((db(sig(Fe)) - db(sig(ref)))[sel] ** 2))))
     return out
 
 
@@ -77,11 +91,20 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("result")
     ap.add_argument("--budgets", nargs="+", type=float, default=[1.0, 0.5, 0.25, 0.12])
+    ap.add_argument("--enriched", action="store_true", help="also the plane-wave enriched decoder (oracle wave vectors)")
+    ap.add_argument("--json", default=None)
     a = ap.parse_args(argv)
+    res = study(a.result, a.budgets, enriched=a.enriched)
+    if a.json:
+        import json
+        json.dump(res, open(a.json, "w"), indent=1)
     print(f"{'tokens':>7s} {'T/N':>6s} {'coef err':>9s} {'F err interp':>13s} {'dB rms interp':>14s} {'F err subsamp':>14s} {'dB rms subsamp':>15s}")
-    for r in study(a.result, a.budgets):
+    for r in res:
         print(f"{r['tokens']:7d} {r['fraction']:6.2f} {r['coef_rel_err']:9.3f} {r['F_rel_err_interp']:13.2e} {r['sigma_rms_db_interp']:14.2f} "
               f"{r['F_rel_err_subsample']:14.2e} {r['sigma_rms_db_subsample']:15.2f}")
+        if "sigma_rms_db_enriched" in r:
+            print(f"        + plane-wave enriched decoder: coef err {r['coef_rel_err_enriched']:.3f}  dB rms "
+                  f"{r['sigma_rms_db_enriched']:.2f}  (tokens with an extra wave: {100 * r['tokens_with_wave']:.0f} %)")
 
 
 if __name__ == "__main__":

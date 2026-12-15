@@ -1,0 +1,30 @@
+# Frequency generalisation on the CPU mini benchmark (docs/research/freq-hybrid.md): the anchor_T256 variant of
+# minibench.yaml (same budget, 4000 steps) trained on TWO of the three frequencies; the held-out frequency is evaluated
+# afterwards with  python -m rka_surrogate.freqhybrid model-eval  (the sweep's own evaluation only sees the training
+# frequencies, because data.freq_indices restricts the val/test datasets as well -> run with --skip-eval).
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/freqgen.yaml --shards "<mini>/shards/*.h5" \
+#       --out sweeps/freqgen --skip-eval
+name: freqgen
+base: ../base.yaml
+seeds: [0]
+common:
+  train.max_steps: 4000
+  train.max_epochs: 1000
+  train.warmup_steps: 100
+  train.accelerator: cpu
+  train.progress_bar: false
+  train.log_every_n_steps: 50
+  data.token_budget: 256
+  data.n_exc_per_item: 16
+  data.batch_size: 2
+  model.dim: 96
+  model.head_dim: 96
+  model.rff_dim: 48
+  model.cond_dim: 48
+  model.backbone: anchor
+  model.n_anchors: 128
+  model.n_slices: 32
+variants:
+  hold_f0: {data.freq_indices: [1, 2]}      # 2.0 GHz held out (extrapolation down)
+  hold_f1: {data.freq_indices: [0, 2]}      # 2.5 GHz held out (interpolation)
+  hold_f2: {data.freq_indices: [0, 1]}      # 3.0 GHz held out (extrapolation up)

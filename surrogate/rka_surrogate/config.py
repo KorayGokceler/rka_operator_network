@@ -57,5 +57,17 @@ def load_config(path=None, overrides=None) -> ConfigDict:
     return ConfigDict(cfg)
 
 
+def resolve_derived(cfg: dict) -> dict:
+    """Settings implied by others (in place, returns cfg): model.decoder=xattn needs data.fine_features;
+    data.anchors=auto -> model.n_anchors for the anchor backbone (else off)."""
+    if (cfg.get("model") or {}).get("decoder", "interp") == "xattn":
+        cfg.setdefault("data", {})["fine_features"] = True
+    d = cfg.get("data") or {}
+    if d.get("anchors") == "auto":      # precompute exactly the anchors the model uses (anchor backbone only)
+        m = cfg.get("model") or {}
+        d["anchors"] = int(m.get("n_anchors", 256)) if m.get("backbone") == "anchor" else None
+    return cfg
+
+
 def to_plain(cfg) -> dict:
     return deepcopy({k: (to_plain(v) if isinstance(v, dict) else v) for k, v in dict(cfg).items()})

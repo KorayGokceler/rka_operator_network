@@ -21,6 +21,8 @@ data:
   mirror_augment: false          # xz-mirror (phi -> -phi) augmentation for mirror-symmetric designs
   cache_dir: null                # npz cache of the per-design features (speeds up restarts on Colab)
   batch_size: 2
+  fine_features: false          # ship the features of every RWG (needed by model.decoder: xattn; set automatically)
+  group_by_freq: false           # true: every training batch holds designs at one frequency (needed by loss.rank)
   num_workers: 0
 
 model:
@@ -40,6 +42,23 @@ model:
   po_residual: true              # J~ = J~_PO + network correction
   phase_extraction: true         # I_n = exp(-j k khat.c_n) I~_n
   rule_points: 6                 # triangle rule of the far-field integral (6 == rka_solve; 3 is faster at huge N)
+  backbone: galerkin             # trunk mixer: galerkin | transolver | anchor   (docs/SURROGATE_RESEARCH.md)
+  local_mp: true                 # local message passing after every global block
+  n_slices: 32                   # transolver: physical-state slices per head
+  adaptive_temp: true            # transolver: Transolver++ per-token slice temperature
+  n_anchors: 256                 # anchor: farthest-point anchor tokens (>= tokens -> full softmax attention)
+  rope: true                     # anchor: 3-D rotary position encoding (scores depend on x_i - x_j)
+  head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
+  head_mix_slices: 16
+  head_mix_heads: 4
+  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/SURROGATE_RESEARCH.md)
+  enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
+  decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
+                                 #   PO + per-excitation correction at every RWG; sets data.fine_features automatically)
+  dec_dim: 64                    # xattn: per-RWG embedding width
+  dec_heads: 4
+  dec_head_dim: 64               # xattn: hidden width of the per-excitation MLP at every RWG
+  dec_chunk: 4096                # xattn: RWGs per cross-attention chunk (memory)
 
 loss:
   sigma: 1.0
@@ -51,6 +70,9 @@ loss:
   sector_deg: 30.0
   nose_theta_deg: 90.0
   nose_phi_deg: 180.0          # PRIME: nose at -x, so the wave from phi=180 deg hits the nose first (phi=0 is tail-on)
+  rank: 0.0                      # > 0: pairwise ranking loss of the nose-sector means across the batch (Spearman)
+  rank_temp_db: 1.0
+  rank_margin_db: 0.25
 
 train:
   max_epochs: 100
@@ -58,6 +80,14 @@ train:
   lr: 1.0e-3
   weight_decay: 1.0e-4
   warmup_steps: 100
+  schedule: cosine               # cosine | wsd (warm-up/stable/decay) | onecycle | constant   (train.lr_factor)
+  min_lr_ratio: 0.01             # final lr / peak lr
+  decay_frac: 0.2                # wsd: fraction of the steps spent in the final linear decay
+  ema_decay: 0.0                 # > 0: EMA of the weights; validation + saved checkpoints use the EMA weights
+  ema_val_raw: true              #   EMA on: also log val_raw/rms_db of the raw weights
+  val_coef: false                # true: log val/coef_rel (relative L2 RWG-coefficient error on stored-coefficient excitations)
+  val_coef_exc: 16               #   stored-coefficient excitations per val item used for val/coef_rel
+  monitor: val/loss              # checkpoint selection: val/loss | val/coef_rel (surface-current error, needs val_coef)
   gradient_clip_val: 1.0
   accelerator: auto
   precision: "32-true"

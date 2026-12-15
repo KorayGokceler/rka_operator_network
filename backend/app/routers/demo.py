@@ -1,0 +1,218 @@
+"""Live demo routes: /api/demo/* — morph a dataset family's aircraft and predict its current with a surrogate.
+
+GET  /api/demo/families                 families (shard based) with parameter specs, grids and compatible models
+GET  /api/demo/families/{id}/mesh.bin   base mesh (u32 Nv, u32 Nt, f32[3Nv], u32[3Nt]); immutable per family
+POST /api/demo/morph                    {family, params} -> morphed vertices (binary, see demo.pack)
+POST /api/demo/predict                  {family, model, params, frequency_hz, phi_deg, pol, want_rcs, reference}
+                                        -> vertices + per-triangle |J| (float16 / max) + σ(φ) cut + timings
+POST /api/demo/warmup                   {family, model} loads the base mesh and the model (first predict is fast)
+
+Predictions run one at a time; a request whose client has gone away while it waited (the UI aborts stale requests
+when a slider moves on) is dropped before it starts computing.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from .. import demo as dm
+from ..catalog import get_catalog
+from ..datasets import inside
+from ..geometry_service import mesh_bin_bytes
+from ..state import AppState, get_state
+from .datasets import _catalog, _models
+
+router = APIRouter(prefix="/api/demo", tags=["demo"])
+
+BIN_HEADERS = {"Cache-Control": "no-store", "Content-Encoding": "identity"}   # floats barely compress: skip gzip
+
+
+class MorphRequest(BaseModel):
+    family: str
+    params: dict[str, float] = Field(default_factory=dict)
+
+
+class PredictRequest(MorphRequest):
+    model: Optional[str] = None
+    frequency_hz: float = Field(gt=0, le=1e12)
+    phi_deg: float = Field(ge=-360, le=720)
+    pol: Literal["theta", "phi"] = "theta"
+    want_rcs: bool = True
+    want_vertices: bool = True
+    reference: bool = False
+
+
+class WarmupRequest(BaseModel):
+    family: str
+    model: Optional[str] = None
+
+
+def _lock(request: Request) -> asyncio.Lock:
+    """One prediction at a time per app (created lazily inside the app's event loop)."""
+    lk = getattr(request.app.state, "demo_lock", None)
+    if lk is None:
+        lk = request.app.state.demo_lock = asyncio.Lock()
+    return lk
+
+
+def _service(st: AppState) -> dm.DemoService:
+    return dm.get_service(st.settings)
+
+
+def _refresh(st: AppState, wait: bool = True) -> tuple[dm.DemoService, list[dm.Family], list[dict[str, Any]]]:
+    cat = _catalog(st) if wait else get_catalog(st.settings)
+    svc = _service(st)
+    fams = svc.refresh(cat.files, cat.designs)
+    return svc, fams, _models(st, cat)
+
+
+def _families_or_refresh(st: AppState, fid: str) -> dm.DemoService:
+    svc = _service(st)
+    if fid not in svc.families:
+        _refresh(st)
+    return svc
+
+
+def _model_path(st: AppState, model: Optional[str]) -> Optional[str]:
+    if not model:
+        return None
+    mp = Path(model).expanduser()
+    if not inside(mp, st.settings.model_dirs) or not (mp / "config.json").is_file():
+        raise HTTPException(403, "Model klasörü model klasörlerinin dışında ya da geçersiz")
+    return str(mp.resolve())
+
+
+def _err(exc: dm.DemoError) -> HTTPException:
+    return HTTPException(exc.status, str(exc))
+
+
+@router.get("/families")
+async def families(request: Request, refresh: bool = False) -> dict[str, Any]:
+    st = get_state(request)
+
+    def work() -> dict[str, Any]:
+        if refresh:
+            get_catalog(st.settings).refresh(wait=True)
+        svc, fams, runs = _refresh(st)
+        all_runs = runs
+        cat = get_catalog(st.settings)
+        return {"families": [svc.describe(f, runs, all_runs) for f in sorted(fams, key=lambda f: f.name)],
+                "n_models": len(runs), "device": st.settings.surrogate_device, "catalog": cat.status()}
+
+    return await asyncio.to_thread(work)
+
+
+@router.get("/families/{fid}/mesh.bin")
+async def base_mesh(fid: str, request: Request) -> Response:
+    st = get_state(request)
+
+    def work() -> bytes:
+        fam = _families_or_refresh(st, fid).family(fid)
+        return mesh_bin_bytes(fam.v0, fam.tri)
+
+    try:
+        data = await asyncio.to_thread(work)
+    except dm.DemoError as exc:
+        raise _err(exc) from exc
+    return Response(data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "private, max-age=3600", "X-Demo-Family": fid})
+
+
+@router.post("/morph")
+async def morph(body: MorphRequest, request: Request) -> Response:
+    st = get_state(request)
+
+    def work() -> bytes:
+        svc = _families_or_refresh(st, body.family)
+        fam, vec, v, ms = svc.morph(body.family, body.params)
+        return dm.morph_payload(fam, vec, v, ms)
+
+    try:
+        data = await asyncio.to_thread(work)
+    except dm.DemoError as exc:
+        raise _err(exc) from exc
+    return Response(data, media_type="application/octet-stream", headers=BIN_HEADERS)
+
+
+@router.post("/predict")
+async def predict(body: PredictRequest, request: Request) -> Response:
+    """A σ-cut request (want_rcs) yields to waiting current-only requests between its excitation chunks: it answers
+    204 and the page asks again, so moving the incidence angle stays responsive while a cut is being computed."""
+    st = get_state(request)
+    run = _model_path(st, body.model)
+    state = request.app.state
+    fast = not body.want_rcs
+    if fast:
+        state.demo_fast_waiting = getattr(state, "demo_fast_waiting", 0) + 1
+    counted = fast
+    try:
+        async with _lock(request):
+            if fast:
+                state.demo_fast_waiting -= 1
+                counted = False
+            if await request.is_disconnected():          # superseded by a newer slider position while it waited
+                return Response(status_code=204)
+            gone = threading.Event()
+
+            async def watch() -> None:
+                while not gone.is_set():
+                    if await request.is_disconnected():
+                        gone.set()
+                        return
+                    await asyncio.sleep(0.03)
+
+            def cancelled() -> bool:
+                return gone.is_set() or (not fast and getattr(state, "demo_fast_waiting", 0) > 0)
+
+            def work() -> bytes:
+                svc = _families_or_refresh(st, body.family)
+                return svc.predict(body.family, run, body.params, body.frequency_hz, body.phi_deg, body.pol,
+                                   want_rcs=body.want_rcs, want_vertices=body.want_vertices, reference=body.reference,
+                                   cancelled=cancelled)
+
+            watcher = asyncio.create_task(watch())
+            try:
+                data = await asyncio.to_thread(work)
+            except dm.Cancelled:
+                return Response(status_code=204)
+            except dm.DemoError as exc:
+                raise _err(exc) from exc
+            except (OSError, KeyError) as exc:
+                raise HTTPException(422, f"Tahmin yapılamadı: {exc}") from exc
+            finally:
+                gone.set()
+                watcher.cancel()
+    finally:
+        if counted:
+            state.demo_fast_waiting -= 1
+    return Response(data, media_type="application/octet-stream", headers=BIN_HEADERS)
+
+
+@router.post("/warmup")
+async def warmup(body: WarmupRequest, request: Request) -> dict[str, Any]:
+    st = get_state(request)
+    run = _model_path(st, body.model)
+
+    def work() -> dict[str, Any]:
+        svc = _families_or_refresh(st, body.family)
+        fam = svc.family(body.family)
+        out: dict[str, Any] = {"family": fam.id, "base": fam.base_info, "model": None}
+        if run:
+            p = svc.predictor(run)
+            with p.lock:
+                plan = p.plan(fam)
+            out["model"] = {"path": p.run, "device": p.device, "load_seconds": round(p.load_seconds, 3),
+                            "plan_seconds": round(plan.seconds, 3), "n_tokens": int(plan.ids.size)}
+        return out
+
+    async with _lock(request):
+        try:
+            return await asyncio.to_thread(work)
+        except dm.DemoError as exc:
+            raise _err(exc) from exc

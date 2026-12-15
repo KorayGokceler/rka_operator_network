@@ -84,3 +84,12 @@ n_designs() {   # number of designs in the manifest (the pilot-of-large uses the
   if [ "$TEST_PILOT" = 1 ]; then n=${PILOT_DESIGNS:-3}; fi
   echo "$n"
 }
+
+# ── surrogate training (GPU) - submit_sweep.sh / sweep.sbatch / setup_train_env.sh ──────────────────────────────
+# Partition names and per-GPU core rules change: check `sinfo -o "%P %G %c %m %l" | grep -i cuda` before the first run.
+TRAIN_CONTAINER=${TRAIN_CONTAINER:-$HOME/containers/rka_train.sif}
+GPU_PARTITION=${GPU_PARTITION:-palamut-cuda}
+GPU_CPUS=${GPU_CPUS:-16}               # cores per GPU job (TRUBA ties a minimum core count to each GPU)
+GPU_MEM=${GPU_MEM:-64G}
+GPU_TIME=${GPU_TIME:-1-00:00:00}       # sweeps resume from last.ckpt: resubmitting continues where a task stopped
+GPU_PARALLEL=${GPU_PARALLEL:-4}        # array tasks (GPUs) at the same time

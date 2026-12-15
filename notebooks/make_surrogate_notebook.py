@@ -215,6 +215,25 @@ code(r'''
 sh(f"{sys.executable} -m rka_surrogate.scaling --sizes 50000 200000 1000000 --tokens 4096 --exc 16 --threads 4 --backward-max 200000")
 ''')
 
+md(r"""
+## 9. Mimari taraması (docs/SURROGATE_RESEARCH.md §5)
+Aynı veri ve bütçeyle `surrogate/configs/sweeps/arch_v1.yaml`'deki varyantlar (galerkin / transolver / anchor, ±head_mix)
+eğitilip val/test/ood'da karşılaştırılır. Çıktı Drive'a yazılır; oturum koparsa **aynı hücreyi tekrar çalıştırın**: biten
+koşular atlanır, yarım kalan `last.ckpt`'den sürer. Bir oturuma sığmazsa `ONLY` ile bölün. Önce `SMOKE=True` ile 50 adım
+deneyin (bellek / hız kontrolü). Sonuçta oluşan `results.md` dosyasını paylaşın.
+""")
+code(r'''
+ONLY = "galerkin anchor"  #@param {type:"string"}
+SMOKE = True  #@param {type:"boolean"}
+SWEEP_OUT = os.path.join(DRIVE_RUNS, "sweeps", "arch_v1" + ("_smoke" if SMOKE else ""))
+args = ["--sweep", f"{ROOT}/surrogate/configs/sweeps/arch_v1.yaml", "--shards", DRIVE_SHARDS, "--out", SWEEP_OUT,
+        "--override", "data.cache_dir=/content/feature_cache"] + (["train.max_steps=50"] if SMOKE else [])
+if ONLY.strip():
+    args += ["--only"] + ONLY.split()
+sh(f"{sys.executable} -m rka_surrogate.sweep " + " ".join(f"'{a}'" for a in args))
+print(open(os.path.join(SWEEP_OUT, "results.md")).read())
+''')
+
 nb = nbf.v4.new_notebook()
 nb["cells"] = cells
 nb["metadata"] = {"colab": {"provenance": [], "gpuType": "T4"}, "accelerator": "GPU",

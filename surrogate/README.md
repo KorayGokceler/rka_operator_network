@@ -30,6 +30,9 @@ sabit/fiziksel katman (öğrenilmez):
    F   = −(jkη₀/4π)(I − r̂r̂) Σ_n I_n Σ_q wf_nq exp(+jk r̂·r_q),   σ = 4π|F_p|²
 ```
 
+**Mimari seçenekleri** (`model.backbone`: `galerkin` | `transolver` | `anchor`, `model.head_mix_layers`) ve bunları
+karşılaştıran tarama aracı (`python -m rka_surrogate.sweep`): `docs/SURROGATE_RESEARCH.md`.
+
 Modül haritası: `rwg.py` (topoloji + kuadratür, C++ ile aynı sıra/kural) · `farfield.py` (parçalı, checkpoint'li uzak alan) ·
 `physics.py` (gelen alan, PO, faz çıkarımı) · `features.py` · `interp.py` (token seçimi + enterpolasyon) · `layers.py` ·
 `model.py` (`RcsOperator`) · `data.py` · `losses.py` · `metrics.py` · `train.py` · `inference.py` ·
@@ -93,6 +96,9 @@ başına dakikalar. `rule_points: 3` uzak alan maliyetini yarıya indirir (çöz
   kullanılan etiketler (+ tam etiketli val), test maliyeti bütçeye sayılmaz.
   `python -m rka_surrogate.evaluate --runs run_f20 run_f50 run_f100 --shards 'data/*.h5' --out report.json` bütçe oranına
   göre doğruluk tablosu verir (σ RMS dB, sektör hatası, Spearman); `--baseline gp|mlp` aynı ölçütleri çalıştırır.
+* **Tanı raporu:** `python -m rka_surrogate.report --run <run> [--run <run2>] --shards 'data/*.h5' --splits test ood --out rapor/`
+  → `report.md` / `report.json` / `plots/*.png`: ölçütler, co-polar dB hatasının polarizasyon, φ sektörü (φ=180° burun) ve
+  örüntü tepesine göre seviye (lob / null) dökümü, en kötü 5 öğe, σ–φ grafikleri; birden çok koşu için yan yana tablo.
 * **Belirsizlik:** `train.ensemble=K` → `<exp>/m0..m{K-1}` (derin topluluk); `model.dropout>0` + `--mc-samples` (MC-dropout).
   `python -m rka_surrogate.acquire --runs <ens> --pool-shards 'pool/*.h5' --block-angles 10 --budget-seconds S --out selection.json`:
   aday = (tasarım, frekans, uyarım bloğu), skor = belirsizlik(dB, std) / tahmini maliyet (bilinen maliyet, yoksa `t ~ a·N^p·f^q`
@@ -114,6 +120,11 @@ başlangıçtan az iterasyon alır (entegrasyon testi, küre N≈270/1080: yoğu
    `precision`…) → TensorBoard → kontrol noktaları `MyDrive/rka/runs/<exp>` (Colab kesilirse `last.ckpt`'den devam) →
    σ(φ) tahmin/etiket grafikleri, hata histogramı, hız-kazancı tablosu → aktif öğrenme seçimi → sıcak başlangıç dosyası.
 3. Notebook `python notebooks/make_surrogate_notebook.py` ile üretilir (elle düzenlemeyin).
+
+GPU yapılandırmaları (large profili; `docs/research/gpu-efficiency.md`): `configs/gpu16.yaml` (T4, fp16 + GradScaler),
+`configs/gpu24.yaml` (L4/A10/4090, bf16), `configs/gpu24_1m.yaml` (N ≈ 1M). Önce ölçüm: `python -m rka_surrogate.tools.gpu_profile
+--N 66000 --T 8192 --E 32 --B 2 --precision auto --mode both --profile prof66k` (adım süresi, adım/saat, tepe bellek, uyarım başına
+çıkarım, torch.profiler tablosu). bf16/fp16 eğitimi bu sürümden önce `index_add_` hatasıyla çöküyordu; faz/uzak alan her zaman fp32.
 
 CPU'da hızlı deneme: `python -m rka_surrogate.train --override data.shards=… model.dim=48 train.max_steps=600 train.accelerator=cpu`.
 Veri yolu darboğazı olmasın diye özellikler/enterpolasyon tasarım başına bir kez hesaplanır (`data.cache_dir` ile npz önbelleği);

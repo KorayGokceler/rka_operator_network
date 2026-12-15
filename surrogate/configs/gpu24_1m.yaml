@@ -1,0 +1,106 @@
+# N ~ 1,000,000 RWG unknowns (lambda/10 meshing of a ~3.9x larger electrical size than the large profile), 24 GB bf16 GPU.
+# Token selection switches to voxel sampling (N*T > 3e8): preprocessing ~25-30 s/design on one CPU core (cached npz).
+# Predicted (trace cost model fitted at N = 33k..250k, linear in N and T; docs/research/gpu-efficiency.md, +-2x):
+# B=1 x E=16 per step ~0.72 s (L4) / 0.37 s (A10) / 0.23 s (4090) -> ~5k / 10k / 16k steps/h; peak memory <= 4.5 GB
+# (analytic, conservative). Inference ~12 ms/excitation (L4) for a 362-excitation sweep.
+#   python -m rka_surrogate.tools.gpu_profile --N 1000000 --T 65536 --anchors 2048 --E 16 --precision bf16 --mode both
+exp_name: rcs_operator
+log_dir: training_logs
+seed: 0
+
+data:
+  shards: "data/*.h5"            # glob / list of shard files (docs/contracts/surrogate_dataset.md)
+  train_splits: [train]
+  val_splits: [val]
+  test_splits: [test]
+  token_budget: 65536            # T/N = 0.065 = the tokens per wavelength^2 of T = 4096 at 66k (floor ~0.7 dB);
+                                 # 124000 for the 0.31 dB floor of T = 8192 (+40 % step time, 6.3 GB)
+  token_method: auto             # auto | fps | voxel
+  interp_k: 4                    # nearest tokens in the token -> RWG interpolation
+  knn: 8                         # token graph degree (when token_budget < N; otherwise the RWG adjacency is used)
+  sharp_deg: 30.0                # dihedral angle that makes an edge "sharp"
+  n_exc_per_item: 16             # labelled excitations sampled per training item
+  max_coef_exc: 2                # stored-coefficient excitations used per item (coefficient loss)
+  label_fraction: 1.0            # < 1: train with only this fraction of the excitation (angle) blocks labelled
+  label_block: 1                 # block size (angles) of the partial labels
+  label_seed: 0
+  mirror_augment: false          # xz-mirror (phi -> -phi) augmentation for mirror-symmetric designs
+  cache_dir: cache/xl_T65536     # npz cache of the per-design features (speeds up restarts on Colab)
+  batch_size: 1
+  fine_features: false          # ship the features of every RWG (needed by model.decoder: xattn; set automatically)
+  group_by_freq: false           # true: every training batch holds designs at one frequency (needed by loss.rank)
+  num_workers: 2                 # ~90 MB/item at N = 1M (collate + pinned copy ~ 20 ms)
+  pin_memory: true
+  prefetch_factor: 4
+  anchors: auto                  # precompute the FPS anchors once per design (removes ~8k kernel launches/step)
+
+model:
+  dim: 128
+  n_blocks: 3                    # each block = global mass-aware linear attention + FFN, then local message passing
+  n_heads: 4
+  dropout: 0.0                   # > 0 enables MC-dropout uncertainty
+  rff_dim: 64
+  rff_body_scales: [0.1, 0.3, 1.0]     # RFF length scales in units of the body size L
+  rff_lambda_scales: [0.5, 2.0]        # RFF length scales in wavelengths (input x/L * kL / 2 pi)
+  head_dim: 128
+  head_layers: 2
+  cond_dim: 64
+  exc_chunk: 16                  # excitations processed at once (memory)
+  fine_chunk: null               # RWGs per far-field chunk (null = automatic from a ~64 MB budget)
+  grad_checkpoint: true          # recompute chunks in the backward pass (needed for N ~ 1e5..1e6)
+  po_residual: true              # J~ = J~_PO + network correction
+  phase_extraction: true         # I_n = exp(-j k khat.c_n) I~_n
+  rule_points: 6                 # triangle rule of the far-field integral (6 == rka_solve; 3 is faster at huge N)
+  backbone: anchor               # trunk mixer: galerkin | transolver | anchor   (docs/SURROGATE_RESEARCH.md)
+  local_mp: true                 # local message passing after every global block
+  n_slices: 32                   # transolver: physical-state slices per head
+  adaptive_temp: true            # transolver: Transolver++ per-token slice temperature
+  n_anchors: 2048                # anchor: farthest-point anchor tokens (>= tokens -> full softmax attention)
+  rope: true                     # anchor: 3-D rotary position encoding (scores depend on x_i - x_j)
+  head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
+  head_mix_slices: 16
+  head_mix_heads: 4
+  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/SURROGATE_RESEARCH.md)
+  enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
+  decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
+                                 #   PO + per-excitation correction at every RWG; sets data.fine_features automatically)
+  dec_dim: 64                    # xattn: per-RWG embedding width
+  dec_heads: 4
+  dec_head_dim: 64               # xattn: hidden width of the per-excitation MLP at every RWG
+  dec_chunk: 4096                # xattn: RWGs per cross-attention chunk (memory)
+  fused_head: true               # GPU efficiency (docs/research/gpu-efficiency.md): exact algebra, less memory traffic
+  fused_mp: true
+  compile: false                 # true: torch.compile hot parts (~1-3 min compile; try once, keep if faster)
+
+loss:
+  sigma: 1.0
+  F: 0.3
+  coef: 1.0
+  sector: 0.3
+  lobe_weight: 1.0
+  floor_db: 50.0                 # sigma floor = max label - floor_db
+  sector_deg: 30.0
+  nose_theta_deg: 90.0
+  nose_phi_deg: 180.0          # PRIME: nose at -x, so the wave from phi=180 deg hits the nose first (phi=0 is tail-on)
+  rank: 0.0                      # > 0: pairwise ranking loss of the nose-sector means across the batch (Spearman)
+  rank_temp_db: 1.0
+  rank_margin_db: 0.25
+
+train:
+  max_epochs: 10000
+  max_steps: 30000
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  warmup_steps: 500
+  gradient_clip_val: 1.0
+  accelerator: auto
+  precision: "bf16-mixed"
+  matmul_precision: high         # TF32 on Ampere/Ada for fp32 matmuls
+  log_every_n_steps: 50
+  progress_bar: false
+  check_val_every_n_epoch: 4    # one validation pass = 20 designs x 9 freq x 362 exc
+  patience: 0                    # 0 = no early stopping
+  ensemble: 1                    # K models with different seeds (deep ensemble) -> run dirs <exp_name>/m0..m{K-1}
+
+metrics:
+  thresh_dbsm: -80.0             # Austin threshold

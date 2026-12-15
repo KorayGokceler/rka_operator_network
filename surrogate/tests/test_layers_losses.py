@@ -129,3 +129,18 @@ def test_config_overrides():
     cfg = load_config(None, ov)
     assert cfg.model.dim == 64 and cfg.data.shards == ["a.h5", "b.h5"] and cfg.train.lr == 3e-4 and cfg.model.po_residual is False
     assert load_config(None).loss.floor_db == 50.0
+
+
+def test_rank_loss_penalises_swapped_designs_only():
+    b, sig, F = _batch()
+    lam2 = (299792458.0 / 1e9) ** 2
+    cat = lambda t, s=1.0: torch.cat([t, t * s, t * s * s], 0)                     # noqa: E731
+    b3 = {k: (torch.cat([v] * 3, 0) if torch.is_tensor(v) and v.dim() > 0 and v.shape[0] == 1 else v) for k, v in b.items()}
+    lab = cat(sig, 2.0)                                                             # designs ranked 0 < 1 < 2 (3 dB steps)
+    b3["sigma"] = lab
+    cfg = dict(rank=1.0, nose_theta_deg=90.0, nose_phi_deg=0.0, sector_deg=30.0)
+    good = {"sigma_norm": cat(sig, 1.5) / lam2, "F": cat(F), "sigma": cat(sig)}    # wrong scale, right order
+    bad = {"sigma_norm": cat(sig, 0.7) / lam2, "F": cat(F), "sigma": cat(sig)}     # reversed order
+    lg, lb = compute_loss(good, b3, cfg)["rank"], compute_loss(bad, b3, cfg)["rank"]
+    assert float(lb) > float(lg) > 0
+    assert float(compute_loss(good, b3, dict(cfg, rank=0.0))["rank"]) == 0.0

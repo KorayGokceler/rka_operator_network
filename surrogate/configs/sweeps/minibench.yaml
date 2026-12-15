@@ -1,0 +1,58 @@
+# Architecture screen on the CPU mini benchmark (python -m rka_py.datagen.minibench --out data/minibench).
+# Same variants as arch_v1 with a smaller model / budget so that all of them fit in a few CPU hours; the ranking (not
+# the absolute dB values) is what transfers to the large dataset.
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/minibench.yaml \
+#       --shards "data/minibench/shards/*.h5" --out sweeps/minibench --device cpu
+name: minibench
+base: ../base.yaml
+seeds: [0]
+common:
+  train.max_steps: 4000
+  train.max_epochs: 1000
+  train.warmup_steps: 100
+  train.accelerator: cpu
+  train.progress_bar: false
+  train.log_every_n_steps: 50
+  data.token_budget: 64            # N = 2922 RWG -> T/N = 0.02: token oracle floor 1.7 dB at 3 GHz, the same regime as
+                                   # PRIME with T = 2048 at 15 GHz (1.8 dB; docs/SURROGATE_RESEARCH.md §4c)
+  data.n_exc_per_item: 16
+  data.batch_size: 2
+  model.dim: 96
+  model.head_dim: 96
+  model.rff_dim: 48
+  model.cond_dim: 48
+  model.n_anchors: 32
+  model.n_slices: 32
+variants:
+  po: {train.max_steps: 0}
+  galerkin: {}
+  galerkin_headmix: {model.head_mix_layers: 2}
+  transolver: {model.backbone: transolver}
+  transolver_headmix: {model.backbone: transolver, model.head_mix_layers: 2}
+  anchor: {model.backbone: anchor}
+  anchor_headmix: {model.backbone: anchor, model.head_mix_layers: 2}
+  anchor_norope: {model.backbone: anchor, model.rope: false}
+  anchor_nomp: {model.backbone: anchor, model.local_mp: false}
+  # --- the token / decoder question (oracle floors at 3 GHz: T=64 1.7 dB, T=256 0.23 dB, T=N none)
+  anchor_xattn: {model.backbone: anchor, model.decoder: xattn, data.interp_k: 8}
+  anchor_T256: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128}
+  anchor_Tall: {model.backbone: anchor, data.token_budget: null, model.n_anchors: 256}
+  po_fine: {train.max_steps: 0, model.decoder: xattn}   # untrained xattn = PO on the full mesh (po = interpolated PO)
+  anchor_xattn_T256: {model.backbone: anchor, model.decoder: xattn, data.interp_k: 8, data.token_budget: 256,
+                      model.n_anchors: 128}
+  # --- what limits the ~1.6 dB plateau? (T=256 base; anchor_Tall also had 256 anchors)
+  anchor_T256_A256: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 256}   # anchors, not tokens?
+  anchor_T256_long: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, train.max_steps: 12000}
+  anchor_T256_big: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, model.dim: 192,
+                    model.head_dim: 192, model.n_blocks: 4}
+  # --- coefficient supervision: 2 of 16 excitations per item carry RWG-coefficient labels by default
+  anchor_T256_coef8: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, data.max_coef_exc: 8}
+  anchor_T256_coef16: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, data.max_coef_exc: 16}
+  # --- training length (anchor_T256_long: 12000 steps beat every architecture change)
+  anchor_T256_xlong: {model.backbone: anchor, data.token_budget: 256, model.n_anchors: 128, train.max_steps: 24000}
+  # --- surface-current target (relative L2 <= 10 %): the token floor of T = 256 alone is ~19 % (3 GHz), T = 1024 ~4 %
+  #     -> enough tokens + coefficient-heavy supervision + long training
+  anchor_T1024_cur: {model.backbone: anchor, data.token_budget: 1024, model.n_anchors: 256, train.max_steps: 12000,
+                     data.max_coef_exc: 8, loss.coef: 3.0}
+  anchor_Tall_cur: {model.backbone: anchor, data.token_budget: null, model.n_anchors: 256, train.max_steps: 12000,
+                    data.max_coef_exc: 8, loss.coef: 3.0}

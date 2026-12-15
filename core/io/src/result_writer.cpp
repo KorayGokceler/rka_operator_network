@@ -142,6 +142,12 @@ struct ResultWriter::Impl {
   std::size_t n_slots = 0, n_cslots = 0;
   std::vector<double> bre, bim;  // deinterleave buffers
   bool cur_open = false, coef_open = false, coupled = false;
+  Hid op;  // /operator group
+  struct OpRows {
+    Hid re, im;
+    std::vector<hsize_t> dims;
+  };
+  std::vector<OpRows> oprows;
 };
 
 ResultWriter::ResultWriter(const std::string& path) : p_(new Impl) {
@@ -168,7 +174,8 @@ void ResultWriter::close() {
   if (!p_ || p_->file < 0) return;
   // release datasets / groups before the file so that the file is really closed
   p_->jre = Hid(); p_->jim = Hid(); p_->cre = Hid(); p_->cim = Hid();
-  p_->meta = Hid(); p_->cur = Hid();
+  p_->oprows.clear();
+  p_->meta = Hid(); p_->cur = Hid(); p_->op = Hid();
   const herr_t fl = H5Fflush(p_->file, H5F_SCOPE_GLOBAL);
   const herr_t cl = H5Fclose(p_->file);
   p_->file = -1;
@@ -259,6 +266,33 @@ void ResultWriter::write_coefficients(std::size_t slot, const std::complex<doubl
   }
   write_slab(p_->cre, slot, p_->cdims, p_->bre.data());
   write_slab(p_->cim, slot, p_->cdims, p_->bim.data());
+}
+
+int ResultWriter::begin_operator_rows(const std::string& name, const std::vector<std::int32_t>& index, std::size_t n) {
+  if (index.empty() || n == 0) throw ResultError("begin_operator_rows: boş küme");
+  if (p_->op.id < 0) p_->op = group(p_->file, "operator");
+  ds_i32(p_->op, (name + "_index").c_str(), index, {index.size()});
+  Impl::OpRows r;
+  r.dims = {index.size(), n};
+  r.re = create_slab_dataset(p_->op, (name + "_re").c_str(), r.dims);
+  r.im = create_slab_dataset(p_->op, (name + "_im").c_str(), r.dims);
+  p_->oprows.push_back(std::move(r));
+  return static_cast<int>(p_->oprows.size()) - 1;
+}
+
+void ResultWriter::write_operator_row(int handle, std::size_t slot, const std::complex<double>* row) {
+  if (handle < 0 || static_cast<std::size_t>(handle) >= p_->oprows.size()) throw ResultError("write_operator_row: geçersiz tanıtıcı");
+  const auto& r = p_->oprows[static_cast<std::size_t>(handle)];
+  if (slot >= r.dims[0]) throw ResultError("write_operator_row: geçersiz yuva");
+  const std::size_t n = r.dims[1];
+  p_->bre.resize(n);
+  p_->bim.resize(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    p_->bre[i] = row[i].real();
+    p_->bim[i] = row[i].imag();
+  }
+  write_slab(r.re, slot, r.dims, p_->bre.data());
+  write_slab(r.im, slot, r.dims, p_->bim.data());
 }
 
 void ResultWriter::write_rwg(std::span<const std::int32_t> edge_v0, std::span<const std::int32_t> edge_v1,

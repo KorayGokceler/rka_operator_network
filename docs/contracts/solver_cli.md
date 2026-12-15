@@ -27,6 +27,7 @@ rka_solve --config job.json --output result.h5 [--threads N]
   "mlfma": { "digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single" },
   "solver": {
     "type": "auto",                  // auto | gmres | fgmres | bicgstab | direct (direct only with mom)
+                                     //   | none (no solve: only the operator outputs below; RCS NaN)
                                      // auto: mom -> direct (LU, all excitations reuse one factorization);
                                      //       mlfma -> gmres
     "restart": 50, "tol": 1e-3, "max_iter": 1000,
@@ -46,7 +47,9 @@ rka_solve --config job.json --output result.h5 [--threads N]
   "outputs": {
     "save_currents": "first",          // none | first | all   (triangle-centroid J for display)
     "save_coefficients": false,        // false | true(=all) | {"every": k} | [excitation indices]
-    "save_rwg": false                  // write the RWG topology (/mesh/rwg) — needed by the surrogate
+    "save_rwg": false,                 // write the RWG topology (/mesh/rwg) — needed by the surrogate
+    "save_rhs": false,                 // write the right-hand side of every excitation (/operator/rhs_*)
+    "apply_operator": "/abs/vec.h5"    // optional: write y = Z x for every vector x of this file (/operator/applied_*)
     // save_coefficients false | true | {"every": k} -> excitations 0, k, 2k, ... | [3, 17, ...] (indices into Na*Np);
     // independent of save_currents (coefficients are stored in /currents/coefficients_* with their own index)
   }
@@ -73,6 +76,16 @@ before. If the guess already satisfies `tol` the excitation reports `iterations:
 option. A missing file, missing datasets or a width different from N is an input error (exit code 2). Rows are read
 lazily, so the file may be far larger than memory. Not exposed through the backend REST API (server paths).
 `python -m rka_surrogate.export_guess` writes this file from a trained surrogate.
+
+### Operator outputs (`outputs.save_rhs`, `outputs.apply_operator`, `solver.type: "none"`)
+
+For reduced-basis / projection workflows (docs/research/hybrid-subspace.md): a candidate solution x (surrogate
+prediction, physical optics, phase-shifted neighbour current) is scored and combined through its operator image Z x.
+`apply_operator` reads a file in the `initial_guess` layout (`excitation_index` i32 (M,) = free row labels,
+`coeff_re` / `coeff_im` (M, N)) and writes `y_m = Z x_m` (one dense or MLFMA matvec per row, the formulation of the
+job) to `/operator/applied_*`; `save_rhs` writes every `v_e`. With `solver.type = "none"` nothing is solved (cost:
+operator setup + M matvecs). Applying the identity (M = N) dumps the dense matrix of a small problem
+(`/operator/applied` row m = column m of Z).
 
 ## stdout events (JSON Lines)
 

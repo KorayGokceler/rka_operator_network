@@ -366,3 +366,82 @@ export interface SystemInfo {
   memory_total_bytes: number;
   memory_available_bytes: number;
 }
+
+/* ------------------------------------------------------------- datasets (TRUBA shards) */
+
+export interface DatasetFile {
+  path: string;
+  root: string;
+  name: string;
+  size_bytes: number;
+  modified: number;
+  n_designs?: number;
+}
+
+export interface DatasetCatalogStatus {
+  scanning: boolean;
+  scanned_at: number | null;
+  scan_seconds: number | null;
+  progress: { dirs: number; files: number; opened: number };
+  n_other_h5: number;
+  errors: string[];
+}
+
+export interface ModelRun {
+  path: string;
+  root: string;
+  name: string;
+}
+
+export interface DatasetList {
+  roots: { path: string; exists: boolean }[];
+  files: DatasetFile[];
+  model_roots: { path: string; exists: boolean }[];
+  models: ModelRun[];
+  catalog?: DatasetCatalogStatus;
+}
+
+export interface DatasetImported {
+  id: string;
+  freq_index: number | null;
+  kind: 'data' | 'model';
+}
+
+export interface DatasetDesign {
+  id: string;
+  file: string;
+  split: string;
+  n_unknowns: number;
+  solver_method: string;
+  params: Record<string, number>;
+  frequencies_hz: number[];
+  n_excitations: number;
+  n_current_excitations: number;
+  imported: DatasetImported[];
+}
+
+export interface CatalogDesign extends DatasetDesign {
+  file_name: string;
+}
+
+export interface DatasetCatalog extends DatasetCatalogStatus {
+  designs: CatalogDesign[];
+  n_files: number;
+  models: ModelRun[];
+}
+
+export interface DatasetImportRequest {
+  file: string;
+  designs: string[];
+  freq_indices?: number[] | null;
+  model?: string | null;
+}
+
+export interface DatasetImportedJob {
+  id: string;
+  name: string;
+  design: string;
+  frequency_hz: number;
+  kind: 'data' | 'model';
+  created: boolean;
+}
