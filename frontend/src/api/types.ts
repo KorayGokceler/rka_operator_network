@@ -375,6 +375,16 @@ export interface DatasetFile {
   name: string;
   size_bytes: number;
   modified: number;
+  n_designs?: number;
+}
+
+export interface DatasetCatalogStatus {
+  scanning: boolean;
+  scanned_at: number | null;
+  scan_seconds: number | null;
+  progress: { dirs: number; files: number; opened: number };
+  n_other_h5: number;
+  errors: string[];
 }
 
 export interface ModelRun {
@@ -388,6 +398,7 @@ export interface DatasetList {
   files: DatasetFile[];
   model_roots: { path: string; exists: boolean }[];
   models: ModelRun[];
+  catalog?: DatasetCatalogStatus;
 }
 
 export interface DatasetImported {
@@ -407,6 +418,16 @@ export interface DatasetDesign {
   n_excitations: number;
   n_current_excitations: number;
   imported: DatasetImported[];
+}
+
+export interface CatalogDesign extends DatasetDesign {
+  file_name: string;
+}
+
+export interface DatasetCatalog extends DatasetCatalogStatus {
+  designs: CatalogDesign[];
+  n_files: number;
+  models: ModelRun[];
 }
 
 export interface DatasetImportRequest {

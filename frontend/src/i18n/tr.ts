@@ -263,6 +263,16 @@ export const tr = {
     done: (n: number, m: number) => `${n} iş hazır (${m} yeni).`,
     open: 'Sonuçları aç',
     selectAll: 'Tümünü seç',
+    allFiles: 'Tüm dosyalar',
+    scanning: (f: number, o: number) => `Klasörler taranıyor… ${f} .h5 bulundu, ${o} okundu`,
+    scanned: (n: number, d: number, s: number | null) =>
+      `${n} shard, ${d} tasarım${s != null ? ` · tarama ${s.toFixed(1)} sn` : ''}`,
+    otherH5: (n: number) => `${n} başka .h5 (shard değil) gizlendi`,
+    search: 'Ara: tasarım, dosya…',
+    openBtn: 'Aç',
+    opening: 'Açılıyor…',
+    openHint: 'Aç: seçili ilk frekansta (ve seçiliyse model tahminiyle) tasarımı aktarır ve sonuçlara gider.',
+    designsCount: (n: number, m: number) => (n === m ? `${n} tasarım` : `${n} / ${m} tasarım`),
   },
   jobs: {
     title: 'İşler',

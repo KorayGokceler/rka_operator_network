@@ -14,6 +14,7 @@ export const qk = {
   jobs: ['jobs'] as const,
   job: (id: string) => ['job', id] as const,
   datasets: ['datasets'] as const,
+  datasetCatalog: ['datasets', 'catalog'] as const,
   datasetDesigns: (file: string) => ['datasetDesigns', file] as const,
 };
 
@@ -168,7 +169,27 @@ export const useConvergence = (jobId: string | undefined) =>
     ...FOREVER,
   });
 
-export const useDatasets = () => useQuery({ queryKey: qk.datasets, queryFn: api.listDatasets });
+export const useDatasets = () => useQuery({ queryKey: qk.datasets, queryFn: () => api.listDatasets() });
+
+/** Every design of every shard under the dataset folders; polls while the background folder scan runs. */
+export const useDatasetCatalog = () =>
+  useQuery({
+    queryKey: qk.datasetCatalog,
+    queryFn: () => api.getDatasetCatalog(),
+    refetchInterval: (q) => (q.state.data?.scanning ? 2000 : false),
+    staleTime: 30_000,
+  });
+
+export function useRefreshDatasets() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.getDatasetCatalog(true),
+    onSuccess: (d) => {
+      qc.setQueryData(qk.datasetCatalog, d);
+      qc.invalidateQueries({ queryKey: qk.datasets });
+    },
+  });
+}
 
 export const useDatasetDesigns = (file: string | null) =>
   useQuery({ queryKey: qk.datasetDesigns(file ?? ''), queryFn: () => api.getDatasetDesigns(file!), enabled: !!file });
@@ -181,6 +202,7 @@ export function useImportDataset() {
       qc.invalidateQueries({ queryKey: qk.jobs });
       qc.invalidateQueries({ queryKey: qk.geometries });
       qc.invalidateQueries({ queryKey: qk.datasetDesigns(req.file) });
+      qc.invalidateQueries({ queryKey: qk.datasetCatalog });
     },
   });
 }

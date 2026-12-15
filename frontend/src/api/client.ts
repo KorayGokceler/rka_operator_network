@@ -10,6 +10,7 @@ import type {
   DatasetImportRequest,
   DatasetImportedJob,
   DatasetList,
+  DatasetCatalog,
   Estimate,
   GenerateGeometryRequest,
   Geometry,
@@ -235,7 +236,10 @@ export async function getMesh(id: string): Promise<MeshData> {
 
 /* --------------------------------------------------------------------- jobs */
 
-export const listDatasets = () => json<DatasetList>('/datasets');
+export const listDatasets = (refresh = false) =>
+  json<DatasetList>('/datasets', undefined, refresh ? { refresh: 'true' } : undefined);
+export const getDatasetCatalog = (refresh = false) =>
+  json<DatasetCatalog>('/datasets/catalog', undefined, refresh ? { refresh: 'true' } : undefined);
 export const getDatasetDesigns = (file: string) =>
   json<{ file: string; designs: DatasetDesign[] }>('/datasets/designs', undefined, { file });
 export const importDataset = (req: DatasetImportRequest) =>
