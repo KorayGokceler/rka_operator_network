@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { tr } from '../../i18n/tr';
 import {
   isActive,
@@ -125,7 +125,12 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
   const [showFull, setShowFull] = useState(false);
 
   const m = metrics.data;
-  const r = m?.run ?? run;
+  // the run list (polled every 2 s while a run is active) carries the current status; metrics only the curves
+  const r = run;
+  const refetchMetrics = metrics.refetch;
+  useEffect(() => {
+    void refetchMetrics(); // final curves / evaluation once the status changes (e.g. training -> stopped)
+  }, [run.status, refetchMetrics]);
   const frac = r.total_steps ? Math.min(1, r.step / r.total_steps) : 0;
   const testCur = r.eval?.splits?.test?.coef_rel_l2;
   const ph = r.phase ?? {};
