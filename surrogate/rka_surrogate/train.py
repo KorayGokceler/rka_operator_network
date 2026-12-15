@@ -111,6 +111,106 @@ class RunMeta(pl.Callback):
             json.dump(meta, f, indent=1)
 
 
+class MetricsLog(pl.Callback):
+    """<run dir>/metrics.jsonl: one JSON line per logging interval, appended (a resumed run continues the file).
+
+      {"event": "start", "t", "step", "total_steps", "max_steps", "max_epochs", "monitor", "n_params"}
+      {"split": "train", "t", "step", "epoch", "lr", "metrics": {"train/total": .., "train/sigma": .., ...}}
+      {"split": "val", "t", "step", "epoch", "metrics": {"val/loss": .., "val/sigma": .., "val/coef_rel": ..}}
+      {"event": "end", "t", "step", "status": "finished" | "failed", "best"?: {"path", "score", "monitor"}, "error"?}
+
+    Train rows hold the MEAN of every train/* loss term over the steps since the previous row (smooth curves without a
+    per-step GPU sync: the sums stay on the device and are read once per row). A row is written every `every_n` steps,
+    but at most every `min_interval_s` seconds. The web UI (backend/app/training.py) reads this file."""
+
+    def __init__(self, path: str, every_n: int = 10, min_interval_s: float = 1.0):
+        self.path, self.every_n, self.min_interval_s = path, max(1, int(every_n)), float(min_interval_s)
+        self._sum: dict = {}
+        self._n = 0
+        self._last_t = 0.0
+        self._last_step = -1
+
+    def _append(self, row: dict) -> None:
+        try:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+            with open(self.path, "a") as f:
+                f.write(json.dumps(row, allow_nan=False, default=float) + "\n")
+        except (OSError, ValueError, TypeError):
+            pass                                   # metrics are a convenience: never stop the training for them
+
+    @staticmethod
+    def _finite(d: dict) -> dict:
+        out = {}
+        for k, v in d.items():
+            try:
+                x = float(v)
+            except (TypeError, ValueError, RuntimeError):
+                continue
+            if math.isfinite(x):
+                out[k] = x
+        return out
+
+    @staticmethod
+    def _lr(trainer):
+        try:
+            return float(trainer.optimizers[0].param_groups[0]["lr"])
+        except (IndexError, KeyError, AttributeError, TypeError):
+            return None
+
+    def on_train_start(self, trainer, pl_module):
+        cb = trainer.checkpoint_callback
+        try:
+            total = int(trainer.estimated_stepping_batches)
+        except (TypeError, ValueError, OverflowError):
+            total = None
+        self._last_t, self._last_step = time.time(), int(trainer.global_step)
+        self._append({"event": "start", "t": time.time(), "step": int(trainer.global_step), "total_steps": total,
+                      "max_steps": int(trainer.max_steps), "max_epochs": trainer.max_epochs,
+                      "monitor": getattr(cb, "monitor", None), "pid": os.getpid(),
+                      "n_params": int(sum(p.numel() for p in pl_module.parameters()))})
+
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        terms = getattr(pl_module, "_last_train_terms", None)
+        if terms:
+            for k, v in terms.items():
+                self._sum[k] = v if k not in self._sum else self._sum[k] + v
+            self._n += 1
+        step, now = int(trainer.global_step), time.time()
+        if step - self._last_step < self.every_n or now - self._last_t < self.min_interval_s or not self._n:
+            return
+        self._flush(trainer, step, now)
+
+    def _flush(self, trainer, step: int, now: float) -> None:
+        m = self._finite({f"train/{k}": v / self._n for k, v in self._sum.items()})
+        gn = trainer.callback_metrics.get("train/grad_norm")
+        if gn is not None:
+            m.update(self._finite({"train/grad_norm": gn}))
+        self._sum, self._n = {}, 0
+        self._last_t, self._last_step = now, step
+        self._append({"split": "train", "t": now, "step": step, "epoch": int(trainer.current_epoch), "lr": self._lr(trainer),
+                      "metrics": m})
+
+    def on_validation_end(self, trainer, pl_module):
+        if trainer.sanity_checking:
+            return
+        m = self._finite({k: v for k, v in trainer.callback_metrics.items() if k.startswith(("val/", "val_raw/"))})
+        self._append({"split": "val", "t": time.time(), "step": int(trainer.global_step), "epoch": int(trainer.current_epoch),
+                      "metrics": m})
+
+    def on_train_end(self, trainer, pl_module):
+        if self._n and int(trainer.global_step) > self._last_step:       # the steps since the last row
+            self._flush(trainer, int(trainer.global_step), time.time())
+        cb = trainer.checkpoint_callback          # (checkpoint callbacks run last: the best score is final only here)
+        best = None
+        if cb is not None and getattr(cb, "best_model_score", None) is not None:
+            best = {"path": cb.best_model_path, "score": float(cb.best_model_score), "monitor": cb.monitor}
+        self._append({"event": "end", "t": time.time(), "step": int(trainer.global_step), "status": "finished", "best": best})
+
+    def on_exception(self, trainer, pl_module, exception):
+        self._append({"event": "end", "t": time.time(), "step": int(trainer.global_step), "status": "failed",
+                      "error": f"{type(exception).__name__}: {exception}"[:500]})
+
+
 # ------------------------------------------------------------------------------------------------ schedules / EMA
 SCHEDULES = ("cosine", "wsd", "onecycle", "constant")
 
@@ -187,6 +287,7 @@ class RcsLightning(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         t = compute_loss(self.model(batch), batch, self.cfg["loss"])
         bs = batch["tok_feat"].shape[0]
+        self._last_train_terms = {k: v.detach() for k, v in t.items()}     # MetricsLog (no device sync here)
         for k, v in t.items():
             self.log(f"train/{k}", v, on_step=True, on_epoch=True, prog_bar=(k == "total"), batch_size=bs)
         return t["total"]
@@ -219,6 +320,11 @@ class RcsLightning(pl.LightningModule):
         out = self._eval_model()(batch)
         t = compute_loss(out, batch, self.cfg["loss"])
         self.log("val/loss", t["total"], on_epoch=True, prog_bar=True, batch_size=batch["tok_feat"].shape[0])
+        for k, v in t.items():          # per-term validation losses (the coefficient term only where val has coefficients)
+            if k == "total" or (k == "coef" and not ("coef_re" in batch and batch["coef_re"].shape[1] > 0)) \
+                    or (k == "rank" and not float(self.cfg["loss"].get("rank", 0.0) or 0.0) > 0):
+                continue
+            self.log(f"val/{k}", v, on_epoch=True, batch_size=batch["tok_feat"].shape[0])
         self._val.append(self._record(out, batch))
         if self.ema is not None and self.cfg["train"].get("ema_val_raw", True):     # also the raw weights (comparison)
             self._val_raw.append(self._record(self.model(batch), batch))
@@ -395,15 +501,21 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
                            auto_insert_metric_name=False, save_top_k=1 if monitor else 0, save_last=True, monitor=monitor, mode="min")
     cbs = [ckpt, LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
            RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds), *extra_callbacks]
+    if tc.get("metrics_jsonl", True):     # <run>/metrics.jsonl: loss curves per term for the web UI
+        cbs.append(MetricsLog(os.path.join(run_dir, "metrics.jsonl"), every_n=int(tc.get("log_every_n_steps", 10))))
     if monitor and tc.get("patience", 0):
         cbs.append(EarlyStopping(monitor=monitor, patience=int(tc["patience"]), mode="min"))
     logger = TensorBoardLogger(save_dir=os.path.dirname(run_dir.rstrip("/")) or ".", name=os.path.basename(run_dir.rstrip("/")),
                                version="tb")
-    trainer = pl.Trainer(max_epochs=tc["max_epochs"], max_steps=tc["max_steps"], accelerator=tc["accelerator"], devices=1,
-                         precision=tc["precision"], gradient_clip_val=tc["gradient_clip_val"], callbacks=cbs, logger=logger,
-                         log_every_n_steps=tc["log_every_n_steps"], check_val_every_n_epoch=tc["check_val_every_n_epoch"],
-                         enable_progress_bar=bool(tc.get("progress_bar", True)), default_root_dir=run_dir,
-                         num_sanity_val_steps=0)
+    trainer_kw = dict(max_epochs=tc["max_epochs"], max_steps=tc["max_steps"], accelerator=tc["accelerator"], devices=1,
+                      precision=tc["precision"], gradient_clip_val=tc["gradient_clip_val"], callbacks=cbs, logger=logger,
+                      log_every_n_steps=tc["log_every_n_steps"], check_val_every_n_epoch=tc["check_val_every_n_epoch"],
+                      enable_progress_bar=bool(tc.get("progress_bar", True)), default_root_dir=run_dir,
+                      num_sanity_val_steps=0)
+    # train.trainer_kwargs: further pl.Trainer options, e.g. {val_check_interval: 500, check_val_every_n_epoch: null}
+    # (validate every 500 optimiser steps across epochs) or {limit_val_batches: 24}
+    trainer_kw.update({k: v for k, v in (tc.get("trainer_kwargs") or {}).items() if k not in ("callbacks", "logger")})
+    trainer = pl.Trainer(**trainer_kw)
     trainer.fit(module, tl, vl, ckpt_path=resume)
     return ckpt.best_model_path or ckpt.last_model_path
 

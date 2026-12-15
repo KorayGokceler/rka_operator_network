@@ -1,0 +1,316 @@
+/* "Model eğitimi" page. Own file so global.css stays untouched (merges cleanly with other branches). */
+.tr-intro {
+  margin: -6px 0 14px;
+  max-width: 980px;
+}
+.tr-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.tr-runs-grid {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.tr-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 14px;
+  align-items: start;
+}
+.tr-new-side {
+  position: sticky;
+  top: 12px;
+}
+@media (max-width: 1100px) {
+  .tr-runs-grid,
+  .tr-new {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tr-new-side {
+    position: static;
+  }
+}
+.tr-run-item {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------- tiles */
+.tr-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+.tr-tile {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: var(--bg-elev2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.tr-tile-v {
+  font-size: 17px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- charts */
+.tr-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 14px;
+}
+@media (max-width: 700px) {
+  .tr-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.tr-chart {
+  min-width: 0;
+}
+.tr-chart-title {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+/* ------------------------------------------------------------- tables / text */
+.table.tr-table-compact td,
+.table.tr-table-compact th {
+  padding: 5px 8px;
+}
+.table.tr-table-compact tbody tr {
+  cursor: default;
+}
+.tr-table-compact td.tr-ellipsis {
+  max-width: 160px;
+}
+.tr-pre {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  white-space: pre;
+}
+.tr-log {
+  max-height: 360px;
+}
+
+/* ------------------------------------------------------------- shard picker */
+.tr-shards {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.tr-shard-group + .tr-shard-group {
+  border-top: 1px solid var(--border);
+}
+.tr-shard-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-elev2);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.tr-shard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 18px;
+  cursor: pointer;
+  font-size: 13px;
+  min-width: 0;
+}
+.tr-shard:hover {
+  background: var(--bg-elev2);
+}
+.tr-shard.on {
+  background: var(--accent-bg);
+}
+.tr-shard-meta {
+  white-space: nowrap;
+}
+.tr-basic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px 14px;
+  align-items: start;
+}
+
+/* ------------------------------------------------------------- config editor */
+.tr-cfg-section {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.tr-cfg-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--bg-elev2);
+  border: 0;
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.tr-cfg-rows {
+  display: flex;
+  flex-direction: column;
+}
+.tr-cfg-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 230px) minmax(140px, 260px) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+}
+.tr-cfg-row.changed {
+  background: var(--warn-bg);
+}
+.tr-cfg-row.auto {
+  background: var(--accent-bg);
+}
+.tr-cfg-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.tr-cfg-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tr-cfg-input input[type='text'],
+.tr-cfg-input select {
+  height: 28px;
+  font-size: 12.5px;
+  width: 100%;
+  min-width: 0;
+}
+.tr-cfg-ro {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tr-cfg-help {
+  line-height: 1.35;
+}
+.tr-cfg-reason {
+  color: var(--accent);
+}
+@media (max-width: 800px) {
+  .tr-cfg-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .tr-cfg-help {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ------------------------------------------------------------- system usage */
+.tr-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tr-usage-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tr-meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tr-meter-val {
+  font-weight: 600;
+}
+.tr-meter-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin: 3px 0 2px;
+}
+.tr-meter-bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.5s ease;
+}
+.tr-meter-bar.warm > div {
+  background: var(--warn);
+}
+.tr-meter-bar.hot > div {
+  background: var(--err);
+}
+.tr-gpu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.tr-cores {
+  display: flex;
+  gap: 2px;
+  height: 34px;
+  align-items: flex-end;
+}
+.tr-core {
+  flex: 1;
+  min-width: 3px;
+  height: 100%;
+  background: var(--bg-elev2);
+  border-radius: 2px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.tr-core > div {
+  width: 100%;
+  background: var(--accent);
+  transition: height 0.5s ease;
+}
+.tr-core.warm > div {
+  background: var(--warn);
+}
+.tr-core.hot > div {
+  background: var(--err);
+}
