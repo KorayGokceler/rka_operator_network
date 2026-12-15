@@ -1,0 +1,110 @@
+{
+ "rows": [
+  {
+   "phi": 0.0,
+   "pol": "theta",
+   "coef_rel_l2": 0.0684103088850236,
+   "copol_stored_dbsm": -36.29482956908519,
+   "copol_ref_dbsm": -36.295904967698704,
+   "copol_diff_db": 0.0010753986135156879,
+   "xpol_stored_dbsm": -84.24090992509505,
+   "xpol_ref_dbsm": -82.685299520402,
+   "F_rel": 0.005135063017608203,
+   "iters_stored": 48,
+   "iters_ref": 176,
+   "res_ref": 9.864608376480686e-06
+  },
+  {
+   "phi": 0.0,
+   "pol": "phi",
+   "coef_rel_l2": 0.06320141914993228,
+   "copol_stored_dbsm": -34.278332189707065,
+   "copol_ref_dbsm": -34.26033054158991,
+   "copol_diff_db": -0.01800164811715632,
+   "xpol_stored_dbsm": -82.80294337699829,
+   "xpol_ref_dbsm": -83.20155374494598,
+   "F_rel": 0.0068186948157803705,
+   "iters_stored": 53,
+   "iters_ref": 174,
+   "res_ref": 9.834960162434606e-06
+  },
+  {
+   "phi": 90.0,
+   "pol": "theta",
+   "coef_rel_l2": 0.09023974619283824,
+   "copol_stored_dbsm": -21.967707761240675,
+   "copol_ref_dbsm": -21.97339703940002,
+   "copol_diff_db": 0.005689278159344724,
+   "xpol_stored_dbsm": -30.89989899707964,
+   "xpol_ref_dbsm": -30.878729513129272,
+   "F_rel": 0.0027701459222764847,
+   "iters_stored": 65,
+   "iters_ref": 185,
+   "res_ref": 9.946339160195672e-06
+  },
+  {
+   "phi": 90.0,
+   "pol": "phi",
+   "coef_rel_l2": 0.10205023022913347,
+   "copol_stored_dbsm": -28.264043382629296,
+   "copol_ref_dbsm": -28.259581538487538,
+   "copol_diff_db": -0.00446184414175832,
+   "xpol_stored_dbsm": -30.91886579161389,
+   "xpol_ref_dbsm": -30.88638991139277,
+   "F_rel": 0.003676239975151873,
+   "iters_stored": 67,
+   "iters_ref": 178,
+   "res_ref": 9.872650395887464e-06
+  },
+  {
+   "phi": 180.0,
+   "pol": "theta",
+   "coef_rel_l2": 0.04611802003902247,
+   "copol_stored_dbsm": -28.681473942984606,
+   "copol_ref_dbsm": -28.703008566516587,
+   "copol_diff_db": 0.021534623531980657,
+   "xpol_stored_dbsm": -82.30232772914788,
+   "xpol_ref_dbsm": -81.66669255507551,
+   "F_rel": 0.0024926373260346266,
+   "iters_stored": 50,
+   "iters_ref": 166,
+   "res_ref": 9.591087561864184e-06
+  },
+  {
+   "phi": 180.0,
+   "pol": "phi",
+   "coef_rel_l2": 0.07011560255600661,
+   "copol_stored_dbsm": -19.097992812141136,
+   "copol_ref_dbsm": -19.087449922616084,
+   "copol_diff_db": -0.01054288952505189,
+   "xpol_stored_dbsm": -86.00333642053309,
+   "xpol_ref_dbsm": -84.8593156314202,
+   "F_rel": 0.001297469678593443,
+   "iters_stored": 69,
+   "iters_ref": 193,
+   "res_ref": 9.922415032304384e-06
+  }
+ ],
+ "summary": {
+  "max_abs_copol_db": 0.021534623531980657,
+  "median_abs_copol_db": 0.008116083842198307,
+  "max_coef_rel": 0.10205023022913347,
+  "median_coef_rel": 0.06926295572051511,
+  "ref_config": {
+   "solver": {
+    "type": "gmres",
+    "restart": 50,
+    "tol": 1e-05,
+    "max_iter": 1500,
+    "preconditioner": "auto"
+   },
+   "mlfma": {
+    "digits": 5,
+    "leaf_box_wavelengths": 0.25,
+    "near_field_precision": "double"
+   }
+  },
+  "ref_solve_seconds": 858.79818126,
+  "ref_total_seconds": 920.270728236
+ }
+}

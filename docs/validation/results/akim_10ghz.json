@@ -1,0 +1,34 @@
+{
+ "phi90_theta": {
+  "phi": 90.0,
+  "pol": "theta",
+  "freq_ghz": 10.0,
+  "n_lit": 6041,
+  "n_shadow": 8605,
+  "n_edge": 3598,
+  "lit_ratio_median": 0.9552444660033409,
+  "lit_ratio_p10": 0.778931791068315,
+  "lit_ratio_p90": 1.3190651103974609,
+  "lit_complex_corr": 0.9503540933360799,
+  "shadow_median_rel_J0_db": -10.050712953315372,
+  "lit_median_rel_J0_db": -0.44343088280732434,
+  "edge_median_rel_J0_db": -3.3685173076649626,
+  "edge_p90_rel_J0_db": 2.225211915326128
+ },
+ "phi180_phi": {
+  "phi": 180.0,
+  "pol": "phi",
+  "freq_ghz": 10.0,
+  "n_lit": 225,
+  "n_shadow": 129,
+  "n_edge": 3598,
+  "lit_ratio_median": 1.6921630177244538,
+  "lit_ratio_p10": 1.2424206405793186,
+  "lit_ratio_p90": 2.7849902468700716,
+  "lit_complex_corr": 0.8245667690743538,
+  "shadow_median_rel_J0_db": -20.326936461339056,
+  "lit_median_rel_J0_db": 3.984757787501499,
+  "edge_median_rel_J0_db": -7.45632701796298,
+  "edge_p90_rel_J0_db": 4.617179384834068
+ }
+}

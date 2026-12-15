@@ -1,0 +1,7 @@
+{"mesh": {"file": "WORKDIR/sph_l6.obj", "scale": 1.0},
+ "frequency_hz": 15.0e9, "formulation": {"type": "auto"}, "method": "mlfma",
+ "mlfma": {"digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single"},
+ "solver": {"type": "gmres", "restart": 50, "tol": 1e-3, "max_iter": 400, "preconditioner": "auto"},
+ "excitation": {"mode": "bistatic", "theta_deg": 0, "phi_deg": 0, "polarizations": ["theta"]},
+ "observation": {"theta_deg": {"start": 0, "stop": 180, "step": 1}, "phi_deg": [0, 90]},
+ "outputs": {"save_currents": "none", "save_coefficients": false, "save_rwg": false}}

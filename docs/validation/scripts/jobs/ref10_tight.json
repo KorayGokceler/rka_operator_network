@@ -1,0 +1,41 @@
+{
+ "mesh": {
+  "file": "WORKDIR/prime_base.obj",
+  "scale": 1.0
+ },
+ "frequency_hz": 10000000000.0,
+ "formulation": {
+  "type": "auto"
+ },
+ "method": "mlfma",
+ "solver": {
+  "type": "gmres",
+  "restart": 50,
+  "tol": 1e-05,
+  "max_iter": 1500,
+  "preconditioner": "auto"
+ },
+ "mlfma": {
+  "digits": 5,
+  "leaf_box_wavelengths": 0.25,
+  "near_field_precision": "double"
+ },
+ "excitation": {
+  "mode": "monostatic",
+  "theta_deg": 90.0,
+  "phi_deg": [
+   0.0,
+   90.0,
+   180.0
+  ],
+  "polarizations": [
+   "theta",
+   "phi"
+  ]
+ },
+ "outputs": {
+  "save_currents": "none",
+  "save_coefficients": true,
+  "save_rwg": true
+ }
+}
