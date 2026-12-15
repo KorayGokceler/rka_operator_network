@@ -4,9 +4,7 @@
 #
 #   TRUBA (palamut A100, 2 GPUs at once, ~1-2 h):
 #     SWEEP=surrogate/configs/sweeps/prime_akim.yaml bash cluster/truba/submit_sweep.sh
-#   Colab / any GPU (one variant):
-#     python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/prime_akim.yaml --only akim_T4096 \
-#         --shards "/content/drive/MyDrive/rka/shards/*.h5" --out /content/drive/MyDrive/rka/models/prime_akim
+#   Colab: from the UI (notebooks/rka_sunum.ipynb -> "Model eğitimi" tab, preset based on this file).
 #   V100 / T4 (no bf16): add  --override train.precision=16-mixed
 #
 # A run dir <out>/<variant>/s0 (config.json + best-*.ckpt) is what the UI lists as a model: copy it to
