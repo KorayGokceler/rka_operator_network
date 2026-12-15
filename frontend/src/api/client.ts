@@ -394,3 +394,9 @@ export function openJobStream(jobId: string, h: JobStreamHandlers): () => void {
     }
   };
 }
+
+/* ---------------------------------------------------- shared helpers (training API module) */
+
+/** JSON request helpers for API modules kept in their own files (src/api/training.ts). */
+export const apiJson = json;
+export const apiJsonBody = jsonBody;

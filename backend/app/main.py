@@ -20,6 +20,8 @@ from .catalog import get_catalog
 from .geom_jobs import GeometryManager
 from .jobs import JobManager
 from .routers import datasets, geometries, jobs, reference, results, system
+from .routers import training as training_router
+from .sysmon import get_monitor
 from .settings import Settings
 from .state import AppState
 from .storage import Store
@@ -56,12 +58,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await geoms.start()
         await manager.start()
+        get_monitor().start()                    # CPU / GPU usage history of the training page
         if settings.dataset_dirs or settings.model_dirs:
             get_catalog(settings).ensure()       # scan the (Drive) dataset folders in the background right away
         log.info("RKA backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
         try:
             yield
         finally:
+            get_monitor().stop()
             await manager.stop()
             await geoms.stop()
 
@@ -84,6 +88,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     for r in (system.router, geometries.router, jobs.router, results.router, reference.router, datasets.router):
         app.include_router(r)
+    app.include_router(training_router.router)
 
     _mount_frontend(app, settings.frontend_dist)
     return app
