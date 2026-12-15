@@ -1,0 +1,15 @@
+{
+ "file": "mini.h5",
+ "designs": 30,
+ "n_sigma_compared": 4140,
+ "copol_db_max": 1.1402669478854932e-05,
+ "copol_db_median": 3.80139120181866e-07,
+ "copol_db_p99": 4.227407013601686e-06,
+ "relF_max": 1.191770456779791e-06,
+ "relF_median": 9.782380770221568e-08,
+ "reciprocity_db_max": 0.5400110771406048,
+ "reciprocity_db_median": 0.05388165445599924,
+ "n_recip": 7924,
+ "xpol_null_at_0_180_db_rel_peak_max": -51.4840703287277,
+ "xpol_null_median": -62.30032250796011
+}

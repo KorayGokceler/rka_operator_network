@@ -1,0 +1,27 @@
+{
+ "edge_share_of_mesh": 0.08118963805397598,
+ "phi0_theta": {
+  "edge_share_top1pct": 0.2072072072072072,
+  "enrichment": 2.552138575484879
+ },
+ "phi0_phi": {
+  "edge_share_top1pct": 0.6509009009009009,
+  "enrichment": 8.017044003425328
+ },
+ "phi90_theta": {
+  "edge_share_top1pct": 0.3536036036036036,
+  "enrichment": 4.3552799603383265
+ },
+ "phi90_phi": {
+  "edge_share_top1pct": 0.5067567567567568,
+  "enrichment": 6.241643255261933
+ },
+ "phi180_theta": {
+  "edge_share_top1pct": 0.30855855855855857,
+  "enrichment": 3.8004672265372657
+ },
+ "phi180_phi": {
+  "edge_share_top1pct": 0.5788288288288288,
+  "enrichment": 7.129343629343629
+ }
+}
