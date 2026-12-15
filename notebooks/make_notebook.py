@@ -24,6 +24,10 @@ de olur). İlk kurulum + derleme ücretsiz Colab'da ~4–6 dk sürer.
 | 9 | (İsteğe bağlı) herkese açık tünel — cloudflared | < 1 dk |
 | 10 | **1 milyon bilinmeyen** MLFMA kabul testi | ~5–10 dk, ≥ 10 GB RAM |
 | 11 | **Gerçek CAD:** Austin PRIME uçağı (IGES) → arayüzde çöz → ölçümle karşılaştır | yükleme ~1 dk, çözüm 10 dk–saatler |
+| 12 | **Veri seti:** TRUBA shard'ındaki tasarımları (Drive'dan) arayüzde aç, isterseniz model tahminiyle yan yana | ~1 dk |
+
+> Yalnızca veri setine bakacaksanız 1–5 (4. adım derleme; atlanamaz, backend çözücüyü bekler), **8** ve **12**'yi
+> çalıştırmanız yeterli.
 
 > İpucu: daha hızlı derleme ve 1M testi için `Çalışma zamanı → Çalışma zamanı türünü değiştir`'den
 > yüksek RAM / daha çok çekirdekli bir CPU çalışma zamanı seçebilirsiniz. GPU gerekmez.
@@ -33,7 +37,7 @@ md("## 1. Ayarlar ve makine bilgisi")
 code(r'''
 #@title Ayarlar { display-mode: "form" }
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"  #@param {type:"string"}
-BRANCH = "claude/relaxed-dirac-jdbuzu"  #@param {type:"string"}
+BRANCH = "ui/dataset-import"  #@param {type:"string"}
 
 import os, sys, subprocess, time, json, multiprocessing, shutil
 IN_COLAB = "google.colab" in sys.modules
@@ -228,7 +232,12 @@ Arayüzü derler, backend'i (FastAPI, port 8000) arka planda başlatır ve Colab
 
 Arayüzde: **Geometri** → şekil seç (ör. Küre), boyut ve frekans gir → *Oluştur* → **Analiz kurulumu**
 → frekans, açı taraması, polarizasyon → *Başlat* → **İşler**'de canlı ilerleme → **Sonuçlar**'da RKA
-grafikleri, Mie karşılaştırması, yüzey akımı, 3B RKA deseni.""")
+grafikleri, Mie karşılaştırması, yüzey akımı, 3B RKA deseni.
+
+**Veri seti** sayfası: `DATASET_DIR` klasöründeki (varsayılan Drive'da `MyDrive/rka/shards`) TRUBA shard
+dosyalarını listeler; tasarım + frekans seçip *Aktar* deyince bitmiş iş olarak Sonuçlar'a eklenir (RKA, yüzey
+akımı, iterasyonlar). `MODEL_DIR` altında eğitilmiş surrogate çalıştırmaları (`config.json` + `.ckpt`) varsa
+sayfadaki listeden seçilip modelin tahmini de ikinci iş olarak eklenir. Drive yolu verilince Drive bağlanır.""")
 code(r'''
 FRONT = os.path.join(ROOT, "frontend")
 # Node.js >= 18 gerekli; yoksa/eskiyse indirilir
@@ -250,26 +259,51 @@ if not os.path.exists(os.path.join(FRONT, "dist", "index.html")):
     sh("npm run build --silent", cwd=FRONT, quiet=True)
     print(f"arayüz derlendi: {time.time()-t0:.0f} s")
 
-# backend'i başlat (zaten çalışıyorsa önce durdur)
+#@markdown Veri seti sayfasının gördüğü klasörler (boş bırakılabilir)
+DATASET_DIR = "/content/drive/MyDrive/rka/shards"  #@param {type:"string"}
+MODEL_DIR = ""  #@param {type:"string"}
+SURROGATE_BRANCH = "surrogate/xattn-decoder"  #@param {type:"string"}
+if IN_COLAB and (DATASET_DIR + MODEL_DIR).find("/content/drive") >= 0 and not os.path.isdir("/content/drive/MyDrive"):
+    from google.colab import drive
+    drive.mount("/content/drive")
+if DATASET_DIR.strip():
+    os.makedirs(DATASET_DIR.strip(), exist_ok=True)
+# the model code of a trained run lives on the surrogate branch: checked out next to the repo when MODEL_DIR is set
+SRC = os.path.join(os.path.dirname(ROOT), "rka_surrogate_src")
+if MODEL_DIR.strip() and not os.path.isdir(SRC):
+    sh(f"git -C {ROOT} fetch -q --depth 1 origin {SURROGATE_BRANCH} && "
+       f"git -C {ROOT} worktree add -q --detach {SRC} FETCH_HEAD", quiet=True)
+    sh(f"pip install -q -e {SRC}/surrogate", quiet=True)         # PyTorch Colab'da hazır
 try:
-    BACKEND.terminate(); BACKEND.wait(5)
+    import torch
+    SURR_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 except Exception:
-    pass
-env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}", RKA_SOLVER_PATH=RKA_SOLVE,
-           RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"),
-           RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"))
-BACKEND_LOG = open(os.path.join(WORK, "backend.log"), "w")
-BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
-                            "--port", "8000"], cwd=ROOT, env=env, stdout=BACKEND_LOG, stderr=subprocess.STDOUT)
+    SURR_DEVICE = "cpu"
+
+# backend'i başlat (zaten çalışıyorsa önce durdur)
+DATA_DIR = os.path.join(WORK, "backend_data")
 import urllib.request
-for _ in range(60):
+
+def start_backend():
+    global BACKEND
     try:
-        health = json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2)); break
+        BACKEND.terminate(); BACKEND.wait(5)
     except Exception:
-        time.sleep(1)
-else:
+        pass
+    env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{SRC}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
+               RKA_THREADS=str(NPROC), RKA_DATA_DIR=DATA_DIR, RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"),
+               RKA_DATASET_DIRS=DATASET_DIR.strip(), RKA_MODEL_DIRS=MODEL_DIR.strip(), RKA_SURROGATE_DEVICE=SURR_DEVICE)
+    log = open(os.path.join(WORK, "backend.log"), "w")
+    BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
+                                "--port", "8000"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    for _ in range(60):
+        try:
+            return json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2))
+        except Exception:
+            time.sleep(1)
     print(open(os.path.join(WORK, "backend.log")).read()[-3000:]); raise RuntimeError("backend başlamadı")
-print("backend:", health)
+
+print("backend:", start_backend())
 
 if IN_COLAB:
     from google.colab.output import eval_js
@@ -413,6 +447,17 @@ for a, (key, pol, lab) in zip(ax, (("theta_theta", "V", "VV (σθθ)"), ("phi_ph
     a.set(ylabel="RKA (dBsm)", title=f"PRIME kapalı kanal, {f_job/1e9:.2f} GHz — {lab}"); a.grid(alpha=.3); a.legend()
 ax[1].set_xlabel("Gelme açısı φ (°)  [θ = 90°]"); plt.tight_layout(); plt.show()
 ''')
+
+md(r"""## 12. Veri seti: TRUBA'da üretilen tasarımlar
+
+Artık arayüzün içinden yapılıyor: shard dosyalarını (`shard_*.h5`, tek dosya ~90 MB, içinde 1 tasarım) Drive'da
+`MyDrive/rka/shards` klasörüne koyun, 8. bölümü çalıştırın (Drive bağlanır) ve arayüzde **Veri seti** sekmesini
+açın → dosya → tasarım → frekans(lar) → *Aktar* → *Sonuçları aç*. Dosyayı sonradan eklerseniz sayfadaki
+**Yenile** düğmesi yeter, backend'i yeniden başlatmak gerekmez.
+
+Model tahmini için 8. bölümde `MODEL_DIR` kutusuna eğitilmiş çalıştırmaların klasörünü (ör.
+`/content/drive/MyDrive/rka/runs`) yazın; sayfadaki *Model tahmini* listesinde görünürler. Komut satırı karşılığı:
+`python -m backend.import_shard "<klasör>/*.h5" --designs d000008 --freqs 4 [--model <run>]`.""")
 
 md("""## Notlar
 

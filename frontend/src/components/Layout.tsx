@@ -34,6 +34,7 @@ function Header() {
         <NavLink to="/analiz">{tr.nav.setup}</NavLink>
         <NavLink to="/isler">{tr.nav.jobs}</NavLink>
         <NavLink to="/sonuclar">{tr.nav.results}</NavLink>
+        <NavLink to="/veri">{tr.nav.dataset}</NavLink>
       </nav>
       <div className="header-right">
         {system.data && (

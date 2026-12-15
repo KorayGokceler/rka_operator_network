@@ -31,6 +31,14 @@ def find_solver() -> Optional[Path]:
     return None
 
 
+def _paths(value: Optional[str]) -> list[Path]:
+    """Folders separated by commas or os.pathsep."""
+    if not value:
+        return []
+    parts = [x for chunk in value.split(",") for x in chunk.split(os.pathsep)]
+    return [Path(x.strip()).expanduser() for x in parts if x.strip()]
+
+
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: REPO_ROOT / "backend" / "data")
@@ -44,6 +52,9 @@ class Settings:
     gen_timeout_s: float = 600.0              # shape generation / mesh inspection worker timeout
     cad_timeout_s: float = 3600.0             # background CAD import / re-mesh worker timeout
     geom_jobs: int = 1                        # concurrent heavy geometry jobs (CAD import / re-mesh)
+    dataset_dirs: list[Path] = field(default_factory=list)   # folders the "Veri seti" page lists shards from
+    model_dirs: list[Path] = field(default_factory=list)     # folders of trained surrogate runs
+    surrogate_device: str = "cpu"
     version: str = "0.1.0"
 
     @property
@@ -81,6 +92,9 @@ class Settings:
             cad_timeout_s=float(env.get("RKA_CAD_TIMEOUT", "3600")),
             geom_jobs=max(1, int(env.get("RKA_GEOM_JOBS", "1"))),
         )
+        s.dataset_dirs = _paths(env.get("RKA_DATASET_DIRS")) or [s.data_dir / "datasets"]
+        s.model_dirs = _paths(env.get("RKA_MODEL_DIRS"))
+        s.surrogate_device = env.get("RKA_SURROGATE_DEVICE", "cpu")
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]
         return s
