@@ -1,0 +1,212 @@
+"""Writes notebooks/rka_sunum.ipynb: the whole UI (solver + backend + frontend + surrogate) from ONE Colab cell.
+
+    python notebooks/make_sunum_notebook.py
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+INTRO = """# RKA arayüzü — tek hücre (sunum)
+
+**Çalışma zamanı → Tümünü çalıştır** (ya da aşağıdaki tek hücreyi çalıştırın). Hücre şunları yapar:
+
+1. Google Drive'ı bağlar (izin penceresini onaylayın).
+2. Depoyu indirir / günceller, gerekli paketleri kurar.
+3. Çözücüyü ve arayüzü derler — sonuçlar Drive'da `rka/.cache` altında saklanır, ikinci açılışta derleme yapılmaz.
+4. Arayüzü başlatır ve bağlantıyı yazar.
+
+Arayüz Drive'ınızın **tamamını** otomatik tarar: `.h5` shard dosyaları nerede olursa olsun **Veri seti** sayfasında
+tek tabloda listelenir ("Aç" ile doğrudan sonuçlara gidilir). Eğitilmiş modeller `MyDrive/rka/models` (ve Drive'daki
+`config.json` + `*.ckpt` içeren her klasör) altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
+`MyDrive/rka/models` altına yazılır. GPU'lu bir çalışma zamanı (L4/A100/T4) seçerseniz model tahmini GPU'da yapılır.
+
+Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
+"""
+
+CELL = r'''#@title ▶ RKA arayüzünü başlat { display-mode: "form" }
+BRANCH = "demo/sunum"  #@param {type:"string"}
+DRIVE_DATA = "/content/drive/MyDrive"  #@param {type:"string"}
+DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
+GENEL_BAGLANTI = False  #@param {type:"boolean"}
+REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"
+
+import os, sys, subprocess, time, json, shutil, signal, urllib.request, multiprocessing
+T_START = time.time()
+IN_COLAB = "google.colab" in sys.modules
+ROOT = "/content/rka_operator_network" if IN_COLAB else os.environ.get("RKA_ROOT", os.path.abspath(".."))
+WORK = "/content/rka_work" if IN_COLAB else os.path.join(ROOT, "build", "nb_work")
+NPROC = multiprocessing.cpu_count()
+os.makedirs(WORK, exist_ok=True)
+
+def sh(cmd, cwd=None, quiet=True):
+    p = subprocess.run(cmd, shell=True, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if p.returncode != 0:
+        print(p.stdout[-5000:]); raise RuntimeError(f"Komut başarısız ({p.returncode}): {cmd}")
+    if not quiet and p.stdout.strip():
+        print(p.stdout.strip()[-1500:])
+    return p.stdout.strip()
+
+def step(msg):
+    print(f"[{time.time() - T_START:5.0f} s] {msg}", flush=True)
+
+# 1) Drive
+if IN_COLAB and not os.path.isdir("/content/drive/MyDrive"):
+    from google.colab import drive
+    drive.mount("/content/drive")
+DRIVE_OK = os.path.isdir(DRIVE_DATA)
+CACHE = os.path.join(DRIVE_DATA if DRIVE_OK else WORK, "rka", ".cache")
+os.makedirs(CACHE, exist_ok=True)
+if DRIVE_MODELS.strip():
+    os.makedirs(DRIVE_MODELS.strip(), exist_ok=True)
+step(f"Drive: {'bağlı' if DRIVE_OK else 'YOK (yerel klasörler kullanılacak)'}")
+
+# 2) kod
+if IN_COLAB:
+    if not os.path.isdir(os.path.join(ROOT, ".git")):
+        sh(f"git clone -q --depth 20 -b {BRANCH} {REPO_URL} {ROOT}")
+    else:
+        sh(f"git -C {ROOT} fetch -q --depth 20 origin {BRANCH} && git -C {ROOT} checkout -q -B {BRANCH} FETCH_HEAD "
+           f"&& git -C {ROOT} reset -q --hard FETCH_HEAD")
+COMMIT = sh(f"git -C {ROOT} log -1 --format='%h %s'")
+step(f"kod: {BRANCH} @ {COMMIT[:80]}")
+
+def tree_key(*paths):
+    """Cache key: the git tree hash of the given paths (unchanged sources -> no rebuild)."""
+    return sh(f"git -C {ROOT} rev-parse " + " ".join(f"HEAD:{p}" for p in paths)).replace("\n", "")[:24]
+
+# 3) sistem paketleri + python paketleri (bir kez)
+if IN_COLAB and not os.path.exists("/content/.rka_apt_ok"):
+    sh("apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y cmake g++ libeigen3-dev "
+       "libhdf5-dev nlohmann-json3-dev libglu1-mesa libxcursor1 libxft2 libxinerama1 > /dev/null")
+    open("/content/.rka_apt_ok", "w").close()
+    step("apt paketleri kuruldu")
+pip_mark = os.path.join(WORK, f".pip_{tree_key('python', 'surrogate')}")
+if not os.path.exists(pip_mark):
+    sh(f"{sys.executable} -m pip install -q -e {ROOT}/python -e {ROOT}/surrogate fastapi 'uvicorn[standard]' "
+       "python-multipart h5py gmsh psutil nvidia-ml-py pyyaml 'pytorch-lightning>=2.0'")
+    open(pip_mark, "w").close()
+    step("python paketleri kuruldu")
+
+# 4) çözücü (Drive önbelleği)
+solver_cache = os.path.join(CACHE, "solver", tree_key("core", "apps", "CMakeLists.txt"))
+RKA_SOLVE = os.environ.get("RKA_SOLVER_PATH") or os.path.join(solver_cache, "rka_solve")
+if not os.path.exists(RKA_SOLVE):
+    b = os.path.join(ROOT, "build", "colab")
+    step(f"çözücü derleniyor ({NPROC} çekirdek, ilk seferde ~5-10 dk)…")
+    sh(f"cmake -S {ROOT} -B {b} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=OFF > /dev/null")
+    sh(f"cmake --build {b} -j{NPROC} --target rka_solve > /dev/null")
+    os.makedirs(solver_cache, exist_ok=True)
+    shutil.copy2(os.path.join(b, "apps", "rka_solve", "rka_solve"), RKA_SOLVE)
+os.chmod(RKA_SOLVE, 0o755)
+step("çözücü hazır")
+
+# 5) arayüz (Drive önbelleği)
+dist_cache = os.path.join(CACHE, "frontend", tree_key("frontend"))
+DIST = os.path.join(WORK, "dist")
+if not os.path.exists(os.path.join(dist_cache, "index.html")):
+    def node_major():
+        try:
+            return int(sh("node --version").lstrip("v").split(".")[0])
+        except Exception:
+            return 0
+    if node_major() < 18:
+        nd = os.path.join(WORK, "node")
+        sh(f"mkdir -p {nd} && curl -fsSL https://nodejs.org/dist/v20.18.1/node-v20.18.1-linux-x64.tar.xz "
+           f"| tar -xJ -C {nd} --strip-components=1")
+        os.environ["PATH"] = f"{nd}/bin:" + os.environ["PATH"]
+    step("arayüz derleniyor (ilk seferde ~2-3 dk)…")
+    front = os.path.join(ROOT, "frontend")
+    sh("npm ci --no-audit --no-fund --loglevel=error", cwd=front)
+    sh("npm run build --silent", cwd=front)
+    shutil.rmtree(dist_cache, ignore_errors=True)
+    shutil.copytree(os.path.join(front, "dist"), dist_cache)
+shutil.rmtree(DIST, ignore_errors=True)
+shutil.copytree(dist_cache, DIST, ignore=shutil.ignore_patterns("*.gz"))   # local copy: fast static files
+step("arayüz hazır")
+
+# 6) backend (eskisini durdur, yenisini başlat)
+try:
+    import torch
+    DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+    GPU = torch.cuda.get_device_name(0) if DEVICE == "cuda" else "yok"
+except Exception:
+    DEVICE, GPU = "cpu", "yok"
+PORT = 8000
+try:
+    BACKEND.terminate(); BACKEND.wait(10)   # noqa: F821 (a previous run of this cell)
+except Exception:
+    pass
+subprocess.run(f"fuser -k {PORT}/tcp", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+data_dirs = DRIVE_DATA if DRIVE_OK else ""
+model_dirs = ":".join(d for d in (DRIVE_MODELS.strip(), DRIVE_DATA if DRIVE_OK else "") if d)
+env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{ROOT}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
+           RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"), RKA_FRONTEND_DIST=DIST,
+           RKA_DATASET_DIRS=data_dirs, RKA_MODEL_DIRS=model_dirs, RKA_SURROGATE_DEVICE=DEVICE)
+LOG = os.path.join(WORK, "backend.log")
+BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
+                            "--port", str(PORT)], cwd=ROOT, env=env, stdout=open(LOG, "w"),
+                           stderr=subprocess.STDOUT, start_new_session=True)
+for _ in range(90):
+    try:
+        health = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/health", timeout=2)); break
+    except Exception:
+        if BACKEND.poll() is not None:
+            break
+        time.sleep(1)
+else:
+    health = None
+if not health:
+    print(open(LOG).read()[-4000:]); raise RuntimeError("arayüz sunucusu başlamadı (günlük yukarıda)")
+step(f"sunucu hazır · model cihazı: {DEVICE} ({GPU})")
+print(f"   veri klasörü : {data_dirs or '—'}  (alt klasörler otomatik taranır)")
+print(f"   model klasörü: {model_dirs or '—'}")
+
+# 7) bağlantı
+if IN_COLAB:
+    from google.colab import output
+    from google.colab.output import eval_js
+    URL = eval_js(f"google.colab.kernel.proxyPort({PORT})")
+    print("\n👉 Arayüz (yeni sekmede açın):", URL, "\n")
+    output.serve_kernel_port_as_window(PORT, path="/#/veri")
+else:
+    URL = f"http://localhost:{PORT}"
+    print("Arayüz:", URL)
+
+if GENEL_BAGLANTI:   # başka bir bilgisayardan/telefondan açmak için herkese açık geçici adres
+    import re
+    CF = os.path.join(WORK, "cloudflared")
+    if not os.path.exists(CF):
+        sh(f"curl -fsSL -o {CF} https://github.com/cloudflare/cloudflared/releases/latest/download/"
+           f"cloudflared-linux-amd64 && chmod +x {CF}")
+    cf_log = os.path.join(WORK, "cloudflared.log")
+    TUNNEL = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{PORT}"],
+                              stdout=open(cf_log, "w"), stderr=subprocess.STDOUT)
+    for _ in range(60):
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(cf_log).read())
+        if m:
+            print("🌐 Herkese açık adres:", m.group(0)); break
+        time.sleep(1)
+step("tamam")
+'''
+
+
+def main() -> None:
+    nb = {
+        "nbformat": 4, "nbformat_minor": 0,
+        "metadata": {"colab": {"provenance": [], "gpuType": "L4"}, "accelerator": "GPU",
+                     "kernelspec": {"name": "python3", "display_name": "Python 3"},
+                     "language_info": {"name": "python"}},
+        "cells": [
+            {"cell_type": "markdown", "metadata": {}, "source": INTRO.splitlines(keepends=True)},
+            {"cell_type": "code", "metadata": {"cellView": "form"}, "execution_count": None, "outputs": [],
+             "source": CELL.splitlines(keepends=True)},
+        ],
+    }
+    out = Path(__file__).with_name("rka_sunum.ipynb")
+    out.write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print("wrote", out)
+
+
+if __name__ == "__main__":
+    main()
