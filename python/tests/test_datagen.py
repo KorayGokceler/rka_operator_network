@@ -367,24 +367,36 @@ def test_end_to_end_tiny_run_selection_and_resume(tmp_path, solver):
 # ---------------------------------------------------------------------------------------------
 def test_truba_dry_run_prints_sane_sbatch_commands():
     import os
-    env = dict(os.environ, PROFILE="large")
-    r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True, env=env)
+    base = {k: v for k, v in os.environ.items() if k not in ("PARTITION", "CORE_LIMIT", "GEN_PARTITIONS")}
+    # default `run`: a worker pool over the CPU partitions, each worker array sized by the core limit
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True,
+                       env=dict(base, PROFILE="large", CORE_LIMIT="224"))
+    assert r.returncode == 0, r.stderr
+    cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
+    assert [c.split(" -p ")[1].split()[0] for c in cmd] == ["orfoz", "hamsi", "barbun"]
+    for c, cores, par in zip(cmd, (56, 28, 20), (4, 8, 11)):
+        assert f"-c {cores} " in c and f"--array=0-59%{par}" in c and "POOL=1,PROCS_PER_TASK=4" in c
+        assert "--chdir=/arf/scratch/" in c and "gen_shard.sbatch" in c and "--mem=24G" in c and "-t 1-00:00:00" in c
+    assert "core limit 224 (set by hand)" in r.stdout
+    one = dict(base, PROFILE="large", CORE_LIMIT="160", PARTITION="barbun")   # the old single-partition array job
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True, env=one)
     assert r.returncode == 0, r.stderr
     cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
     assert len(cmd) == 1
     c = cmd[0]
     assert "--chdir=/arf/scratch/" in c and "-c 20" in c and "--array=0-59%8" in c and "-t 1-00:00:00" in c
-    assert "-p barbun" in c and "gen_shard.sbatch" in c and "--mem=24G" in c
+    assert "-p barbun" in c and "gen_shard.sbatch" in c and "--mem=24G" in c and "POOL" not in c
     # the concurrent-core guard of config.sh
     bad = subprocess.run(["bash", "-c", f"source {REPO}/cluster/truba/config.sh"], capture_output=True, text=True,
-                         env=dict(os.environ, MAX_PARALLEL="9", CPUS="20", TRUBA_DIR=str(REPO / "cluster/truba")))
+                         env=dict(base, MAX_PARALLEL="9", CPUS="20", CORE_LIMIT="160",
+                                  TRUBA_DIR=str(REPO / "cluster/truba")))
     assert bad.returncode != 0 and "160" in bad.stderr
     r = subprocess.run(["bash", str(REPO / "cluster/truba/submit_datagen.sh"), "pilot", "--dry-run"], capture_output=True,
-                       text=True)
+                       text=True, env=base)
     assert r.returncode == 0 and "--array=0-2%3" in r.stderr                # pilot of the large profile: 3 tasks
     # more tasks than MaxArraySize: chunks of indices with TASK_OFFSET, the next chunk after the previous one
     r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True,
-                       env=dict(os.environ, PROFILE="large", DESIGNS_PER_TASK="2", MAX_ARRAY="100"))
+                       env=dict(one, DESIGNS_PER_TASK="2", MAX_ARRAY="100"))
     assert r.returncode == 0, r.stderr
     cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
     assert len(cmd) == 2 and "--array=0-99%8" in cmd[0] and "--array=0-19%8" in cmd[1]
