@@ -16,9 +16,11 @@ INTRO = """# RKA arayüzü — tek hücre (sunum)
 3. Çözücüyü ve arayüzü derler — sonuçlar Drive'da `rka/.cache` altında saklanır, ikinci açılışta derleme yapılmaz.
 4. Arayüzü başlatır ve bağlantıyı yazar.
 
-Arayüz Drive'ınızın **tamamını** otomatik tarar: `.h5` shard dosyaları nerede olursa olsun **Veri seti** sayfasında
-tek tabloda listelenir ("Aç" ile doğrudan sonuçlara gidilir). Eğitilmiş modeller `MyDrive/rka/models` (ve Drive'daki
-`config.json` + `*.ckpt` içeren her klasör) altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
+Arayüz yalnızca Drive'daki **`MyDrive/rka`** klasörünü (alt klasörleriyle) tarar: shard dosyalarını
+`MyDrive/rka/shards` altına koyun; **Veri seti** sayfasında tek tabloda listelenirler ("Aç" ile doğrudan sonuçlara
+gidilir). Okunan dosyaların özeti `rka/.cache/dataset_catalog.json` içinde saklanır, sonraki açılışlarda yalnızca yeni
+dosyalar okunur. Eğitilmiş modeller `MyDrive/rka/models` (ve `rka` altında `config.json` + `*.ckpt` içeren her klasör)
+altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
 `MyDrive/rka/models` altına yazılır. GPU'lu bir çalışma zamanı (L4/A100/T4) seçerseniz model tahmini GPU'da yapılır.
 
 Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
@@ -26,7 +28,7 @@ Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yen
 
 CELL = r'''#@title ▶ RKA arayüzünü başlat { display-mode: "form" }
 BRANCH = "demo/sunum"  #@param {type:"string"}
-DRIVE_DATA = "/content/drive/MyDrive"  #@param {type:"string"}
+DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"
@@ -54,8 +56,10 @@ def step(msg):
 if IN_COLAB and not os.path.isdir("/content/drive/MyDrive"):
     from google.colab import drive
     drive.mount("/content/drive")
-DRIVE_OK = os.path.isdir(DRIVE_DATA)
-CACHE = os.path.join(DRIVE_DATA if DRIVE_OK else WORK, "rka", ".cache")
+DRIVE_OK = os.path.isdir("/content/drive/MyDrive") if IN_COLAB else os.path.isdir(DRIVE_DATA)
+if DRIVE_OK:
+    os.makedirs(os.path.join(DRIVE_DATA, "shards"), exist_ok=True)
+CACHE = os.path.join("/content/drive/MyDrive/rka" if (IN_COLAB and DRIVE_OK) else WORK, ".cache")
 os.makedirs(CACHE, exist_ok=True)
 if DRIVE_MODELS.strip():
     os.makedirs(DRIVE_MODELS.strip(), exist_ok=True)
@@ -139,10 +143,11 @@ except Exception:
     pass
 subprocess.run(f"fuser -k {PORT}/tcp", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 data_dirs = DRIVE_DATA if DRIVE_OK else ""
-model_dirs = ":".join(d for d in (DRIVE_MODELS.strip(), DRIVE_DATA if DRIVE_OK else "") if d)
+model_dirs = ":".join(dict.fromkeys(d for d in (DRIVE_MODELS.strip(), DRIVE_DATA if DRIVE_OK else "") if d))
 env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{ROOT}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
            RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"), RKA_FRONTEND_DIST=DIST,
-           RKA_DATASET_DIRS=data_dirs, RKA_MODEL_DIRS=model_dirs, RKA_SURROGATE_DEVICE=DEVICE)
+           RKA_DATASET_DIRS=data_dirs, RKA_MODEL_DIRS=model_dirs, RKA_SURROGATE_DEVICE=DEVICE,
+           RKA_CATALOG_CACHE=os.path.join(CACHE, "dataset_catalog.json"))
 LOG = os.path.join(WORK, "backend.log")
 BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
                             "--port", str(PORT)], cwd=ROOT, env=env, stdout=open(LOG, "w"),

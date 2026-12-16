@@ -8,17 +8,22 @@ thread, keeps
   description of its designs (``datasets.Shards.describe``), and
 * every trained surrogate run directory (config.json + *.ckpt) under the model roots,
 
-and persists the descriptions in ``<data_dir>/dataset_catalog.json`` keyed by (path, size, mtime), so a restarted
-backend (a new Colab session) re-opens only new or changed files. Other .h5 files (results of other tools) are
+and persists the descriptions in ``<data_dir>/dataset_catalog.json`` (or ``RKA_CATALOG_CACHE``; the Colab notebook
+puts it on Drive) keyed by (path, size, mtime), so a restarted backend (a new Colab session) re-opens only new or
+changed files. New files are opened in parallel worker processes (``RKA_SCAN_WORKERS``, default 8): on a Drive mount
+every HDF5 header read is a network round trip, and h5py serialises all HDF5 calls of one process, so threads would
+not overlap them. Other .h5 files (results of other tools) are
 remembered as "not a shard" and hidden. ``refresh()`` starts a new scan; requests read the latest snapshot.
 """
 from __future__ import annotations
 
 import json
 import logging
+import multiprocessing
 import os
 import threading
 import time
+from concurrent.futures import Future, ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -37,21 +42,22 @@ def _key(st: os.stat_result) -> list[float]:
 
 
 def _describe_file(path: str) -> Optional[list[dict[str, Any]]]:
-    """Design rows of a shard file, or None if the file is not a dataset shard."""
-    with h5py.File(path, "r") as f:
+    """Design rows of a shard file, or None if the file is not a dataset shard (the file is opened once)."""
+    with ds.Shards([path]) as sh:
+        f = sh.files[0]
         if f.attrs.get("format") not in ("rka-surrogate", b"rka-surrogate") or "designs" not in f:
             return None
-    with ds.Shards([path]) as sh:
         return sh.describe()
 
 
 class Catalog:
     def __init__(self, data_roots: Sequence[Path], model_roots: Sequence[Path], cache_file: Optional[Path],
-                 max_depth: int = 4, model_depth: int = 5):
+                 max_depth: int = 4, model_depth: int = 5, workers: int = 1):
         self.data_roots = [Path(r) for r in data_roots]
         self.model_roots = [Path(r) for r in model_roots]
         self.cache_file = cache_file
         self.max_depth, self.model_depth = int(max_depth), int(model_depth)
+        self.workers = max(1, int(workers))
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._again = False
@@ -136,45 +142,90 @@ class Catalog:
             dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
             yield dirpath, dirnames, filenames
 
+    def _pool(self) -> Optional[ProcessPoolExecutor]:
+        """Worker processes for opening new shard files (None = open them in this thread)."""
+        if self.workers <= 1:
+            return None
+        try:   # spawn: the backend runs threads, and a forked HDF5 library state is not safe to reuse
+            return ProcessPoolExecutor(self.workers, mp_context=multiprocessing.get_context("spawn"))
+        except (OSError, ValueError) as exc:
+            log.warning("tarama işçileri başlatılamadı, sırayla okunacak: %s", exc)
+            return None
+
     def _scan(self) -> None:
         t0 = time.time()
         self.progress = {"dirs": 0, "files": 0, "opened": 0}
         files, designs, errors, seen, n_other = [], {}, [], set(), 0
-        for r in self.data_roots:
-            for dirpath, _, filenames in self._walk(r, self.max_depth):
-                for fn in sorted(filenames):
-                    if not fn.endswith(".h5") or fn.startswith("."):
-                        continue
-                    p = Path(dirpath) / fn
-                    try:
-                        rp = str(p.resolve())
-                        if rp in seen:
+        pending: list[tuple[Future, str, Path, Path, os.stat_result, list[float]]] = []
+        pool = self._pool()
+
+        def publish() -> None:
+            self.files, self.designs = sorted(files, key=lambda x: -x["modified"]), dict(designs)
+
+        def add(rp: str, r: Path, p: Path, st: os.stat_result, c: dict[str, Any]) -> None:
+            nonlocal n_other
+            if not c["shard"]:
+                n_other += 1
+                return
+            designs[rp] = c["designs"]
+            files.append({"path": rp, "root": str(r), "name": str(p.relative_to(r)), "size_bytes": st.st_size,
+                          "modified": st.st_mtime, "n_designs": len(c["designs"])})
+            if len(files) % 10 == 0:          # publish progressively so the page fills while a large Drive is scanned
+                publish()
+
+        def opened(rp: str, r: Path, p: Path, st: os.stat_result, key: list[float], get) -> None:
+            try:
+                rows = get()
+            except Exception as exc:  # noqa: BLE001 - unreadable / truncated / still uploading
+                errors.append({"path": rp, "error": str(exc)[:300]})
+                return
+            c = self._cache[rp] = {"key": key, "shard": rows is not None, "designs": rows or []}
+            add(rp, r, p, st, c)
+            if self.progress["opened"] % 20 == 0:   # an interrupted Colab session keeps what it has read
+                self._save_cache()
+
+        def drain(block: bool) -> None:
+            keep = []
+            for item in pending:
+                if block or item[0].done():
+                    opened(*item[1:], item[0].result)
+                else:
+                    keep.append(item)
+            pending[:] = keep
+
+        try:
+            for r in self.data_roots:
+                for dirpath, _, filenames in self._walk(r, self.max_depth):
+                    for fn in sorted(filenames):
+                        if not fn.endswith(".h5") or fn.startswith("."):
                             continue
-                        seen.add(rp)
-                        st = p.stat()
-                    except OSError:
-                        continue
-                    self.progress["files"] += 1
-                    key = _key(st)
-                    c = self._cache.get(rp)
-                    if not c or c.get("key") != key:
+                        p = Path(dirpath) / fn
                         try:
-                            self.progress["opened"] += 1
-                            rows = _describe_file(rp)
-                            c = {"key": key, "shard": rows is not None, "designs": rows or []}
-                        except Exception as exc:  # noqa: BLE001 - unreadable / truncated / still uploading
-                            errors.append({"path": rp, "error": str(exc)[:300]})
+                            rp = str(p.resolve())
+                            if rp in seen:
+                                continue
+                            seen.add(rp)
+                            st = p.stat()
+                        except OSError:
                             continue
-                        self._cache[rp] = c
-                    if not c["shard"]:
-                        n_other += 1
-                        continue
-                    designs[rp] = c["designs"]
-                    files.append({"path": rp, "root": str(r), "name": str(p.relative_to(r)), "size_bytes": st.st_size,
-                                  "modified": st.st_mtime, "n_designs": len(c["designs"])})
-                    # publish progressively so the page fills while a large Drive is scanned
-                    if len(files) % 10 == 0:
-                        self.files, self.designs = sorted(files, key=lambda x: -x["modified"]), dict(designs)
+                        self.progress["files"] += 1
+                        key = _key(st)
+                        c = self._cache.get(rp)
+                        if c and c.get("key") == key:
+                            add(rp, r, p, st, c)
+                            continue
+                        self.progress["opened"] += 1
+                        if pool is None:
+                            opened(rp, r, p, st, key, lambda rp=rp: _describe_file(rp))
+                        else:
+                            pending.append((pool.submit(_describe_file, rp), rp, r, p, st, key))
+                    if pending:
+                        drain(False)
+            drain(True)
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+        publish()
         models, mseen = [], set()
         for r in self.model_roots:
             for dirpath, dirnames, filenames in self._walk(r, self.model_depth):
@@ -187,8 +238,6 @@ class Catalog:
                     dirnames[:] = [d for d in dirnames if d not in ("checkpoints",)]
         for rp in [k for k in self._cache if k not in seen]:      # forget deleted files
             self._cache.pop(rp, None)
-        self.files = sorted(files, key=lambda x: -x["modified"])
-        self.designs = designs
         self.models = sorted(models, key=lambda x: x["name"])
         self.errors, self.n_other = errors, n_other
         self.scanned_at, self.scan_seconds = time.time(), time.time() - t0
@@ -215,8 +264,9 @@ def get_catalog(settings) -> Catalog:
     with _CLOCK:
         c = _CATALOGS.get(key)
         if c is None:
-            c = _CATALOGS[key] = Catalog(settings.dataset_dirs, settings.model_dirs,
-                                         Path(settings.data_dir) / "dataset_catalog.json",
+            cache = os.environ.get("RKA_CATALOG_CACHE") or str(Path(settings.data_dir) / "dataset_catalog.json")
+            c = _CATALOGS[key] = Catalog(settings.dataset_dirs, settings.model_dirs, Path(cache),
                                          max_depth=int(os.environ.get("RKA_DATASET_SCAN_DEPTH", "4")),
-                                         model_depth=int(os.environ.get("RKA_MODEL_SCAN_DEPTH", "5")))
+                                         model_depth=int(os.environ.get("RKA_MODEL_SCAN_DEPTH", "5")),
+                                         workers=int(os.environ.get("RKA_SCAN_WORKERS", "8")))
         return c
