@@ -6,7 +6,7 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | file | purpose |
 |---|---|
 | `rka.def` | Apptainer recipe: `rka_solve` (Release, MLFMA, no `-march=native`) + `rka_py` + gmsh |
-| `config.sh` | ACCOUNT, PARTITION, CPUS / MEM / TIME per profile, MAX_PARALLEL (<= 160 cores), DATA_ROOT on `/arf/scratch`, `container_prefix` |
+| `config.sh` | ACCOUNT, PARTITION, CPUS / MEM / TIME per profile, CORE_LIMIT (read from SLURM, default 160) and MAX_PARALLEL (= CORE_LIMIT / CPUS), DATA_ROOT on `/arf/scratch`, `container_prefix` |
 | `setup_env.sh` | build + check the `.sif` on a `debug` node |
 | `submit_datagen.sh` | `prepare` / `run` / `pilot` / `select`: array job over the missing tasks (resumable) |
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |

@@ -213,7 +213,7 @@ MAX_GB=15 bash cluster/truba/collect.sh export         # + Drive/Colab için inc
 ```
 
 `PROFILE=pilot` ile aynı komutlar 18k MoM ailesini (330 tasarım) üretir. Her `config.sh` değişkeni ortamdan geçersiz kılınır
-(`CPUS=… MAX_PARALLEL=… MEM=… TIME=… DESIGNS_PER_TASK=…`); `MAX_PARALLEL × CPUS > 160` ise `config.sh` hata verir.
+(`CPUS=… MAX_PARALLEL=… MEM=… TIME=… DESIGNS_PER_TASK=…`); `MAX_PARALLEL` verilmezse `CORE_LIMIT / CPUS` olur; `CORE_LIMIT` SLURM'dan okunur (`sacctmgr`: ilişki GrpTRES ya da QOS MaxTRESPU `cpu=`), bulunamazsa 160; `CORE_LIMIT=320` gibi elle de verilebilir. `MAX_PARALLEL × CPUS > CORE_LIMIT` ise `config.sh` hata verir.
 
 **Pilot (large profilinin) planı.** Amaç: tam üretimden önce 3 tasarım × 1 frekans × 362 uyarım ile
 (i) uçak için GMRES yineleme sayısını (bütçedeki varsayım: küre yinelemesinin **3.5×'ı**, makul aralık 2–5×), (ii) uyarım başına
@@ -321,7 +321,7 @@ ve referansla Austin hatasını** yazdırır ve `baseline.png` / `baseline.json`
 | belirti | neden / çözüm |
 |---|---|
 | `Lutfen islerinizi /arf/scratch/ dizini altinda calistiriniz` | işler yalnız scratch'ten; betikler `--chdir=$JOB_CWD` ekler (config.sh). Elle `sbatch` çağırırken de ekleyin. |
-| `AssocGrpCpuLimit` (iş bekliyor) | eşzamanlı 160 çekirdek aşıldı; `MAX_PARALLEL × CPUS ≤ 160` (config.sh denetler). `AssocGrpCPUMinutesLimit`: çekirdek-saat kotası bitti → `trubadestek@tubitak.gov.tr`. |
+| `AssocGrpCpuLimit` (iş bekliyor) | eşzamanlı çekirdek sınırı aşıldı; `MAX_PARALLEL × CPUS ≤ CORE_LIMIT` (config.sh denetler; sınırı `sacctmgr show assoc user=$USER format=GrpTRES` gösterir). `AssocGrpCPUMinutesLimit`: çekirdek-saat kotası bitti → `trubadestek@tubitak.gov.tr`. |
 | orfoz'da iş reddedildi / bekliyor | orfoz en az 56 çekirdek ister (56'nın katları); küçük görev için `barbun` (≥ 20) / `hamsi` (≥ 28). |
 | imaj kurulumunda `libGL.so.1` / `libquadmath.so.0` yok | `rka.def` bunları kurar; yeni bir "not found" çıkarsa `%post` sonundaki eksik-kütüphane listesine bakın ve apt satırına ekleyin. |
 | `apptainer: bind source path … does not exist` | bağlanan klasörler önceden olmalı: `container_prefix` `DATA_ROOT` ve `CACHE_DIR`'i oluşturur; `EXTRA_BIND` için sen. |

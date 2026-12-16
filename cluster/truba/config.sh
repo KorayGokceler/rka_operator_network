@@ -29,15 +29,30 @@ if [ -z "${TAG:-}" ]; then             # one TAG = one consistent dataset; chang
 fi
 
 # ── SLURM (check the current limits: `sinfo`, `lssrv`; TRUBA docs "Kuyruk Bilgisi") ──
-# Concurrent-core limit of a standard user: 160.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per
-# core: 8 tasks x 20 cores = exactly 160.  (orfoz needs >= 56 cores per job: 2 tasks = 112 of the 160 cores.)
+# Concurrent-core limit (CORE_LIMIT): read from SLURM (association GrpTRES cpu=, else the QOS MaxTRESPerUser cpu=),
+# 160 (standard TRUBA user) if neither says; set CORE_LIMIT=... to override.  MAX_PARALLEL defaults to
+# CORE_LIMIT / CPUS.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per core.  (orfoz needs >= 56
+# cores per job, hamsi multiples of 28.)
 case "$PROFILE" in
-  pilot) _P=barbun; _C=20; _M=8;  _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
-  *)     _P=barbun; _C=20; _M=8;  _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
+  pilot) _P=barbun; _C=20; _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
+  *)     _P=barbun; _C=20; _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
 esac
+detect_core_limit() {   # prints the concurrent-core limit SLURM reports for $USER (empty: none found)
+  command -v sacctmgr > /dev/null 2>&1 || return 0
+  local v q
+  v=$(timeout 15 sacctmgr -nP show assoc user="$USER" format=GrpTRES 2> /dev/null | grep -o 'cpu=[0-9]*' | head -1)
+  if [ -z "$v" ]; then
+    q=$(timeout 15 sacctmgr -nP show assoc user="$USER" format=QOS 2> /dev/null | head -1 | cut -d, -f1)
+    [ -n "$q" ] && v=$(timeout 15 sacctmgr -nP show qos "$q" format=MaxTRESPU 2> /dev/null | grep -o 'cpu=[0-9]*' | head -1)
+  fi
+  echo "${v#cpu=}"
+}
 PARTITION=${PARTITION:-$_P}
 CPUS=${CPUS:-$_C}                      # cores per task = OpenMP threads of rka_solve (OMP_NUM_THREADS = CPUS)
-MAX_PARALLEL=${MAX_PARALLEL:-$_M}      # array tasks at the same time; MAX_PARALLEL x CPUS must be <= 160
+if [ -z "${CORE_LIMIT:-}" ] && [ -z "${SLURM_JOB_ID:-}" ]; then CORE_LIMIT=$(detect_core_limit); fi
+CORE_LIMIT=${CORE_LIMIT:-160}
+export CORE_LIMIT                      # jobs inherit it (--export=ALL) instead of asking sacctmgr again
+MAX_PARALLEL=${MAX_PARALLEL:-$(( CORE_LIMIT / CPUS > 0 ? CORE_LIMIT / CPUS : 1 ))}   # array tasks at the same time
 MEM=${MEM:-$_MEM}                      # --mem per task (large needs more than pilot per design; see docs budget table)
 TIME=${TIME:-$_T}                      # wall time per task; the job is resumable at frequency level (re-submit)
 DESIGNS_PER_TASK=${DESIGNS_PER_TASK:-$_DPT}
@@ -45,9 +60,8 @@ PROCS_PER_TASK=${PROCS_PER_TASK:-1}    # >1: several datagen processes per task,
                                        # thread scaling of MLFMA is poor beyond ~10 threads; measure in the pilot)
 TIME_MARGIN_MIN=${TIME_MARGIN_MIN:-20}  # the run stops starting solver runs this long before the wall time ends
 ACCOUNT=${ACCOUNT:-}                   # -A <account> if your project needs one (empty: none)
-CORE_LIMIT=${CORE_LIMIT:-160}
-if [ $(( MAX_PARALLEL * CPUS )) -gt "$CORE_LIMIT" ]; then
-  echo "config.sh: MAX_PARALLEL x CPUS = $(( MAX_PARALLEL * CPUS )) exceeds the concurrent core limit $CORE_LIMIT (AssocGrpCpuLimit)" >&2
+if [ -z "${SLURM_JOB_ID:-}" ] && [ $(( MAX_PARALLEL * CPUS )) -gt "$CORE_LIMIT" ]; then
+  echo "config.sh: MAX_PARALLEL x CPUS = $(( MAX_PARALLEL * CPUS )) exceeds the concurrent core limit $CORE_LIMIT (AssocGrpCpuLimit; CORE_LIMIT=... to override)" >&2
   return 2 2>/dev/null || exit 2
 fi
 
