@@ -309,10 +309,10 @@ class RcsDataset(torch.utils.data.Dataset):
     # ------------------------------------------------------------------ per-design cache
     def _topology(self, d: int):
         des = self.designs[d]
-        if des["path"] in self._topo:
-            return self._topo[des["path"]]
         f = self._file(des["path"])
         g = f["designs"][des["id"]]
+        if "triangles" not in g and des["path"] in self._topo:     # the file's shared topology (else the design's own)
+            return self._topo[des["path"]]
         return (np.asarray(g["triangles"], dtype=np.int32), {k: np.asarray(g[f"rwg/{k}"], dtype=np.int32) for k in RWG_KEYS})
 
     def _file(self, path: str) -> h5py.File:

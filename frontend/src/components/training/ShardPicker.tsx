@@ -108,6 +108,11 @@ export function ShardPicker(props: {
                     {f.frequencies_hz.length > 0 && ` · ${t.nFreqs(f.frequencies_hz.length)}`}
                     {` · ${formatBytes(f.size_bytes)}`}
                   </span>
+                  {f.pack && (
+                    <span className="badge done" title={t.packTitle(f.pack.features.join(', '))}>
+                      {t.packed(f.pack.features.map((k) => k.split('_')[0]).join(' · '))}
+                    </span>
+                  )}
                   {f.on_drive && <span className="badge cancelled">{t.onDrive}</span>}
                 </label>
               ))}

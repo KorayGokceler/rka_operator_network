@@ -483,6 +483,9 @@ export const tr = {
     selection: (f: number, d: number) => `${f} dosya · ${d} tasarım`,
     splits: 'Bölümler',
     onDrive: 'Drive',
+    packed: (k: string) => (k ? `paket · hazır: ${k}` : 'paket'),
+    packTitle: (k: string) =>
+      `Paketlenmiş veri seti: öznitelikler kümede hesaplandı (${k || 'yok'}). Aynı token ayarıyla eğitimde yeniden hesaplanmaz.`,
     staging: (copy: string, free: string) => `Drive'dan yerel diske kopyalanacak: ${copy} (boş: ${free}). Eğitim yerel kopyadan okur.`,
     stagingUpToDate: 'Yerel kopyalar güncel: Drive’dan kopyalama gerekmiyor.',
     preset: 'Hazır ayar',

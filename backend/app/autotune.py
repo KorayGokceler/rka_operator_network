@@ -207,7 +207,7 @@ def dataset_facts(rows_by_file: dict[str, list[dict[str, Any]]]) -> dict[str, An
             splits[str(r.get("split"))] = splits.get(str(r.get("split")), 0) + 1
             if r.get("n_unknowns"):
                 ns.append(int(r["n_unknowns"]))
-            fq = r.get("frequencies_hz") or []
+            fq = r.get("grid_frequencies_hz") or r.get("frequencies_hz") or []     # nominal grid (jittered designs)
             if len(fq) > len(freqs):
                 freqs = [float(x) for x in fq]
             if r.get("n_current_excitations") is not None:

@@ -14,6 +14,7 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
 | `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`) |
 | `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
+| `submit_pack.sh`, `pack.sbatch` | one packed dataset file (all shards + precomputed features) for the UI, see below |
 | `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
 
 ## Second round: `large2` (rotated current angles, jittered frequencies)
@@ -38,6 +39,24 @@ PROFILE=large2 bash cluster/truba/status.sh
 The shards go to `/arf/scratch/$USER/rka_surrogate/large2_v1/shards` (own TAG). The code change is backward
 compatible: large_v1 runs keep their run keys and stored-current set. The surrogate loader reads both kinds; put the
 large_v1 and large2_v1 shards (or one packed file, below) in the same dataset.
+
+## One dataset file for the UI (`submit_pack.sh`)
+
+`rka_surrogate.tools.pack_dataset` copies every design of the given shards into ONE `rka-surrogate` file and adds the
+static per-design features (tokens, token features, kNN graph, RWG interpolation) for the token budgets in
+`PACK_TOKENS` (default `4096,8192`, the GPU presets). Training with the same token settings reads them instead of
+computing them (~5 s per design at T=4096 otherwise); other settings compute as before. Broken / non-shard files
+are skipped and listed; per-design frequencies and current offsets (large2) are kept. Size: shards + ~2 %.
+
+```bash
+bash cluster/truba/submit_pack.sh                                        # large_v1 -> $DATA_ROOT/packs/large_v1.h5
+SHARDS="/arf/scratch/$USER/rka_surrogate/large_v1/shards/*.h5 /arf/scratch/$USER/rka_surrogate/large2_v1/shards/*.h5" \
+  PACK_NAME=large_all bash cluster/truba/submit_pack.sh                  # both rounds in one file
+tail -f /arf/scratch/$USER/rka_surrogate/packs/logs/rka_pack_*.out
+```
+
+Needs the training image (`setup_train_env.sh`, `$TRAIN_CONTAINER`). Download the `.h5` and upload it to
+`MyDrive/rka/` (one file; the UI lists it with a "paket · hazır: T4096 · T8192" badge in the training data picker).
 
 ## Sunum modeli (presentation model from the ~200 large shards)
 

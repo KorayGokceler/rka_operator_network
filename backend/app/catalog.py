@@ -41,13 +41,24 @@ def _key(st: os.stat_result) -> list[float]:
     return [int(st.st_size), round(float(st.st_mtime), 3)]
 
 
-def _describe_file(path: str) -> Optional[list[dict[str, Any]]]:
-    """Design rows of a shard file, or None if the file is not a dataset shard (the file is opened once)."""
+def _describe_file(path: str) -> Optional[dict[str, Any]]:
+    """{designs: rows, pack: info | None} of a shard file, or None if it is not a dataset shard (opened once).
+
+    pack: a packed dataset (rka_surrogate.tools.pack_dataset): {features: [keys], sources: n, created}."""
     with ds.Shards([path]) as sh:
         f = sh.files[0]
         if f.attrs.get("format") not in ("rka-surrogate", b"rka-surrogate") or "designs" not in f:
             return None
-        return sh.describe()
+        pack = None
+        if "pack_format_version" in f.attrs:
+            def js(k, default):
+                try:
+                    return json.loads(ds._s(f.attrs.get(k, "")) or "null") or default
+                except ValueError:
+                    return default
+            pack = {"features": sorted(js("pack_features", {})), "sources": len(js("pack_sources", [])),
+                    "created": ds._s(f.attrs.get("pack_created", ""))}
+        return {"designs": sh.describe(), "pack": pack}
 
 
 class Catalog:
@@ -169,7 +180,7 @@ class Catalog:
                 return
             designs[rp] = c["designs"]
             files.append({"path": rp, "root": str(r), "name": str(p.relative_to(r)), "size_bytes": st.st_size,
-                          "modified": st.st_mtime, "n_designs": len(c["designs"])})
+                          "modified": st.st_mtime, "n_designs": len(c["designs"]), "pack": c.get("pack")})
             if len(files) % 10 == 0:          # publish progressively so the page fills while a large Drive is scanned
                 publish()
 
@@ -179,7 +190,8 @@ class Catalog:
             except Exception as exc:  # noqa: BLE001 - unreadable / truncated / still uploading
                 errors.append({"path": rp, "error": str(exc)[:300]})
                 return
-            c = self._cache[rp] = {"key": key, "shard": rows is not None, "designs": rows or []}
+            c = self._cache[rp] = {"key": key, "shard": rows is not None, "designs": (rows or {}).get("designs", []),
+                                   "pack": (rows or {}).get("pack")}
             add(rp, r, p, st, c)
             if self.progress["opened"] % 20 == 0:   # an interrupted Colab session keeps what it has read
                 self._save_cache()

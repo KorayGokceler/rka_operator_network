@@ -97,6 +97,8 @@ export interface TrainingFile {
   frequencies_hz: number[];
   n_current_excitations: number | null;
   on_drive: boolean;
+  /** packed dataset (rka_surrogate.tools.pack_dataset): precomputed feature sets */
+  pack?: { features: string[]; sources: number; created: string } | null;
 }
 
 export interface TrainingOptions {

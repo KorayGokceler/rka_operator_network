@@ -415,6 +415,8 @@ export interface DatasetDesign {
   solver_method: string;
   params: Record<string, number>;
   frequencies_hz: number[];
+  /** nominal frequency grid of the file (a design may be solved at its own, jittered frequencies) */
+  grid_frequencies_hz?: number[];
   n_excitations: number;
   n_current_excitations: number;
   imported: DatasetImported[];

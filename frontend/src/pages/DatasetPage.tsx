@@ -15,10 +15,17 @@ const t = tr.dataset;
 const MAX_ROWS = 500;
 const CTRL = { flex: "1 1 220px", maxWidth: 380, width: "auto" } as const;
 
-/** Indices of `hz` (the selected frequencies) in a design's own frequency list; [] if none match. */
+/** Frequencies of a design on the file's nominal grid (jittered designs: index j = j-th band of the grid). */
+function gridFreqs(r: CatalogDesign): number[] {
+  return r.grid_frequencies_hz && r.grid_frequencies_hz.length === r.frequencies_hz.length
+    ? r.grid_frequencies_hz
+    : r.frequencies_hz;
+}
+
+/** Indices of `hz` (the selected grid frequencies) in a design's frequency list; [] if none match. */
 function freqIndices(r: CatalogDesign, hz: number[]): number[] {
   const out: number[] = [];
-  r.frequencies_hz.forEach((f, i) => {
+  gridFreqs(r).forEach((f, i) => {
     if (hz.some((h) => Math.abs(h - f) <= 1e-6 * Math.max(h, f))) out.push(i);
   });
   return out;
@@ -74,7 +81,7 @@ export default function DatasetPage() {
   // frequency chips: union of the frequencies of the filtered designs (shards of different profiles may differ)
   const freqs = useMemo(
     () =>
-      Array.from(new Set(filtered.flatMap((r) => r.frequencies_hz))).sort(
+      Array.from(new Set(filtered.flatMap((r) => gridFreqs(r)))).sort(
         (a, b) => a - b,
       ),
     [filtered],

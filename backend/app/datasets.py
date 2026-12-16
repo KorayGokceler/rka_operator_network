@@ -157,7 +157,9 @@ class Shards:
                 "n_unknowns": int(g.attrs.get("n_unknowns", 0)),
                 "solver_method": _s(g.attrs.get("solver_method", "")),
                 "params": {n: float(x) for n, x in zip(names, np.asarray(g.attrs.get("params", [])))},
-                "frequencies_hz": [float(x) for x in np.asarray(at["frequencies_hz"])],
+                "frequencies_hz": [float(x) for x in np.asarray(g.attrs["frequencies_hz"] if "frequencies_hz" in g.attrs
+                                                                 else at["frequencies_hz"])],
+                "grid_frequencies_hz": [float(x) for x in np.asarray(at["frequencies_hz"])],   # the file's nominal grid
                 "n_excitations": int(np.asarray(at["phi_deg"]).size * len(at["polarizations"])),
                 "n_current_excitations": nc,
             })
