@@ -314,3 +314,76 @@ ve hata yapay olarak 3,5–5 dB çıkar (`rka_py.datagen.baseline.load_austin` a
 
 Yeniden üretmek: `python -m rka_py.datagen.baseline --freq-ghz 2.58 --out baseline_2p58 --threads 4` (yaklaşık
 birkaç dakika, 4 çekirdek). 5,12 / 7 / 10,25 GHz aynı komutla, daha uzun sürer.
+
+### Ek 2: 5,12 GHz karşılaştırması, bilinmeyen sayısı ve yakınsama hatası
+
+**Bilinmeyenler nasıl oluşuyor?** Her bilinmeyen, iki üçgenin ortak kenarına oturan bir RWG akım fonksiyonudur.
+Kapalı yüzeyde N = 1,5 × üçgen sayısı. Ağı Gmsh, Austin'in CAD modelinden (`prime_s0.0155_healed.brep`) üretiyor.
+Verdiğimiz hedef yalnızca **en uzun kenar** sınırıdır. Gmsh eğri ve keskin bölgelere (burun, kanat kenarları,
+kanal girişi) çok daha küçük üçgenler koyar. Bu yüzden ortalama kenar hedefin 2–5 katı küçüktür ve hedefi küçültmek
+N'i yavaş büyütür (hedef 4 kat küçülünce N yaklaşık 3,6 kat artar).
+
+**Austin referansı nasıl çözülmüş?** Referans, UT Austin'in ARCHIE-AIM çözücüsüyle hesaplanmış. Bu, FFT ile
+hızlandırılmış bir yüzey integral denklemi çözücüsü, yani yöntem olarak bizimkine benzer. Tanım PDF'i ağ ve tolerans
+bilgisi vermiyor. Bir kaynağa göre Austin'in bu uçak için yayımladığı en ince "BC" ağı 80 214 üçgendir
+(yaklaşık 120 bin bilinmeyen). Bu bilgi doğrulanmadı; ilgili siteler bu ortamdan erişilemedi.
+
+**Yakınsama çalışması** (θ = 90°, φ 0–180° 1° adım, CFIE α = 0,5, 4 çekirdek). Hata, Austin ölçütüyle dB
+cinsinden verilmiştir. Ortalama kenar λ cinsindendir.
+
+| f (GHz) | Hedef kenar (mm) | N | Ort. kenar | Çözücü | Süre | Ort. iter. | VV–ref | VV–ölç | HH–ref | HH–ölç |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2,58 | 11,62 | 10 608 | λ/43 | LU | 0,6 dk | – | 0,51 | 0,86 | 0,63 | 0,77 |
+| 2,58 | 7,75 | 14 223 | λ/48 | LU | 1,2 dk | – | 0,24 | 0,64 | 0,36 | 0,56 |
+| 2,58 | 5,86 | 18 402 | λ/52 | LU | 2,0 dk | – | 0,18 | 0,58 | 0,29 | 0,47 |
+| 2,58 | 3,90 | 27 585 | λ/59 | MLFMA üretim | 107 dk | 77 | 0,19 | 0,53 | 0,22 | 0,42 |
+| 5,12 | 5,86 | 18 402 | λ/26 | LU | 2,1 dk | – | 0,44 | 1,00 | 0,90 | 1,18 |
+| 5,12 | 5,86 | 18 402 | λ/26 | MLFMA üretim | 24 dk | 73 | 0,44 | 1,00 | 0,90 | 1,19 |
+| 5,12 | 5,86 | 18 402 | λ/26 | MLFMA sıkı | 89 dk | 201 | 0,44 | 1,00 | 0,89 | 1,18 |
+| 5,12 | 3,90 | 27 585 | λ/30 | MLFMA üretim | 25 dk | 45 | 0,21 | 0,93 | 0,55 | 0,95 |
+| 5,12 | 2,93 | 38 439 | λ/33 | MLFMA üretim | 69 dk | 75 | **0,16** | 0,95 | **0,41** | 0,86 |
+
+Çözücü ayarları:
+- **Üretim:** veri üretimindeki ayar; GMRES tol 1e-3, 3 basamak, tek duyarlıklı yakın alan.
+- **Sıkı:** tol 1e-5, 5 basamak, çift duyarlıklı yakın alan.
+
+![Austin hatası vs N](img/austin_yakinsama.png)
+
+![5,12 GHz karşılaştırma](img/austin_5p12_karsilastirma.png)
+
+**Bulgular**
+
+1. **Ağ hatası baskın.** Ağ inceldikçe Austin referansıyla fark iki frekansta da düşüyor:
+   - 2,58 GHz VV: 0,51 → 0,18 dB.
+   - 5,12 GHz HH: 0,90 → 0,41 dB.
+
+   En ince ağlarda fark VV için 0,16–0,19 dB, HH için 0,22–0,41 dB. Kalan farkın büyük kısmı iki çözücünün
+   yöntem ve ağ farkından gelir.
+2. **İterasyon hatası ihmal edilebilir.** 5,12 GHz'de aynı ağ üzerinde:
+   - LU ile sıkı MLFMA arasındaki σ farkı ortalama 0,002–0,003 dB (en çok 0,05 dB).
+   - Üretim ayarı ile sıkı ayar arasındaki fark ortalama 0,01 dB. En büyük fark 0,5 dB'dir ve yalnızca derin
+     sıfırlarda görülür.
+
+   Austin hatası üç ayarda da aynı. (Not: σ'da ihmal edilebilen bu iterasyon hatası, katsayılarda yaklaşık
+   %7 göreli fark yaratıyor; bkz. Bölüm 4.)
+3. **Ölçüme olan fark** 2,58 GHz'de 0,4–0,5 dB'ye, 5,12 GHz'de 0,9 dB civarına iniyor ve ağla birlikte
+   daha fazla düşmüyor. Bu farkın kaynağı ölçüm belirsizliği ve model toleranslarıdır.
+4. **Çok ince ağda düşük frekans sorunu.** 2,58 GHz'de 38 bin bilinmeyenli ağda (ortalama kenar ≈ λ/66) GMRES,
+   400 iterasyonda 1e-3 hedefine inemedi (kalan hata yaklaşık 3e-3; açı başına 150 s). Bu, integral denklemin
+   aşırı sık ağda kötü koşullanmasıdır. Bu çözüm durduruldu ve tabloda yer almıyor.
+5. **Eğitim verisi için sonuç.** Eğitim ağı (2 mm hedef, ortalama kenar 1,4 mm) 10–15 GHz'de ortalama
+   λ/21–λ/14'e karşılık gelir. Bu, burada ölçtüğümüz en kaba 5,12 GHz ağından (λ/26, HH 0,9 dB) daha kabadır.
+   Bu yüzden eğitim etiketlerinin yakınsamış bir çözümden HH için ≳ 1 dB sapması olası. Bu, vekil modelin
+   σ hatası için bir alt sınırdır. Kesin değer için aynı yakınsama çalışmasının 10,25 GHz'de de yapılması gerekir.
+
+Yeniden üretmek:
+- Ağ çalışması: `scripts/austin_study.py <çıktı> <austin_ref_dizini> <önbellek> [koşu adları]`.
+  `RKA_SOLVER_PATH` tanımlı olmalı.
+- Tablo ve grafikler: `scripts/austin_analyze.py <kök>`.
+- Sayısal sonuçlar: `results/austin_study.json`.
+
+Kaynaklar:
+- [UT Austin PRIME benchmark sayfası](https://lucernhammer.tripointindustries.com/benchmark_data/AustinCEMBenchmarks/aircraft/aircraft.html)
+- [Kelley doktora tezi](https://repositories.lib.utexas.edu/server/api/core/bitstreams/c4bd3acd-f78d-4dc7-aac2-6bf3dda3813d/content)
+- [Altair Feko doğrulama raporu](https://altair.de/docs/default-source/resource-library/altair_feko_rcs_validation_whitepaper_sept2023.pdf?sfvrsn=37480676_2)
+- [ISAE 2023 test durumu](https://websites.isae-supaero.fr/IMG/pdf/ws_isae2023_testcase3-2.pdf)
