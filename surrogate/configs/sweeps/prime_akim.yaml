@@ -25,6 +25,7 @@ common:
   train.check_val_every_n_epoch: 2
   train.progress_bar: false
   data.max_coef_exc: 8             # 8 of the 19 stored-coefficient excitations per item in the coefficient loss
+  data.val_fraction: 0.1           # TRUBA large_v1 has no val split: ~10 % of the train designs (hash of the id) -> val
   data.n_exc_per_item: 32
   loss.coef: 3.0                   # current-oriented (trainfast study: coef 3 + 8 coef exc: 39 % vs 55 % at 1.5k steps)
   model.freq_terms: 3              # smoother frequency embedding (less degradation between the training frequencies)

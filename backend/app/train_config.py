@@ -41,6 +41,8 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "data.train_freq_indices": {"type": "list", "nullable": True, "default": None,
                                 "help": "frequency indices used for TRAINING only (null = all); val / test keep data.freq_indices"},
     "data.freq_indices": {"type": "list", "nullable": True, "default": None, "help": "frequency indices of the shards used (null = all)"},
+    "data.val_fraction": {"type": "float", "default": 0.0,
+                          "help": "fraction of the train designs moved to val (hash of the design id; 0 = shard splits only)"},
     "data.design_ids": {"type": "list", "nullable": True, "default": None, "help": "only these design ids (null = all)"},
     "data.preload": {"type": "bool", "default": True, "help": "compute the per-design features before training starts"},
     "data.pin_memory": {"type": "bool", "default": False, "help": "DataLoader pin_memory (GPU: asynchronous host -> device copies)"},
@@ -78,6 +80,7 @@ FALLBACK_HELP = {
     "seed": "rastgelelik tohumu (ağırlık başlatma, örnekleme)",
     "data.batch_size": "adım başına (tasarım, frekans) öğesi sayısı", "data.label_seed": "kısmi etiket seçiminin tohumu",
     "data.train_splits": "eğitimde kullanılan bölümler", "data.val_splits": "doğrulama bölümleri",
+    "data.val_fraction": "doğrulamaya ayrılan eğitim tasarımı oranı (shard'larda val yoksa)",
     "data.test_splits": "test bölümleri (yalnız son değerlendirme)",
     "model.dim": "gövde genişliği (token gömme boyutu)", "model.n_heads": "dikkat başı sayısı (dim'i tam bölmeli)",
     "model.rff_dim": "rastgele Fourier öznitelik boyutu", "model.head_dim": "uyarım başlığının gizli genişliği",
@@ -101,7 +104,7 @@ RANGES: dict[str, tuple[Optional[float], Optional[float]]] = {
     "seed": (0, None),
     "data.batch_size": (1, 1024), "data.n_exc_per_item": (1, 100000), "data.max_coef_exc": (0, 100000),
     "data.token_budget": (8, None), "data.num_workers": (0, 64), "data.prefetch_factor": (1, 64), "data.knn": (1, 64),
-    "data.interp_k": (1, 64), "data.label_fraction": (1e-6, 1.0), "data.label_block": (1, None), "data.sharp_deg": (0, 180),
+    "data.interp_k": (1, 64), "data.label_fraction": (1e-6, 1.0), "data.val_fraction": (0.0, 0.9), "data.label_block": (1, None), "data.sharp_deg": (0, 180),
     "model.dim": (8, 4096), "model.n_blocks": (1, 64), "model.n_heads": (1, 64), "model.dropout": (0.0, 0.95),
     "model.rff_dim": (1, 4096), "model.head_dim": (4, 8192), "model.head_layers": (1, 16), "model.cond_dim": (1, 4096),
     "model.freq_terms": (1, 32), "model.exc_chunk": (1, 4096), "model.rule_points": (1, 64), "model.n_slices": (1, 4096),
@@ -295,6 +298,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
         "train.val_coef": True, "train.monitor": "val/coef_rel", "train.progress_bar": False, "train.max_epochs": 100000,
         "train.accelerator": "gpu" if gpu else "cpu", "train.precision": "auto" if gpu else "32-true",
         "data.num_workers": 2 if gpu else 0, "data.pin_memory": gpu,
+        "data.val_fraction": 0.1,     # TRUBA shards have no val split: hold out ~10 % of the train designs
     }
     if gpu:
         common.update({"data.prefetch_factor": 4, "data.anchors": "auto", "train.matmul_precision": "high"})
@@ -309,6 +313,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
         base = Path(str(sw.get("base") or "../base.yaml")).name
         o = dict(sw.get("common") or {})
         o.update(sw["variants"][v] or {})
+        o.setdefault("data.val_fraction", 0.1)
         o.update({"train.precision": "auto" if gpu else "32-true", "train.accelerator": "gpu" if gpu else "cpu",
                   "train.progress_bar": False})
         if not gpu:

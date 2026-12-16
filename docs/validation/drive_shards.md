@@ -387,3 +387,23 @@ Kaynaklar:
 - [Kelley doktora tezi](https://repositories.lib.utexas.edu/server/api/core/bitstreams/c4bd3acd-f78d-4dc7-aac2-6bf3dda3813d/content)
 - [Altair Feko doğrulama raporu](https://altair.de/docs/default-source/resource-library/altair_feko_rcs_validation_whitepaper_sept2023.pdf?sfvrsn=37480676_2)
 - [ISAE 2023 test durumu](https://websites.isae-supaero.fr/IMG/pdf/ws_isae2023_testcase3-2.pdf)
+
+### Ek 3: large_v1 shard kontrolü (task 30, d000120–d000123) ve doğrulama bölümü
+
+TRUBA'dan gelen dört dosya (`shard_00030_p0..p3.h5`, her biri 93,5 MB, birer tasarım) tek tek okundu:
+
+| Kontrol | Sonuç |
+|---|---|
+| Biçim | `rka-surrogate` v1, profil `large`, ortak topoloji (N = 66 474 RWG, 44 316 üçgen) |
+| Frekans / uyarım | 9 frekans (10–15 GHz, 0,625 GHz adım) × 181 φ (0–180°, 1°) × 2 pol = 362 uyarım; `label_mask` 3258/3258 dolu |
+| σ ve F | hepsi sonlu; σ = 4π\|F\|² (bağıl fark < 1,1e-7); eş-pol σ −77 … −14 dBsm |
+| Çözücü | GMRES iterasyon 26–71 (400 sınırına hiç ulaşılmadı), en büyük bağıl artık 1,0e-3; frekans başına 700–1000 s |
+| Akım katsayıları | 9 × 19 uyarım (φ = 0, 10, …, 180°; θ/φ pol dönüşümlü), sonlu, sıfır satır yok |
+| Katsayı → uzak alan | depolanan akımlardan hesaplanan F, kayıtlı F ile aynı (bağıl hata < 5e-6, en fazla 0,0001 dB) |
+| Eğitim yükleyicisi | `RcsDataset` 4 tasarım × 9 frekans = 36 öğe; öğe başına 32 uyarım, 8 akım uyarımı; değerlendirmede 362 uyarım |
+
+`large_v1` manifestinde yalnızca train / test / ood bölümleri var; val bölümü yok. Bu yüzden eğitim doğrulamasız
+çalışıyor ve `val/coef_rel` izlenemiyordu. `data.val_fraction` eklendi: train tasarımlarından, kimliğin
+SHA-1 özetine göre sabit bir oran val'e ayrılır. Ayrım her çalıştırmada ve her süreçte aynıdır. Arayüz hazır
+ayarlarında ve `sweeps/prime_akim.yaml` dosyasında oran 0,1'dir. Şu anki 142 tasarımın 15'i val'e, 127'si train'e
+düşer. 200 train tasarımının tamamı gelince oran 20 val / 180 train olur.

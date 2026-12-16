@@ -34,6 +34,8 @@ DEFAULT_DATA = dict(
     anchors=None,            # int: precompute the model's farthest-point anchors (+ Voronoi masses) once per design and
                              # ship them in the batch (model.backbone=anchor with model.n_anchors == this; GPU speed)
     pin_memory=False,        # DataLoader pin_memory (GPU: asynchronous host -> device copies)
+    val_fraction=0.0,        # move this fraction of the "train" designs to "val" (deterministic hash of the design id);
+                             # for shards generated without a val split (TRUBA large_v1: train / test / ood only)
 )
 
 
@@ -43,6 +45,15 @@ def _str(x):
 
 def _strs(a):
     return [_str(x) for x in np.asarray(a).ravel()]
+
+
+def design_split(design_id: str, split: str, val_fraction: float = 0.0) -> str:
+    """Split of a design: a "train" design whose hash(id) < val_fraction becomes "val" (same for every run / process)."""
+    if split == "train" and val_fraction and float(val_fraction) > 0:
+        h = int(hashlib.sha1(design_id.encode()).hexdigest()[:8], 16) / 2.0 ** 32
+        if h < float(val_fraction):
+            return "val"
+    return split
 
 
 def expand_shards(spec) -> list[str]:
@@ -213,7 +224,8 @@ class RcsDataset(torch.utils.data.Dataset):
             for did, g in f["designs"].items():
                 if _str(g.attrs.get("status", "ok")) != "ok" or ("vertices" not in g) or ("sigma_m2" not in g and not self.allow_unlabeled):
                     continue
-                if _str(g.attrs.get("split", "train")) not in self.splits:
+                split = design_split(did, _str(g.attrs.get("split", "train")), self.cfg.get("val_fraction") or 0.0)
+                if split not in self.splits:
                     continue
                 if self.cfg.get("design_ids") and did not in self.cfg["design_ids"]:
                     continue
@@ -239,7 +251,7 @@ class RcsDataset(torch.utils.data.Dataset):
                 fidx = [i for i in fidx if mask[i].any() or "sigma_m2" not in g]
                 coef_idx = np.asarray(g["coeff_exc_index"], dtype=np.int64) if "coeff_exc_index" in g else np.zeros(0, np.int64)
                 self.designs.append(dict(
-                    path=path, id=did, split=_str(g.attrs.get("split", "train")), sigma=np.nan_to_num(sig),
+                    path=path, id=did, split=split, sigma=np.nan_to_num(sig),
                     F=np.nan_to_num(F), mask=mask, cost=cost, coef_idx=coef_idx, freq_idx=fidx, info=info,
                     params=np.asarray(g.attrs["params"], dtype=np.float64) if "params" in g.attrs else None,
                     n_unknowns=int(g.attrs.get("n_unknowns", 0))))
