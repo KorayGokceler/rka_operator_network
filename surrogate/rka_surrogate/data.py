@@ -34,6 +34,8 @@ DEFAULT_DATA = dict(
     anchors=None,            # int: precompute the model's farthest-point anchors (+ Voronoi masses) once per design and
                              # ship them in the batch (model.backbone=anchor with model.n_anchors == this; GPU speed)
     pin_memory=False,        # DataLoader pin_memory (GPU: asynchronous host -> device copies)
+    prepare_workers=None,    # processes that build the missing per-design feature caches in parallel before training
+                             # (needs cache_dir); None: CPU count - 1, 0 / 1: in this process, one design after another
     val_fraction=0.0,        # move this fraction of the "train" designs to "val" (deterministic hash of the design id);
                              # for shards generated without a val split (TRUBA large_v1: train / test / ood only)
 )
@@ -168,6 +170,31 @@ def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
 
 _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok_n", "tok_w", "tok_spacing", "edge_index",
                "interp_idx", "interp_w", "symmetric", "n_tokens")
+
+
+def _read_design_mesh(f: h5py.File, did: str):
+    """(vertices f64, triangles i32, rwg) of a design: its own topology if it has one, else the file's shared one."""
+    g = f["designs"][did]
+    src = g if "triangles" in g else f["topology"]
+    tri = np.asarray(src["triangles"], dtype=np.int32)
+    rwg = {k: np.asarray(src[f"rwg/{k}"], dtype=np.int32) for k in RWG_KEYS}
+    return np.asarray(g["vertices"], dtype=np.float64), tri, rwg
+
+
+def _save_cache(path: str, dc: "DesignCache") -> None:
+    tmp = f"{path[:-4]}.{os.getpid()}.tmp.npz"            # atomic: parallel jobs may share the cache dir
+    extra = {"rwg_feat": dc.rwg_feat} if dc.rwg_feat is not None else {}
+    np.savez(tmp, **{k: getattr(dc, k) for k in _CACHE_KEYS}, **extra)
+    os.replace(tmp, path)
+
+
+def _prepare_to_disk(args) -> str:
+    """Pool task of RcsDataset.preload: build one design's feature cache and write it to its npz path."""
+    shard, did, cfg, path = args
+    with h5py.File(shard, "r") as f:
+        v, tri, rwg = _read_design_mesh(f, did)
+    _save_cache(path, build_design_cache(v, tri, rwg, cfg))
+    return did
 
 
 def _cache_path(cache_dir, shard, design, cfg, topo_sig) -> str:
@@ -315,16 +342,83 @@ class RcsDataset(torch.utils.data.Dataset):
         if dc is None:
             dc = build_design_cache(verts, tri, rwg, self.cfg)
             if cd:
-                tmp = f"{p[:-4]}.{os.getpid()}.tmp.npz"       # atomic: parallel jobs may share the cache dir
-                extra = {"rwg_feat": dc.rwg_feat} if dc.rwg_feat is not None else {}
-                np.savez(tmp, **{k: getattr(dc, k) for k in _CACHE_KEYS}, **extra)
-                os.replace(tmp, p)
+                _save_cache(p, dc)
         self._caches[d] = dc
         return dc
 
-    def preload(self) -> None:
+    def _cache_file(self, d: int) -> Optional[str]:
+        cd = self.cfg.get("cache_dir")
+        if not cd:
+            return None
+        des = self.designs[d]
+        tri, _ = self._topology(d)
+        return _cache_path(cd, des["path"], des["id"], self.cfg, int(tri.shape[0]))
+
+    def preload(self, log=None) -> None:
+        """Feature caches of every design. The missing ones are built by a process pool first (prepare_workers,
+        default CPU count - 1; the work per design is serial numpy / scipy, so this is the speed-up), written to
+        cache_dir, then loaded here."""
+        log = log or (lambda m: print(f"[data] {m}", flush=True))
+        nw = self.cfg.get("prepare_workers")
+        nw = max(1, (os.cpu_count() or 1) - 1) if nw is None else int(nw)
+        if self.cfg.get("cache_dir") and nw > 1:
+            os.makedirs(self.cfg["cache_dir"], exist_ok=True)
+            fine = bool(self.cfg.get("fine_features"))
+            todo = []
+            for d in range(len(self.designs)):
+                if d in self._caches:
+                    continue
+                p = self._cache_file(d)
+                if os.path.isfile(p):
+                    if not fine:
+                        continue
+                    with np.load(p, allow_pickle=False) as z:
+                        if "rwg_feat" in z.files:
+                            continue
+                todo.append((self.designs[d]["path"], self.designs[d]["id"], dict(self.cfg), p))
+            if len(todo) > 1:
+                try:
+                    self._prepare_parallel(todo, min(nw, len(todo)), log)
+                except Exception as exc:  # noqa: BLE001 - the serial loop below builds whatever is missing
+                    log(f"parallel feature preparation failed ({type(exc).__name__}: {exc}); continuing serially")
         for d in range(len(self.designs)):
             self.cache(d)
+
+    @staticmethod
+    def _prepare_parallel(todo: list, nw: int, log=None) -> None:
+        import multiprocessing as mp
+        import sys
+        import time as _time
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+        t0 = _time.time()
+        # the workers need rka_surrogate.data only: hide the main module from "spawn" (it would re-import it as
+        # __mp_main__: a script without a __main__ guard would start the training again, stdin / notebooks fail)
+        main = sys.modules.get("__main__")
+        hidden = {k: main.__dict__.pop(k) for k in ("__file__",) if main is not None and k in main.__dict__}
+        spec = getattr(main, "__spec__", None)
+        if main is not None:
+            main.__spec__ = None
+        # one thread per process (nw processes already use the cores); "spawn": a clean interpreter, no forked
+        # OpenMP / BLAS / CUDA state of the training process
+        pin = {k: "1" for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")}
+        old = {k: os.environ.get(k) for k in pin}
+        os.environ.update(pin)
+        try:
+            with ProcessPoolExecutor(nw, mp_context=mp.get_context("spawn")) as ex:
+                futs = [ex.submit(_prepare_to_disk, t) for t in todo]
+                for i, fu in enumerate(as_completed(futs), 1):
+                    fu.result()
+                    if log and (i == len(futs) or i % max(1, len(futs) // 20) == 0):
+                        log(f"features {i}/{len(futs)} designs ({nw} processes, {_time.time() - t0:.0f} s)")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            if main is not None:
+                main.__dict__.update(hidden)
+                main.__spec__ = spec
 
     def __len__(self) -> int:
         return len(self.items)
