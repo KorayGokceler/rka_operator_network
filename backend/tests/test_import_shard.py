@@ -137,3 +137,45 @@ def test_datasets_api_lists_and_imports_without_restart(tmp_path):
                                                     "freq_indices": [5]}).status_code == 422
         assert c.post("/api/datasets/import", json={"file": f, "designs": ["d000007"],
                                                     "model": str(tmp_path)}).status_code == 403
+
+
+def test_current_operator_matches_the_rwg_sum():
+    """J = A @ I (one sparse product for every current) equals the per-edge RWG sum at the triangle centroids."""
+    import numpy as np
+    from app.datasets import apply_currents, current_operator
+    from rka_surrogate.tools.meshgen import icosphere
+    from .test_training import _rwg
+    v, t = icosphere(0.05, 2)
+    v, t = np.asarray(v, float), np.asarray(t)
+    rwg = _rwg(t)
+    rng = np.random.default_rng(0)
+    coef = rng.normal(size=(3, rwg["tri_plus"].size)) + 1j * rng.normal(size=(3, rwg["tri_plus"].size))
+    c = v[t].mean(1)
+    ln = np.linalg.norm(v[rwg["edge_v0"]] - v[rwg["edge_v1"]], axis=1)
+    area = 0.5 * np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1)
+    tp, tm = rwg["tri_plus"], rwg["tri_minus"]
+    J = apply_currents(current_operator(v, t, rwg), coef)
+    for k, I in enumerate(coef):
+        ref = np.zeros((t.shape[0], 3), complex)
+        np.add.at(ref, tp, (I * ln / (2 * area[tp]))[:, None] * (c[tp] - v[rwg["vert_plus"]]))
+        np.add.at(ref, tm, (I * ln / (2 * area[tm]))[:, None] * (v[rwg["vert_minus"]] - c[tm]))
+        np.testing.assert_allclose(J[k], ref, rtol=1e-12, atol=1e-12 * np.abs(ref).max())
+
+
+def test_import_with_preload_and_reuse(tmp_path):
+    """Import through the in-memory (core driver) open; a second import reuses the jobs and adds only new ones."""
+    from app import datasets as ds
+    from app.storage import Store
+    from .test_training import make_shard
+    p = make_shard(tmp_path / "s.h5", splits=("train", "test"))
+    st = Store(tmp_path / "store")
+    with ds.Shards([p], preload_mb=100) as sh:
+        assert sh.files[0].driver == "core"
+        a = ds.import_designs(st, sh, ["d000000"], freq_indices=[1])
+        b = ds.import_designs(st, sh, ["d000000", "d000001"])
+    assert [r["created"] for r in a] == [True]
+    assert [(r["design"], r["created"]) for r in b] == [("d000000", True), ("d000000", False), ("d000001", True),
+                                                        ("d000001", True)]
+    assert b[1]["id"] == a[0]["id"]
+    with ds.Shards([p], preload_mb=0.00001) as sh:                                # too big: normal open
+        assert sh.files[0].driver != "core"

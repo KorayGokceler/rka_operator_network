@@ -121,7 +121,7 @@ async def import_designs(body: ImportRequest, request: Request) -> dict[str, Any
         model = str(mp.resolve())
 
     def work() -> list[dict[str, Any]]:
-        with _IMPORT_LOCK, ds.Shards([p]) as sh:
+        with _IMPORT_LOCK, ds.Shards([p], preload_mb=ds.IMPORT_PRELOAD_MB) as sh:
             return ds.import_designs(st.store, sh, body.designs, body.freq_indices, model,
                                      device=st.settings.surrogate_device)
 

@@ -90,10 +90,26 @@ def list_model_runs(roots: Sequence[Path], max_depth: int = 4) -> list[dict[str,
 
 
 # ----------------------------------------------------------------------------------------------- shard reading
+IMPORT_PRELOAD_MB = float(os.environ.get("RKA_IMPORT_PRELOAD_MB", "2048"))
+
+
+def _open_h5(path: str, preload_mb: float = 0.0) -> h5py.File:
+    if preload_mb > 0:
+        try:
+            if os.path.getsize(path) <= preload_mb * 2**20:
+                return h5py.File(path, "r", driver="core", backing_store=False)
+        except OSError:
+            pass
+    return h5py.File(path, "r")
+
+
 class Shards:
     """The designs of a set of shard files (first group with status "ok" of every design id)."""
 
-    def __init__(self, paths: Sequence[str | Path]):
+    def __init__(self, paths: Sequence[str | Path], preload_mb: float = 0.0):
+        """preload_mb > 0: a file up to that size is read into memory in one sequential read when opened
+        (h5py core driver). On a network mount (Google Drive) this replaces hundreds of small requests (one per
+        stored current per frequency) by one transfer: used by the import of a design."""
         expanded: list[str] = []
         for p in paths:
             expanded += sorted(glob.glob(str(p))) or [str(p)]
@@ -101,7 +117,7 @@ class Shards:
         self.files: list[h5py.File] = []
         try:
             for p in self.paths:
-                self.files.append(h5py.File(p, "r"))
+                self.files.append(_open_h5(p, preload_mb))
         except Exception:
             self.close()
             raise
@@ -166,23 +182,42 @@ class Shards:
         return rows
 
 
-def triangle_currents(I: np.ndarray, v: np.ndarray, t: np.ndarray, rwg: dict[str, np.ndarray]) -> np.ndarray:
-    """Complex surface current vectors J (Nt, 3) at the triangle centroids from RWG coefficients I (N,)."""
+def current_operator(v: np.ndarray, t: np.ndarray, rwg: dict[str, np.ndarray]):
+    """Sparse (3 Nt, N) matrix A with J = A @ I: the x / y / z blocks of the triangle-centroid current of RWG
+    coefficients I. Built once per mesh; applied to every stored current of every frequency in one product."""
+    from scipy.sparse import csr_matrix
     c = v[t].mean(1)
     ln = np.linalg.norm(v[rwg["edge_v0"]] - v[rwg["edge_v1"]], axis=1)
     area = 0.5 * np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1)
-    J = np.zeros((t.shape[0], 3), complex)
-    tp, tm = rwg["tri_plus"], rwg["tri_minus"]
-    np.add.at(J, tp, (I * ln / (2 * area[tp]))[:, None] * (c[tp] - v[rwg["vert_plus"]]))
-    np.add.at(J, tm, (I * ln / (2 * area[tm]))[:, None] * (v[rwg["vert_minus"]] - c[tm]))
-    return J
+    tp, tm = np.asarray(rwg["tri_plus"]), np.asarray(rwg["tri_minus"])
+    nt, n = t.shape[0], tp.size
+    wp = (ln / (2 * area[tp]))[:, None] * (c[tp] - v[rwg["vert_plus"]])
+    wm = (ln / (2 * area[tm]))[:, None] * (v[rwg["vert_minus"]] - c[tm])
+    rows = np.concatenate([tp + k * nt for k in range(3)] + [tm + k * nt for k in range(3)])
+    vals = np.concatenate([wp[:, k] for k in range(3)] + [wm[:, k] for k in range(3)])
+    return csr_matrix((vals, (rows, np.tile(np.arange(n), 6))), shape=(3 * nt, n))   # duplicates are summed
+
+
+def apply_currents(op, coef: np.ndarray) -> np.ndarray:
+    """J (Nc, Nt, 3) of the coefficient rows coef (Nc, N) with an operator of current_operator."""
+    nt = op.shape[0] // 3
+    cf = np.atleast_2d(coef)
+    J = np.asarray(op @ cf.real.T) + 1j * np.asarray(op @ cf.imag.T)             # (3 Nt, Nc)
+    return J.reshape(3, nt, -1).transpose(2, 1, 0)
+
+
+def triangle_currents(I: np.ndarray, v: np.ndarray, t: np.ndarray, rwg: dict[str, np.ndarray]) -> np.ndarray:
+    """Complex surface current vectors J (Nt, 3) at the triangle centroids from RWG coefficients I (N,)."""
+    return apply_currents(current_operator(v, t, rwg), np.asarray(I)[None])[0]
 
 
 # ----------------------------------------------------------------------------------------------- result file
 def write_result(path: Path, *, v, t, rwg, freq_hz: float, theta, phi, pols: list[str], sigma, F,
                  iterations: Optional[np.ndarray], coef_idx: np.ndarray, coef: Optional[np.ndarray], method: str,
-                 config: dict, solve_seconds: float, peak_memory_bytes: int, solver_version: str) -> None:
-    """result_hdf5.md file of one monostatic frequency. sigma, F: (Na, Np, 2); coef: (Nc, N) complex or None."""
+                 config: dict, solve_seconds: float, peak_memory_bytes: int, solver_version: str,
+                 current_op=None) -> None:
+    """result_hdf5.md file of one monostatic frequency. sigma, F: (Na, Np, 2); coef: (Nc, N) complex or None.
+    current_op: current_operator of the mesh (built here if not given)."""
     na, npol = sigma.shape[0], sigma.shape[1]
     with h5py.File(path, "w") as f:
         f.attrs["format"] = "rka-result"
@@ -218,7 +253,7 @@ def write_result(path: Path, *, v, t, rwg, freq_hz: float, theta, phi, pols: lis
             ok = np.all(np.isfinite(coef.real), axis=1) & np.all(np.isfinite(coef.imag), axis=1)
             idx, cf = np.asarray(coef_idx)[ok], coef[ok]
             if idx.size:
-                J = np.stack([triangle_currents(c, v, t, rwg) for c in cf])
+                J = apply_currents(current_operator(v, t, rwg) if current_op is None else current_op, cf)
                 f["currents/excitation_index"] = idx.astype(np.int32)
                 f["currents/triangle_J_re"] = J.real
                 f["currents/triangle_J_im"] = J.imag
@@ -361,6 +396,36 @@ def get_surrogate(run: str, shard_paths: Sequence[str], device: str = "cpu") -> 
 
 
 # ----------------------------------------------------------------------------------------------- import
+def _jkey(key: dict) -> str:
+    return json.dumps(key, sort_keys=True)
+
+
+def _imported_jobs(store: Store) -> dict[str, dict]:
+    """dataset key -> job, built once per import (instead of scanning every job for every frequency)."""
+    return {_jkey(j["dataset"]): j for j in list(store.jobs.values()) if isinstance(j.get("dataset"), dict)}
+
+
+def _lookup(store: Store, done: dict[str, dict], key: dict) -> Optional[dict]:
+    j = done.get(_jkey(key))
+    return j if j is not None and (store.job_dir(j["id"]) / "result.h5").is_file() else None
+
+
+def _read_rows(g, rows: list[int], names: Sequence[str], with_coef: bool) -> dict[str, np.ndarray]:
+    """{name: dataset[rows]} with one read per dataset (all rows: one contiguous read)."""
+    out: dict[str, np.ndarray] = {}
+    if not rows:
+        return out
+    for k in names:
+        if k not in g or (k.startswith("coeff_") and not with_coef):
+            continue
+        d = g[k]
+        if rows == list(range(rows[0], rows[-1] + 1)):
+            out[k] = d[rows[0]:rows[-1] + 1]
+        else:
+            out[k] = d[rows]                                  # h5py: increasing index list along axis 0
+    return out
+
+
 def import_designs(store: Store, shards: Shards, designs: Sequence[str], freq_indices: Optional[Sequence[int]] = None,
                    model_run: Optional[str] = None, device: str = "cpu",
                    log: Callable[[str], None] = lambda s: None) -> list[dict[str, Any]]:
@@ -370,6 +435,7 @@ def import_designs(store: Store, shards: Shards, designs: Sequence[str], freq_in
     if missing:
         raise KeyError(f"tasarım bulunamadı (veya durumu 'ok' değil): {', '.join(missing)}")
     model = get_surrogate(model_run, shards.paths, device) if model_run else None
+    done = _imported_jobs(store)
     out: list[dict[str, Any]] = []
     for did in designs:
         g, at = shards.group(did), shards.attrs(did)
@@ -397,40 +463,50 @@ def import_designs(store: Store, shards: Shards, designs: Sequence[str], freq_in
                      "bbox_min": v.min(0).tolist(), "bbox_max": v.max(0).tolist()}
         coef_idx = np.asarray(g["coeff_exc_index"], np.int64) if "coeff_exc_index" in g else np.zeros(0, np.int64)
         peak = int(g.attrs.get("peak_memory_bytes", 0))
+        keys = {fi: {"file": file, "design": did, "freq_index": fi, "kind": "data"} for fi in fis}
+        todo = sorted({fi for fi in fis if _lookup(store, done, keys[fi]) is None})
+        # every array of the design in ONE read (per dataset, the frequencies to import): a shard on a network
+        # mount (Google Drive) pays per request, not per byte; the current operator once for all frequencies
+        arr = _read_rows(g, todo, ("sigma_m2", "far_field_re", "far_field_im", "n_iterations", "coeff_re", "coeff_im",
+                                   "solve_seconds_per_exc", "setup_seconds"), with_coef=bool(coef_idx.size))
+        cop = current_operator(v, t, rwg) if todo and coef_idx.size and "coeff_re" in arr else None
         for fi in fis:
             f_hz = float(freqs[fi])
             mi = dict(mesh_info, max_edge_wavelengths=float(edges.max() * f_hz / 299792458.0))
             cfg = job_config(f_hz, theta0, phi0, pols, method, coef_idx)
             tag = f"{did} [{split}] · {f_hz / 1e9:g} GHz"
-            key = {"file": file, "design": did, "freq_index": fi, "kind": "data"}
-            job = _find_job(store, key)
+            key = keys[fi]
+            job = _lookup(store, done, key)
             created = job is None
             if created:
-                sigma = np.asarray(g["sigma_m2"][fi], np.float64).reshape(na, npol, 2)
-                F = (np.asarray(g["far_field_re"][fi], np.float64)
-                     + 1j * np.asarray(g["far_field_im"][fi], np.float64)).reshape(na, npol, 2)
-                its = np.asarray(g["n_iterations"][fi]) if "n_iterations" in g else None
+                r = todo.index(fi)
+                sigma = np.asarray(arr["sigma_m2"][r], np.float64).reshape(na, npol, 2)
+                F = (np.asarray(arr["far_field_re"][r], np.float64)
+                     + 1j * np.asarray(arr["far_field_im"][r], np.float64)).reshape(na, npol, 2)
+                its = np.asarray(arr["n_iterations"][r]) if "n_iterations" in arr else None
                 coef = None
-                if coef_idx.size and "coeff_re" in g:
-                    coef = np.asarray(g["coeff_re"][fi], np.float64) + 1j * np.asarray(g["coeff_im"][fi], np.float64)
-                secs = float(np.nansum(np.asarray(g["solve_seconds_per_exc"][fi]))) if "solve_seconds_per_exc" in g else 0.0
-                secs += float(np.asarray(g["setup_seconds"][fi])) if "setup_seconds" in g else 0.0
+                if cop is not None:
+                    coef = np.asarray(arr["coeff_re"][r], np.float64) + 1j * np.asarray(arr["coeff_im"][r], np.float64)
+                secs = float(np.nansum(np.asarray(arr["solve_seconds_per_exc"][r]))) if "solve_seconds_per_exc" in arr else 0.0
+                secs += float(np.asarray(arr["setup_seconds"][r])) if "setup_seconds" in arr else 0.0
 
                 def writer(path, sigma=sigma, F=F, its=its, coef=coef, f_hz=f_hz, cfg=cfg, secs=secs):
                     write_result(path, v=v, t=t, rwg=rwg, freq_hz=f_hz, theta=theta0, phi=phi0, pols=pols, sigma=sigma,
                                  F=F, iterations=its, coef_idx=coef_idx, coef=coef, method=method, config=cfg,
-                                 solve_seconds=secs, peak_memory_bytes=peak, solver_version=f"dataset {family}")
+                                 solve_seconds=secs, peak_memory_bytes=peak, solver_version=f"dataset {family}",
+                                 current_op=cop)
                 setup = {"event": "setup", "method": "mlfma" if method == "mlfma" else "mom", "formulation": "CFIE",
                          "memory_bytes": peak}
                 job = add_job(store, key, gid, f"{tag} · veri seti ({method.upper()})", writer, cfg, mi,
                               {"seconds": secs, "peak_memory_bytes": peak}, setup)
+                done[_jkey(key)] = job
             out.append({"id": job["id"], "name": job["name"], "design": did, "frequency_hz": f_hz, "kind": "data",
                         "created": created})
             log(f"{tag}: job {job['id']}{'' if created else ' (already imported)'}")
             if model is None:
                 continue
             mkey = {"file": file, "design": did, "freq_index": fi, "kind": "model", "model": str(Path(model_run).resolve())}
-            mjob = _find_job(store, mkey)
+            mjob = _lookup(store, done, mkey)
             mcreated = mjob is None
             if mcreated:
                 t0 = time.perf_counter()
@@ -441,9 +517,11 @@ def import_designs(store: Store, shards: Shards, designs: Sequence[str], freq_in
                     write_result(path, v=v, t=t, rwg=rwg, freq_hz=f_hz, theta=theta0, phi=phi0, pols=pols,
                                  sigma=ps.reshape(na, npol, 2), F=pF.reshape(na, npol, 2), iterations=None,
                                  coef_idx=coef_idx, coef=pc, method="surrogate", config=cfg,
-                                 solve_seconds=dt, peak_memory_bytes=0, solver_version=f"surrogate {model.name}")
+                                 solve_seconds=dt, peak_memory_bytes=0, solver_version=f"surrogate {model.name}",
+                                 current_op=cop)
                 mjob = add_job(store, mkey, gid, f"{tag} · model tahmini ({model.name})", mwriter, cfg, mi,
                                {"seconds": dt, "peak_memory_bytes": 0})
+                done[_jkey(mkey)] = mjob
             out.append({"id": mjob["id"], "name": mjob["name"], "design": did, "frequency_hz": f_hz, "kind": "model",
                         "created": mcreated})
             log(f"{tag}: model job {mjob['id']}{'' if mcreated else ' (already imported)'}")
