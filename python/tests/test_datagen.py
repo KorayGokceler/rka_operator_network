@@ -404,15 +404,25 @@ def test_committed_manifests_match_the_spec():
         assert np.all((x >= lo) & (x <= hi)) == (d["split"] != "ood") and d["labels"] is None
     p = read_manifest(REPO / "cluster/truba/manifests/pilot_v1.json")
     assert len(p["designs"]) == 330
-    m2 = read_manifest(REPO / "cluster/truba/manifests/large2_v1.json")        # extension: new train designs
-    prof2 = Profile.from_dict(m2["profile"])
-    assert prof2.to_dict() == PROFILES["large2"].to_dict()
-    ids2 = [d["id"] for d in m2["designs"]]
-    assert ids2[0] == "d000240" and len(ids2) == 200 and not set(ids2) & {d["id"] for d in m["designs"]}
-    assert all(d["split"] == "train" for d in m2["designs"])
-    assert np.bincount([d["coeff_offset"] for d in m2["designs"]]).tolist() == [10] * 20
-    F = np.array([d["frequencies_hz"] for d in m2["designs"]])
-    assert F.min() >= 10e9 and F.max() <= 15e9 and (np.diff(F, axis=1) > 0).all()
+    m2 = read_manifest(REPO / "cluster/truba/manifests/large2_v1.json")        # v1 re-solved + 200 new train
+    assert Profile.from_dict(m2["profile"]).to_dict() == PROFILES["large2"].to_dict()
+    assert PROFILES["large2"].coeff_every == 1
+    d2 = m2["designs"]
+    ids2 = [d["id"] for d in d2]
+    assert len(ids2) == 440 and len(set(ids2)) == 440
+    assert set(ids2) == {f"d{i:06d}" for i in range(440)}
+    assert {s: sum(d["split"] == s for d in d2) for s in ("train", "val", "test", "ood")} == \
+        {"train": 400, "val": 0, "test": 20, "ood": 20}
+    assert all(d["split"] in ("test", "ood") for d in d2[:40])               # eval designs solved first
+    v1 = {d["id"]: d["params"] for d in m["designs"]}
+    assert all(np.allclose(d["params"], v1[d["id"]]) for d in d2 if d["id"] in v1)
+    assert not any("coeff_offset" in d for d in d2)
+    for d in d2:
+        if d["split"] == "train":
+            f = np.array(d["frequencies_hz"])
+            assert f.size == 9 and f.min() >= 10e9 and f.max() <= 15e9 and (np.diff(f) > 0).all()
+        else:
+            assert "frequencies_hz" not in d
 
 
 def test_austin_error_metric():

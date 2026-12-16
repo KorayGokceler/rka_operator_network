@@ -44,7 +44,7 @@ def _key(st: os.stat_result) -> list[float]:
 def _describe_file(path: str) -> Optional[dict[str, Any]]:
     """{designs: rows, pack: info | None} of a shard file, or None if it is not a dataset shard (opened once).
 
-    pack: a packed dataset (rka_surrogate.tools.pack_dataset): {features: [keys], sources: n, created}."""
+    pack: a one-file dataset (``datagen pack`` / ``datagen subset``): {sources, created, splits, subset: spec | None}."""
     with ds.Shards([path]) as sh:
         f = sh.files[0]
         if f.attrs.get("format") not in ("rka-surrogate", b"rka-surrogate") or "designs" not in f:
@@ -56,8 +56,8 @@ def _describe_file(path: str) -> Optional[dict[str, Any]]:
                     return json.loads(ds._s(f.attrs.get(k, "")) or "null") or default
                 except ValueError:
                     return default
-            pack = {"features": sorted(js("pack_features", {})), "sources": len(js("pack_sources", [])),
-                    "created": ds._s(f.attrs.get("pack_created", ""))}
+            pack = {"sources": len(js("pack_sources", [])), "created": ds._s(f.attrs.get("pack_created", "")),
+                    "splits": js("pack_splits", {}), "subset": js("subset_spec", None)}
         return {"designs": sh.describe(), "pack": pack}
 
 

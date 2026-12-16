@@ -100,34 +100,44 @@ class Profile:
         return cls(**known)
 
     def coeff_excitations(self) -> np.ndarray:
-        """Global excitation indices whose RWG coefficients are stored (j-th: ``k*j (+ j % n_pol)``).
-
-        "Every k-th excitation".  With a plain stride and an even k every stored excitation would have the same
-        polarization (e = k*j is even, polarization = e % 2), so for k divisible by the number of polarizations
-        the polarization alternates (e_j = k*j + j % n_pol): phi stays on a regular grid, both polarizations occur.
-        """
-        k, npol = int(self.coeff_every), self.n_pol
-        out, j = [], 0
-        while True:
-            e = k * j + (j % npol if k % npol == 0 else 0)
-            if e >= self.n_exc:
-                break
-            out.append(e)
-            j += 1
-        off = int(self.coeff_offset) % k if k > 0 else 0
-        if off:
-            if k % npol == 0:   # rotate in (angle, polarization): angle step a = k / npol; offset o shifts the angles
-                a = k // npol   # by o % a and cycles the polarizations by o // a -> offsets 0..k-1 cover every exc.
-                s, flip = off % a, off // a
-                out = sorted({((a * j + s) % self.n_phi) * npol + (j + flip) % npol for j in range(len(out))})
-            else:               # odd stride: the polarization already cycles; a plain shift covers everything
-                out = sorted({(e + off) % self.n_exc for e in out})
-        return np.asarray(out, dtype=np.int32)
+        """Global excitation indices whose RWG coefficients are stored: :func:`strided_excitations` with
+        ``coeff_every`` / ``coeff_offset`` (``coeff_every`` 1: every excitation)."""
+        return strided_excitations(self.n_exc, self.n_pol, int(self.coeff_every), int(self.coeff_offset))
 
     def excitation_angles(self) -> tuple[np.ndarray, np.ndarray]:
         """(theta_deg, phi_deg) of the Na angles (the contract's /theta_deg, /phi_deg attrs)."""
         phi = self.phi_deg
         return np.full(phi.size, self.theta_deg), phi
+
+
+def strided_excitations(n_exc: int, n_pol: int, k: int, offset: int = 0) -> np.ndarray:
+    """Every k-th excitation (index e = angle * n_pol + polarization), as sorted global indices.
+
+    With a plain stride and an even k every chosen excitation would have the same polarization, so for k divisible
+    by n_pol the polarization alternates (e_j = k*j + j % n_pol): phi stays on a regular grid (step k / n_pol angles),
+    both polarizations occur.  ``offset`` 0..k-1 rotates the set in (angle, polarization): the angles move by
+    offset % (k / n_pol) steps and the polarizations cycle by offset // (k / n_pol), so the k offsets together
+    cover every excitation exactly once per period.  k <= 1: every excitation."""
+    k = int(k)
+    if k <= 1:
+        return np.arange(n_exc, dtype=np.int32)
+    n_phi = n_exc // max(1, n_pol)
+    out, j = [], 0
+    while True:
+        e = k * j + (j % n_pol if k % n_pol == 0 else 0)
+        if e >= n_exc:
+            break
+        out.append(e)
+        j += 1
+    off = int(offset) % k
+    if off:
+        if k % n_pol == 0:
+            a = k // n_pol
+            s, flip = off % a, off // a
+            out = sorted({((a * j + s) % n_phi) * n_pol + (j + flip) % n_pol for j in range(len(out))})
+        else:
+            out = sorted({(e + off) % n_exc for e in out})
+    return np.asarray(out, dtype=np.int32)
 
 
 _GHZ = 1e9
@@ -152,11 +162,12 @@ PROFILES: dict[str, Profile] = {
         description="PRIME scale model 10-15 GHz (9 freq), N~66k (2 mm mesh), MLFMA + GMRES(50) + SAI, 362 exc/freq",
     ),
 }
-# large2: the large solver setup, but every design stores its currents at its own (rotated) angles and train / val
-# designs are solved at their own jittered frequencies (test / ood keep the 9-point grid) -- same cost per design.
+# large2: the large solver setup, but the RWG coefficients of EVERY excitation are stored (9 x 362 x N per design,
+# ~1.7 GB; smaller training files are cut from it with `datagen subset`) and train / val designs are solved at their
+# own jittered frequencies (test / ood keep the 9-point grid).  Same solver cost per design as large.
 PROFILES["large2"] = replace(
-    PROFILES["large"], name="large2", coeff_rotate=True, freq_jitter=1.0,
-    description="large + per-design rotated current angles + per-design jittered frequencies (train/val)")
+    PROFILES["large"], name="large2", coeff_every=1, freq_jitter=1.0,
+    description="large + every current stored + per-design jittered frequencies (train/val); 1.7 GB / design")
 
 
 def get_profile(spec: str | dict | Profile, **overrides: Any) -> Profile:

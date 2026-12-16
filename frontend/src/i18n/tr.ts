@@ -483,9 +483,10 @@ export const tr = {
     selection: (f: number, d: number) => `${f} dosya · ${d} tasarım`,
     splits: 'Bölümler',
     onDrive: 'Drive',
-    packed: (k: string) => (k ? `paket · hazır: ${k}` : 'paket'),
-    packTitle: (k: string) =>
-      `Paketlenmiş veri seti: öznitelikler kümede hesaplandı (${k || 'yok'}). Aynı token ayarıyla eğitimde yeniden hesaplanmaz.`,
+    packBadge: 'paket',
+    subsetBadge: 'alt küme',
+    packTitle: (n: number) => `Tek dosyalık veri seti (datagen pack): ${n} shard dosyasından birleştirildi.`,
+    subsetTitle: (spec: string) => `TRUBA'da örneklenmiş alt küme (datagen subset): ${spec}`,
     staging: (copy: string, free: string) => `Drive'dan yerel diske kopyalanacak: ${copy} (boş: ${free}). Eğitim yerel kopyadan okur.`,
     stagingUpToDate: 'Yerel kopyalar güncel: Drive’dan kopyalama gerekmiyor.',
     preset: 'Hazır ayar',

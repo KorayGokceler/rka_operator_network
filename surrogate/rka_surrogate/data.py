@@ -170,36 +170,6 @@ _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok
                "interp_idx", "interp_w", "symmetric", "n_tokens")
 
 
-def feature_key(cfg: dict) -> str:
-    """Name of the precomputed-feature set a data config needs (packed datasets: /features/<key>/<design>)."""
-    tb = cfg.get("token_budget")
-    sd = float(cfg.get("sharp_deg", 30.0))
-    return (f"T{int(tb) if tb else 'all'}_{cfg.get('token_method', 'auto')}_knn{int(cfg.get('knn', 8))}"
-            f"_ik{int(cfg.get('interp_k', 4))}_sd{sd:g}")
-
-
-FEATURE_ARRAYS = ("tok_feat", "tok_x", "tok_n", "tok_w", "edge_index", "interp_idx", "interp_w")
-FEATURE_SCALARS = ("L", "center", "tok_spacing", "symmetric", "n_tokens")
-
-
-def write_features(group, dc: "DesignCache") -> None:
-    """Store the static features of one design in an (empty) HDF5 group (packed datasets)."""
-    for k in FEATURE_ARRAYS:
-        a = np.asarray(getattr(dc, k))
-        group.create_dataset(k, data=a, compression="gzip", compression_opts=4, shuffle=True)
-    for k in FEATURE_SCALARS:
-        v = getattr(dc, k)
-        group.attrs[k] = np.asarray(v) if isinstance(v, np.ndarray) else v
-
-
-def read_features(group, vertices, triangles, rwg) -> "DesignCache":
-    a = group.attrs
-    return DesignCache(vertices=np.asarray(vertices, dtype=np.float32), triangles=np.asarray(triangles, dtype=np.int32),
-                       rwg=rwg, L=float(a["L"]), center=np.asarray(a["center"], dtype=np.float32),
-                       tok_spacing=float(a["tok_spacing"]), symmetric=bool(a["symmetric"]), n_tokens=int(a["n_tokens"]),
-                       **{k: np.asarray(group[k]) for k in FEATURE_ARRAYS})
-
-
 def _cache_path(cache_dir, shard, design, cfg, topo_sig) -> str:
     key = json.dumps([os.path.abspath(shard), design, cfg.get("token_budget"), cfg.get("token_method"), cfg.get("knn"),
                       cfg.get("interp_k"), cfg.get("sharp_deg"), topo_sig], sort_keys=True)
@@ -268,6 +238,10 @@ class RcsDataset(torch.utils.data.Dataset):
                     sig = np.zeros((info.freqs.size, E, 2))
                     F = np.zeros((info.freqs.size, E, 2), dtype=complex)
                     mask = np.zeros((info.freqs.size, E), dtype=bool)
+                if "label_mask" in g:        # datagen: 0 = not simulated / label dropped (datagen subset --field)
+                    lm = np.asarray(g["label_mask"]).astype(bool)
+                    if lm.size == info.freqs.size * E:
+                        mask &= lm.reshape(-1, E)
                 if "exc_mask" in g:
                     m = np.asarray(g["exc_mask"]).astype(bool)
                     mask &= m.reshape(-1, E) if m.size == info.freqs.size * E else m.reshape(1, E)
@@ -328,11 +302,6 @@ class RcsDataset(torch.utils.data.Dataset):
         verts = np.asarray(self._file(des["path"])["designs"][des["id"]]["vertices"], dtype=np.float64)
         cd = self.cfg.get("cache_dir")
         dc = None
-        fg = self._file(des["path"]).get(f"features/{feature_key(self.cfg)}/{des['id']}")
-        if fg is not None and not self.cfg.get("fine_features"):       # packed dataset: precomputed on the cluster
-            dc = _attach_anchors(read_features(fg, verts, tri, rwg), self.cfg.get("anchors"))
-            self._caches[d] = dc
-            return dc
         if cd:
             os.makedirs(cd, exist_ok=True)
             p = _cache_path(cd, des["path"], des["id"], self.cfg, int(tri.shape[0]))
@@ -398,14 +367,16 @@ class RcsDataset(torch.utils.data.Dataset):
         coef_pos = np.zeros(0, np.int64)
         coef_src = np.zeros(0, np.int64)
         if self.mode == "train":
-            K = min(int(self.cfg["n_exc_per_item"]), valid.size)
-            have = np.intersect1d(des["coef_idx"], valid) if (self.with_coeff and not mirrored) else np.zeros(0, np.int64)
+            # current-labelled excitations first (also those without a field label: datagen subset --field), then
+            # field-labelled ones; exc_mask marks the field labels (sigma / F losses), coef_mask the currents
+            have = np.asarray(des["coef_idx"], dtype=np.int64) if (self.with_coeff and not mirrored) else np.zeros(0, np.int64)
             if have.size:
                 have = self.rng.permutation(have)[: int(self.cfg["max_coef_exc"])]
             rest = np.setdiff1d(valid, have)
+            K = min(int(self.cfg["n_exc_per_item"]), valid.size + np.setdiff1d(have, valid).size)
             sel = np.concatenate([have, self.rng.permutation(rest)[: max(0, K - have.size)]]).astype(np.int64)
             coef_src, coef_pos = have, np.arange(have.size)
-            emask = np.ones(sel.size, dtype=bool)
+            emask = np.isin(sel, valid)
         else:
             sel = np.arange(E)
             emask = des["mask"][f].copy()

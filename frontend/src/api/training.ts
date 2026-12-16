@@ -97,8 +97,13 @@ export interface TrainingFile {
   frequencies_hz: number[];
   n_current_excitations: number | null;
   on_drive: boolean;
-  /** packed dataset (rka_surrogate.tools.pack_dataset): precomputed feature sets */
-  pack?: { features: string[]; sources: number; created: string } | null;
+  /** one-file dataset made on the cluster (datagen pack / subset); subset: the selection it was cut with */
+  pack?: {
+    sources: number;
+    created: string;
+    splits: Record<string, number>;
+    subset: Record<string, unknown> | null;
+  } | null;
 }
 
 export interface TrainingOptions {

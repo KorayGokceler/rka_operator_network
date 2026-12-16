@@ -14,49 +14,79 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
 | `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`) |
 | `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
-| `submit_pack.sh`, `pack.sbatch` | one packed dataset file (all shards + precomputed features) for the UI, see below |
+| `submit_dataset.sh`, `dataset.sbatch` | one dataset file for the UI: `pack` (every design, every label) / `subset` (a smaller file cut from it), see below |
 | `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
 
-## Second round: `large2` (rotated current angles, jittered frequencies)
+## Second round: `large2` (every current stored, jittered frequencies)
 
-`large2` is the `large` solver setup (same mesh, MLFMA, 362 excitations, 19 stored currents per frequency, same cost
-per design) with two sampling changes, written per design into `manifests/large2_v1.json` (200 new train designs,
-`d000240`-`d000439`; test / ood stay those of large_v1):
+`large2` is the `large` solver setup (same mesh, MLFMA, 181 φ x 2 polarizations = 362 excitations, same solve cost)
+with two changes, written per design into `manifests/large2_v1.json` (`manifests/make_large2.py` makes it):
 
-* **current angles**: each design stores its currents at its own rotation (`coeff_offset` 0-19, 10 designs each) of
-  the 19-excitation set; together the designs cover all 181 angles x 2 polarizations instead of the same 19.
-* **frequencies**: each design is solved at its own 9 frequencies, one per 0.625 GHz band of the 10-15 GHz grid (Latin
-  hypercube over the designs), so the frequency axis is covered continuously. The frequency index keeps its meaning
-  (j-th band); the shard root keeps the nominal grid, the design group has `frequencies_hz` (and `coeff_offset`).
+* **every current is stored** (`coeff_every 1`): 362 x 9 RWG coefficient vectors per design, ~1.7 GB per design
+  (N = 66,474, complex64). Which excitations keep a current label is decided later, when a smaller file is cut
+  (`subset`, below), not at solve time.
+* **frequencies**: each train design is solved at its own 9 frequencies, one per 0.625 GHz band of the 10-15 GHz grid
+  (Latin hypercube over the designs), so the frequency axis is covered continuously. The frequency index keeps its
+  meaning (j-th band); the shard root keeps the nominal grid, the design group has `frequencies_hz`. Test / ood stay
+  on the grid.
+
+440 designs: the 240 large_v1 designs (same ids and parameters, re-solved with every current; test + ood first) and
+200 new train designs `d000240`-`d000439`. Total ~770 GB on scratch. The large2 run replaces the unfinished large_v1
+tasks (cancel them if you like: `scancel -n rka_large`).
 
 ```bash
 cd ~/rka_operator_network && git fetch origin demo/sunum && git checkout demo/sunum && git pull
 PROFILE=large2 bash cluster/truba/submit_datagen.sh prepare
 PROFILE=large2 bash cluster/truba/submit_datagen.sh run
 PROFILE=large2 bash cluster/truba/status.sh
+PROFILE=large2 bash cluster/truba/collect.sh        # copy to $HOME (scratch is purged after 30 days)
 ```
 
-The shards go to `/arf/scratch/$USER/rka_surrogate/large2_v1/shards` (own TAG). The code change is backward
-compatible: large_v1 runs keep their run keys and stored-current set. The surrogate loader reads both kinds; put the
-large_v1 and large2_v1 shards (or one packed file, below) in the same dataset.
+The shards go to `/arf/scratch/$USER/rka_surrogate/large2_v1/shards` (own TAG). The loader reads large_v1 and large2
+shards alike.
 
-## One dataset file for the UI (`submit_pack.sh`)
+## One dataset file for the UI (`submit_dataset.sh`: `pack`, `subset`)
 
-`rka_surrogate.tools.pack_dataset` copies every design of the given shards into ONE `rka-surrogate` file and adds the
-static per-design features (tokens, token features, kNN graph, RWG interpolation) for the token budgets in
-`PACK_TOKENS` (default `4096,8192`, the GPU presets). Training with the same token settings reads them instead of
-computing them (~5 s per design at T=4096 otherwise); other settings compute as before. Broken / non-shard files
-are skipped and listed; per-design frequencies and current offsets (large2) are kept. Size: shards + ~2 %.
+Two steps on TRUBA, both `python -m rka_py.datagen` in the datagen image (CPU job, no torch, no feature computation):
+
+1. **`pack`**: every design of the shards in ONE `rka-surrogate` file, every label unchanged (all currents, all
+   σ / far-field values). The reference copy; stays on TRUBA / `$HOME`.
+2. **`subset`**: a smaller file cut from it: designs, frequencies, and per excitation which labels are kept. This is
+   the file that goes to `MyDrive/rka/` and is added in the UI (Veri seti / Model eğitimi lists it with an
+   "alt küme" badge; the tooltip shows the selection).
 
 ```bash
-bash cluster/truba/submit_pack.sh                                        # large_v1 -> $DATA_ROOT/packs/large_v1.h5
-SHARDS="/arf/scratch/$USER/rka_surrogate/large_v1/shards/*.h5 /arf/scratch/$USER/rka_surrogate/large2_v1/shards/*.h5" \
-  PACK_NAME=large_all bash cluster/truba/submit_pack.sh                  # both rounds in one file
-tail -f /arf/scratch/$USER/rka_surrogate/packs/logs/rka_pack_*.out
+PROFILE=large2 bash cluster/truba/submit_dataset.sh pack          # -> /arf/scratch/$USER/rka_surrogate/datasets/large2_v1_full.h5
+PROFILE=large2 bash cluster/truba/submit_dataset.sh subset l2_s20 --coef stride:20:rotate --eval-coef stride:20
+PROFILE=large2 bash cluster/truba/submit_dataset.sh subset l2_f5 --freqs 0,2,4,6,8 --coef count:40 --field all
+tail -f /arf/scratch/$USER/rka_surrogate/datasets/logs/rka_ds_*.out
 ```
 
-Needs the training image (`setup_train_env.sh`, `$TRAIN_CONTAINER`). Download the `.h5` and upload it to
-`MyDrive/rka/` (one file; the UI lists it with a "paket · hazır: T4096 · T8192" badge in the training data picker).
+`subset` options (anything after the name goes to `python -m rka_py.datagen subset`):
+
+| option | meaning |
+|---|---|
+| `--coef SPEC` | excitations that keep their **current** label, train / val designs |
+| `--eval-coef SPEC` | the same for test / ood designs (default: as `--coef`) |
+| `--field SPEC` | excitations that keep their **σ / far-field** label (the others: NaN, `label_mask` 0) |
+| `--freqs 0,2,4` | frequency indices (bands) to keep |
+| `--splits train,test` | splits to keep; `--designs d000001,..` ids; `--max-per-split N` first N of each split |
+| `--seed S` | seed of `count:N` |
+
+SPEC: `all` | `none` | `stride:K` (every K-th excitation, polarization alternating) | `stride:K:rotate` (each design
+its own rotation of that set: the designs together cover every angle) | `count:N` (N random per design) |
+`phi:0,45,90[:theta|phi]` (these angles, both or one polarization). An excitation with a current label but no field
+label is still trained on (current loss only), and the reverse (σ loss only).
+
+Size: one current label = 532 kB (N = 66,474). `stride:K` keeps ~362 / K excitations per frequency, so e.g.
+400 train designs x 9 frequencies x `stride:20:rotate` (19) ≈ 68k current snapshots ≈ 36 GB; `stride:10:rotate` ≈ 73
+GB. σ / far-field labels and the meshes are small (~25 MB per design). Download with scp / WinSCP
+(`/arf/scratch/$USER/rka_surrogate/datasets/<name>.h5`) and upload to `MyDrive/rka/`.
+
+`INPUTS="..."` overrides the input files (globs, several words), e.g. both rounds into one pack:
+`INPUTS="$DATA_ROOT/large_v1/shards/*.h5 $DATA_ROOT/large2_v1/shards/*.h5"` (a design id found twice: the ok group of
+the higher round, then the one with more stored currents). Inputs in `$HOME`: `EXTRA_BIND=$HOME/rka_surrogate_backup`.
+`DS_CPUS`, `DS_MEM`, `DS_TIME`, `DS_PARTITION` set the job size (default 20 cores, 24 GB, 12 h).
 
 ## Sunum modeli (presentation model from the ~200 large shards)
 

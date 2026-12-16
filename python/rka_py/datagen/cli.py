@@ -14,7 +14,7 @@ import numpy as np
 
 from .profiles import PROFILES, Profile, get_profile
 
-PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0)}
+PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0)}   # large2_v1.json: see cluster/truba/manifests/make_large2.py
 
 
 def _log(msg: str) -> None:
@@ -168,6 +168,21 @@ def cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pack(args: argparse.Namespace) -> int:
+    import glob as _glob
+
+    from .dataset import build_dataset
+    paths = [p for s in args.inputs for p in (sorted(_glob.glob(s)) if any(c in s for c in "*?[") else [s])]
+    lst = lambda x: [t.strip() for t in x.split(",") if t.strip()] if x else None   # noqa: E731
+    kw = {}
+    if args.subset:
+        kw = dict(freq_indices=[int(i) for i in lst(args.freqs)] if args.freqs else None, coef=args.coef,
+                  eval_coef=args.eval_coef, field=args.field, seed=args.seed)
+    build_dataset(paths, args.out, splits=lst(args.splits), design_ids=lst(args.designs),
+                  max_per_split=args.max_per_split, include_failed=args.include_failed, log=_log, **kw)
+    return 0
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     from ..geometry.morph import AircraftMorph
     from ..geometry.morph_plot import render_extremes
@@ -247,6 +262,29 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_merge)
 
     sub.add_parser("export", help="slim copy of shards for Drive/Colab (python -m rka_py.datagen export -h)")
+
+    def files_arg(sp):
+        sp.add_argument("inputs", nargs="+", help="shard / pack files or glob patterns (quoted)")
+        sp.add_argument("--out", required=True)
+        sp.add_argument("--splits", default=None, help="comma list (default: every split)")
+        sp.add_argument("--designs", default=None, help="comma list of design ids")
+        sp.add_argument("--max-per-split", type=int, default=None, help="first N design ids of each split")
+        sp.add_argument("--include-failed", action="store_true", help="also copy designs with status != ok")
+
+    sp = sub.add_parser("pack", help="ONE file with every design of the inputs (labels and currents unchanged)")
+    files_arg(sp)
+    sp.set_defaults(fn=cmd_pack, subset=False)
+    sp = sub.add_parser("subset", help="a smaller one-file dataset: designs, frequencies, which labels to keep",
+                        description=__import__("rka_py.datagen.dataset", fromlist=["x"]).__doc__,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    files_arg(sp)
+    sp.add_argument("--freqs", default=None, help="comma list of frequency indices (default: all)")
+    sp.add_argument("--coef", default="all", help="current labels kept (train/val designs): all | none | "
+                    "stride:K[:rotate] | count:N | phi:A,B[:theta|phi]")
+    sp.add_argument("--eval-coef", default=None, help="current labels kept on test / ood designs (default: --coef)")
+    sp.add_argument("--field", default="all", help="far-field / sigma labels kept (same syntax; default all)")
+    sp.add_argument("--seed", type=int, default=0, help="seed of count:N and of the rotation")
+    sp.set_defaults(fn=cmd_pack, subset=True)
 
     sp = sub.add_parser("render", help="render baseline + extreme designs to PNG")
     common(sp)

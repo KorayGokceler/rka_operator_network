@@ -5,6 +5,18 @@ import { formatBytes, formatInt } from '../../lib/format';
 
 const t = tr.training;
 
+/** One line of a `datagen subset` selection: frequencies, current / field label specs, splits. */
+function subsetText(spec: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const fr = spec.freq_indices;
+  if (Array.isArray(fr)) parts.push(`frekans ${fr.join(',')}`);
+  if (spec.coef) parts.push(`akım ${String(spec.coef)}`);
+  if (spec.eval_coef && spec.eval_coef !== spec.coef) parts.push(`test/ood akım ${String(spec.eval_coef)}`);
+  if (spec.field) parts.push(`alan ${String(spec.field)}`);
+  if (Array.isArray(spec.splits)) parts.push(`bölüm ${spec.splits.join(',')}`);
+  return parts.join(' · ');
+}
+
 function splitsText(s: Record<string, number>): string {
   return Object.entries(s)
     .map(([k, v]) => `${k} ${formatInt(v)}`)
@@ -109,8 +121,11 @@ export function ShardPicker(props: {
                     {` · ${formatBytes(f.size_bytes)}`}
                   </span>
                   {f.pack && (
-                    <span className="badge done" title={t.packTitle(f.pack.features.join(', '))}>
-                      {t.packed(f.pack.features.map((k) => k.split('_')[0]).join(' · '))}
+                    <span
+                      className="badge done"
+                      title={f.pack.subset ? t.subsetTitle(subsetText(f.pack.subset)) : t.packTitle(f.pack.sources)}
+                    >
+                      {f.pack.subset ? t.subsetBadge : t.packBadge}
                     </span>
                   )}
                   {f.on_drive && <span className="badge cancelled">{t.onDrive}</span>}
