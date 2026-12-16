@@ -6,7 +6,7 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | file | purpose |
 |---|---|
 | `rka.def` | Apptainer recipe: `rka_solve` (Release, MLFMA, no `-march=native`) + `rka_py` + gmsh |
-| `config.sh` | ACCOUNT, PARTITION, CPUS / MEM / TIME per profile, CORE_LIMIT (read from SLURM, default 160) and MAX_PARALLEL (= CORE_LIMIT / CPUS), DATA_ROOT on `/arf/scratch`, `container_prefix` |
+| `config.sh` | ACCOUNT, PARTITION, CPUS / MEM / TIME per profile, CORE_LIMIT (read from SLURM, default 224), GEN_PARTITIONS (CPU pool of `run`) and MAX_PARALLEL (= CORE_LIMIT / CPUS), DATA_ROOT on `/arf/scratch`, `container_prefix` |
 | `setup_env.sh` | build + check the `.sif` on a `debug` node |
 | `submit_datagen.sh` | `prepare` / `run` / `pilot` / `select`: array job over the missing tasks (resumable) |
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
@@ -35,8 +35,16 @@ every current; test + ood first. Total ~415 GB on scratch (`make_large2.py --n-n
 designs). The large2 run replaces the unfinished large_v1
 tasks (cancel them if you like: `scancel -n rka_large`).
 
+`run` sends the tasks to a **pool of CPU partitions** (`GEN_PARTITIONS`, default `orfoz:56,hamsi:28,barbun:20`,
+partition:cores per worker): one worker array per partition, each worker claims the next free task
+(`shards/claims/`), so the tasks run wherever cores are free and none twice. One process per design (4 per task,
+cores / 4 threads each), so a task's shard parts are the same on every partition. The concurrent-core limit
+(`CORE_LIMIT`) is read with `sacctmgr`, else 224; `CORE_LIMIT=448 ...` overrides it. A worker that finds no task
+left cancels the pending workers. `PARTITION=barbun ...` gives the old single-partition array job.
+
 ```bash
-cd ~/rka_operator_network && git fetch origin demo/sunum && git checkout demo/sunum && git pull
+cd ~/rka_operator_network && git fetch origin demo/sunum:refs/remotes/origin/demo/sunum
+git checkout -B demo/sunum --track origin/demo/sunum && git pull
 PROFILE=large2 bash cluster/truba/submit_datagen.sh prepare
 PROFILE=large2 bash cluster/truba/submit_datagen.sh run
 PROFILE=large2 bash cluster/truba/status.sh

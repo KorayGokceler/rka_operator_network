@@ -12,9 +12,53 @@ command -v module > /dev/null && module purge || true      # no host modules lea
 container_prefix
 echo "SLURM_JOB_ID ${SLURM_JOB_ID:-?}  SLURM_NODELIST ${SLURM_NODELIST:-?}  task ${SLURM_ARRAY_TASK_ID:-?}"
 
-# array index + TASK_OFFSET: submit_datagen.sh splits long task lists into arrays of at most MaxArraySize indices
-TASK=$(( ${SLURM_ARRAY_TASK_ID:?run as an array job} + ${TASK_OFFSET:-0} ))
 N_ALL=$(n_designs "$MANIFEST")
+N_TASKS=$(( (N_ALL + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
+CLAIM=""
+job_alive() {   # 0 while SLURM still lists job $1 (pending / running); unknown (no squeue, error): alive
+  local out
+  command -v squeue > /dev/null || return 0
+  if ! out=$(squeue -h -j "$1" -o %T 2>&1); then [[ $out == *nvalid* ]] && return 1; return 0; fi
+  [ -n "$out" ]
+}
+claim_task() {   # pool worker: take the first task that is neither done nor held by a live job (atomic mkdir)
+  local t c holder me=${SLURM_JOB_ID:-$$}
+  mkdir -p "$SHARD_DIR/claims"
+  for ((t = 0; t < N_TASKS; t++)); do
+    [ -f "$SHARD_DIR/task_$(printf '%05d' "$t").done" ] && continue
+    c=$SHARD_DIR/claims/task_$(printf '%05d' "$t")
+    if ! mkdir "$c" 2> /dev/null; then
+      holder=$(cat "$c/job" 2> /dev/null || true)
+      if [ -z "$holder" ]; then                     # being written this instant, or a crash in that instant
+        [ -n "$(find "$c" -maxdepth 0 -mmin +10 2> /dev/null)" ] || continue
+      elif job_alive "$holder"; then
+        continue
+      fi
+      mv "$c" "$c.stale.$me" 2> /dev/null || continue  # one taker wins
+      rm -rf "$c.stale.$me"
+      mkdir "$c" 2> /dev/null || continue
+      echo "stale claim of task $t (job ${holder:-?}) taken over" >&2
+    fi
+    echo "$me" > "$c/job"
+    echo "$(hostname) ${SLURM_JOB_PARTITION:-?} $(date -Is)" > "$c/info"
+    TASK=$t; CLAIM=$c
+    return 0
+  done
+  return 1
+}
+if [ "${POOL:-0}" = 1 ]; then
+  mkdir -p "$SHARD_DIR"
+  if ! claim_task; then
+    echo "no unclaimed task left: this worker exits; cancelling the still pending workers of $SLURM_JOB_NAME"
+    scancel -u "$USER" -t PENDING -n "${SLURM_JOB_NAME:?}" 2> /dev/null || true
+    exit 0
+  fi
+  trap 'rm -rf "$CLAIM"' EXIT                        # finished, failed or out of budget: the task is free again
+  echo "pool worker on ${SLURM_JOB_PARTITION:-?}: claimed task $TASK of $N_TASKS"
+else
+  # array index + TASK_OFFSET: submit_datagen.sh splits long task lists into arrays of at most MaxArraySize indices
+  TASK=$(( ${SLURM_ARRAY_TASK_ID:?run as an array job} + ${TASK_OFFSET:-0} ))
+fi
 START=$(( TASK * DESIGNS_PER_TASK ))
 COUNT=$(( N_ALL - START )); [ "$COUNT" -gt "$DESIGNS_PER_TASK" ] && COUNT=$DESIGNS_PER_TASK
 [ "$COUNT" -gt 0 ] || { echo "task $TASK is past the last design ($N_ALL), nothing to do"; exit 0; }

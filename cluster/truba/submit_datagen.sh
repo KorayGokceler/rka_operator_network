@@ -8,6 +8,9 @@
 #   bash cluster/truba/submit_datagen.sh select sel.json 1   # active-learning round 1 (list of {design_id, frequency_index, excitation_indices})
 #   PROFILE=pilot bash cluster/truba/submit_datagen.sh run   # the 18k MoM family
 #   CPUS=20 MAX_PARALLEL=8 MEM=32G TIME=2-00:00:00 DESIGNS_PER_TASK=2 bash ...  # any config.sh variable
+# `run` goes to a pool of CPU partitions (GEN_PARTITIONS in config.sh, default orfoz:56,hamsi:28,barbun:20): the
+# tasks start wherever cores are free.  GEN_PARTITIONS="barbun:40,orfoz:56" changes the pool; PARTITION=barbun gives
+# one partition only (the old behaviour).  Re-running while workers are queued or running is safe (claims).
 set -euo pipefail
 TRUBA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export TRUBA_DIR
@@ -88,9 +91,47 @@ submit() {
   done
 }
 
+submit_pool() {   # one worker array per partition of GEN_PARTITIONS; the workers claim tasks (gen_shard.sbatch)
+  local n_all n_tasks missing=() t spec p c m n idle JID procs any=0
+  n_all=$(n_designs "$MANIFEST_SRC")
+  n_tasks=$(( (n_all + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
+  for ((t = 0; t < n_tasks; t++)); do
+    [ -f "$SHARD_DIR/task_$(printf '%05d' "$t").done" ] || missing+=("$t")
+  done
+  procs=${POOL_PROCS:-$DESIGNS_PER_TASK}     # one process per design: the same shard parts on every partition
+  echo "profile $PROFILE  TAG $TAG → $OUT_DIR"
+  echo "  $n_all designs, $DESIGNS_PER_TASK per task, $n_tasks tasks, missing: ${#missing[@]}"
+  echo "  core limit $CORE_LIMIT ($CORE_LIMIT_SRC); pool $GEN_PARTITIONS; $procs processes per task, --mem $MEM, wall $TIME"
+  [ ${#missing[@]} -gt 0 ] || { echo "  nothing to submit"; return; }
+  [ "$DRY" = 1 ] || mkdir -p "$LOG_DIR" "$SHARD_DIR"
+  n=${#missing[@]}
+  IFS=, read -ra specs <<< "$GEN_PARTITIONS"
+  for spec in "${specs[@]}"; do
+    p=${spec%%:*}; c=${spec#*:}; [ "$c" = "$spec" ] && c=$CPUS
+    idle="?"
+    if [ "$DRY" != 1 ] && command -v sinfo > /dev/null; then
+      if [ -z "$(sinfo -h -p "$p" -o %P 2> /dev/null)" ]; then echo "  $p: no such partition, skipped"; continue; fi
+      idle=$(sinfo -h -p "$p" -o %C 2> /dev/null | head -1 | cut -d/ -f2)
+    fi
+    m=$(( CORE_LIMIT / c )); [ "$m" -ge 1 ] || m=1; [ "$m" -le "$n" ] || m=$n
+    if JID=$($SBATCH_CMD --parsable $(sbatch_common "$p") -c "$c" --mem="$MEM" -t "$TIME" --array="0-$(( n - 1 ))%$m" \
+          --job-name="rka_${PROFILE}" -o "$LOG_DIR/gen_${p}_%a_%A.out" \
+          --export="ALL,POOL=1,PROCS_PER_TASK=$procs" "$TRUBA_DIR/gen_shard.sbatch"); then
+      echo "  $p: workers of $c cores, <= $m at a time (idle cores in $p now: $idle) → job $JID"
+      any=1
+    else
+      echo "  $p: sbatch refused the job, skipped" >&2
+    fi
+  done
+  [ "$any" = 1 ] || { echo "no partition accepted the workers" >&2; exit 1; }
+  echo "  SLURM's core limit holds across the partitions (more workers just wait: AssocGrpCpuLimit)"
+}
+
 case "$MODE" in
   prepare) prepare ;;
-  run)     prepare; submit ;;
+  run)     prepare
+           if [ -n "$GEN_PARTITIONS" ] && [ -z "$_USER_PARTITION" ] && [ "${TEST_PILOT:-0}" != 1 ]; then submit_pool
+           else submit; fi ;;
   select)  # active-learning round: tasks over the designs named in the selection file
     SELFILE=${EXTRA[0]:?usage: submit_datagen.sh select sel.json ROUND}; ROUND=${EXTRA[1]:-1}
     TAG=${TAG}_round$ROUND; OUT_DIR=$DATA_ROOT/$TAG; SHARD_DIR=$OUT_DIR/shards; WORK_ROOT=$OUT_DIR/work; LOG_DIR=$OUT_DIR/logs; MANIFEST=$OUT_DIR/manifest.json

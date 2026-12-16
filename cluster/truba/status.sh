@@ -9,7 +9,11 @@ echo "$OUT_DIR"
 N_ALL=$(n_designs "$MANIFEST_SRC")
 N_TASKS=$(( (N_ALL + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
 DONE=$( (ls "$SHARD_DIR"/task_*.done 2> /dev/null || true) | wc -l)   # no marker yet: ls fails, pipefail must not exit
-echo "tasks done: $DONE / $N_TASKS   ($N_ALL designs, $DESIGNS_PER_TASK per task)"
+echo "tasks done: $DONE / $N_TASKS   ($N_ALL designs, $DESIGNS_PER_TASK per task)   core limit $CORE_LIMIT ($CORE_LIMIT_SRC)"
+# pool workers (submit_datagen.sh run): which task runs where (shards/claims/task_N/info: host partition start)
+for c in "$SHARD_DIR"/claims/task_*; do
+  [ -d "$c" ] && echo "  running: $(basename "$c")  job $(cat "$c/job" 2> /dev/null)  $(cat "$c/info" 2> /dev/null)"
+done
 shopt -s nullglob
 SHARDS=("$SHARD_DIR"/shard_*.h5)
 if [ ${#SHARDS[@]} -gt 0 ]; then

@@ -213,7 +213,7 @@ MAX_GB=15 bash cluster/truba/collect.sh export         # + Drive/Colab için inc
 ```
 
 `PROFILE=pilot` ile aynı komutlar 18k MoM ailesini (330 tasarım) üretir. Her `config.sh` değişkeni ortamdan geçersiz kılınır
-(`CPUS=… MAX_PARALLEL=… MEM=… TIME=… DESIGNS_PER_TASK=…`); `MAX_PARALLEL` verilmezse `CORE_LIMIT / CPUS` olur; `CORE_LIMIT` SLURM'dan okunur (`sacctmgr`: ilişki GrpTRES ya da QOS MaxTRESPU `cpu=`), bulunamazsa 160; `CORE_LIMIT=320` gibi elle de verilebilir. `MAX_PARALLEL × CPUS > CORE_LIMIT` ise `config.sh` hata verir.
+(`CPUS=… MAX_PARALLEL=… MEM=… TIME=… DESIGNS_PER_TASK=…`); `MAX_PARALLEL` verilmezse `CORE_LIMIT / CPUS` olur; `CORE_LIMIT` SLURM'dan okunur (`sacctmgr`: ilişki GrpTRES ya da QOS MaxTRESPU `cpu=`), bulunamazsa 224; `CORE_LIMIT=320` gibi elle de verilebilir. `run` görevleri CPU kuyruk havuzuna gönderir (`GEN_PARTITIONS`, varsayılan `orfoz:56,hamsi:28,barbun:20`): her kuyruğa bir işçi dizisi; yer açılan kuyruktaki işçi sıradaki boş görevi kilitler (`shards/claims/`), görev iki kez çalışmaz. `PARTITION=barbun` eski tek kuyruk davranışı. `MAX_PARALLEL × CPUS > CORE_LIMIT` ise `config.sh` hata verir.
 
 **Pilot (large profilinin) planı.** Amaç: tam üretimden önce 3 tasarım × 1 frekans × 362 uyarım ile
 (i) uçak için GMRES yineleme sayısını (bütçedeki varsayım: küre yinelemesinin **3.5×'ı**, makul aralık 2–5×), (ii) uyarım başına

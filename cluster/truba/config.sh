@@ -30,9 +30,14 @@ fi
 
 # ── SLURM (check the current limits: `sinfo`, `lssrv`; TRUBA docs "Kuyruk Bilgisi") ──
 # Concurrent-core limit (CORE_LIMIT): read from SLURM (association GrpTRES cpu=, else the QOS MaxTRESPerUser cpu=),
-# 160 (standard TRUBA user) if neither says; set CORE_LIMIT=... to override.  MAX_PARALLEL defaults to
-# CORE_LIMIT / CPUS.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per core.  (orfoz needs >= 56
-# cores per job, hamsi multiples of 28.)
+# 224 (4 x 56, half orfoz nodes) if neither says; set CORE_LIMIT=... to override.  MAX_PARALLEL defaults to
+# CORE_LIMIT / CPUS.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per core.  orfoz: 112-core
+# nodes, jobs of >= 56 cores.  hamsi: multiples of 28.
+#
+# `submit_datagen.sh run` uses a POOL over the CPU partitions GEN_PARTITIONS (partition:cores per worker): one worker
+# array per partition; whichever partition has room starts workers, each worker claims the next unclaimed task
+# (shards/claims/), so the tasks go wherever cores are free and nothing runs twice.  Setting PARTITION=... (or
+# GEN_PARTITIONS=) gives the old single-partition array job.
 case "$PROFILE" in
   pilot) _P=barbun; _C=20; _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
   *)     _P=barbun; _C=20; _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
@@ -47,11 +52,16 @@ detect_core_limit() {   # prints the concurrent-core limit SLURM reports for $US
   fi
   echo "${v#cpu=}"
 }
-PARTITION=${PARTITION:-$_P}
+_USER_PARTITION=${PARTITION:-}
+PARTITION=${PARTITION:-$_P}            # single-partition jobs (pilot, select, PARTITION=... runs, dataset jobs)
+GEN_PARTITIONS=${GEN_PARTITIONS-orfoz:56,hamsi:28,barbun:20}   # pool of `run` (see above); empty: single partition
 CPUS=${CPUS:-$_C}                      # cores per task = OpenMP threads of rka_solve (OMP_NUM_THREADS = CPUS)
-if [ -z "${CORE_LIMIT:-}" ] && [ -z "${SLURM_JOB_ID:-}" ]; then CORE_LIMIT=$(detect_core_limit); fi
-CORE_LIMIT=${CORE_LIMIT:-160}
-export CORE_LIMIT                      # jobs inherit it (--export=ALL) instead of asking sacctmgr again
+if [ -n "${CORE_LIMIT:-}" ]; then CORE_LIMIT_SRC=${CORE_LIMIT_SRC:-set by hand}
+elif [ -z "${SLURM_JOB_ID:-}" ]; then
+  CORE_LIMIT=$(detect_core_limit); CORE_LIMIT_SRC="sacctmgr"
+fi
+if [ -z "${CORE_LIMIT:-}" ]; then CORE_LIMIT=224; CORE_LIMIT_SRC="default: SLURM reports none"; fi
+export CORE_LIMIT CORE_LIMIT_SRC                     # jobs inherit it (--export=ALL) instead of asking sacctmgr again
 MAX_PARALLEL=${MAX_PARALLEL:-$(( CORE_LIMIT / CPUS > 0 ? CORE_LIMIT / CPUS : 1 ))}   # array tasks at the same time
 MEM=${MEM:-$_MEM}                      # --mem per task (large needs more than pilot per design; see docs budget table)
 TIME=${TIME:-$_T}                      # wall time per task; the job is resumable at frequency level (re-submit)
