@@ -404,6 +404,15 @@ def test_committed_manifests_match_the_spec():
         assert np.all((x >= lo) & (x <= hi)) == (d["split"] != "ood") and d["labels"] is None
     p = read_manifest(REPO / "cluster/truba/manifests/pilot_v1.json")
     assert len(p["designs"]) == 330
+    m2 = read_manifest(REPO / "cluster/truba/manifests/large2_v1.json")        # extension: new train designs
+    prof2 = Profile.from_dict(m2["profile"])
+    assert prof2.to_dict() == PROFILES["large2"].to_dict()
+    ids2 = [d["id"] for d in m2["designs"]]
+    assert ids2[0] == "d000240" and len(ids2) == 200 and not set(ids2) & {d["id"] for d in m["designs"]}
+    assert all(d["split"] == "train" for d in m2["designs"])
+    assert np.bincount([d["coeff_offset"] for d in m2["designs"]]).tolist() == [10] * 20
+    F = np.array([d["frequencies_hz"] for d in m2["designs"]])
+    assert F.min() >= 10e9 and F.max() <= 15e9 and (np.diff(F, axis=1) > 0).all()
 
 
 def test_austin_error_metric():
@@ -424,3 +433,105 @@ def test_austin_phi_mapping(tmp_path):
     p, d, _ = load_austin(tmp_path, "ref_rcs", "V", 5.12e9)
     assert np.all(np.diff(p) > 0) and p[0] == 0.0
     np.testing.assert_allclose(d, -20.0 - (180.0 - p) / 10.0)
+
+
+# ---------------------------------------------------------------------------------------------
+# per-design sampling: rotated current excitations, jittered frequencies
+# ---------------------------------------------------------------------------------------------
+def test_rotated_coefficients_cover_every_excitation():
+    for k in (3, 4, 10, 20):
+        p = get_profile("large2", coeff_every=k)
+        base = get_profile("large", coeff_every=k).coeff_excitations()
+        sets = [get_profile("large2", coeff_every=k, coeff_offset=o).coeff_excitations() for o in range(k)]
+        assert np.array_equal(sets[0], base)                              # offset 0 = the plain set
+        assert len({s.size for s in sets}) == 1                           # same count for every offset
+        assert set(np.concatenate(sets).tolist()) == set(range(p.n_exc))  # together: every angle x polarization
+        for s in sets:
+            pol = s % p.n_pol
+            assert 0 < (pol == 0).sum() and 0 < (pol == 1).sum()
+
+
+def test_per_design_sampling_offsets_and_frequencies():
+    from rka_py.datagen.sampling import design_profile
+    prof = tiny_profile(frequencies_hz=[10e9, 11e9, 12e9, 13e9], coeff_every=4, coeff_rotate=True, freq_jitter=1.0)
+    m = plan_designs(prof, n_train=16, n_val=4, n_test=4, n_ood=2, seed=3)
+    assert m["policy"]["coeff_rotate"] and m["policy"]["freq_jitter"] == 1.0
+    by = {}
+    for d in m["designs"]:
+        by.setdefault(d["split"], []).append(d)
+    for sp, ds in by.items():
+        offs = [d["coeff_offset"] for d in ds]
+        assert all(0 <= o < 4 for o in offs)
+        full = len(ds) // 4 * 4                                           # complete blocks use every offset once
+        for b in range(0, full, 4):
+            assert sorted(offs[b:b + 4]) == [0, 1, 2, 3]
+    grid = np.asarray(prof.frequencies_hz)
+    jit = by["train"] + by["val"]
+    F = np.array([d["frequencies_hz"] for d in jit])
+    assert F.shape == (20, 4) and (F >= grid[0]).all() and (F <= grid[-1]).all()
+    assert (np.diff(F, axis=1) > 0).all() and np.all(np.abs(F - grid) <= 0.5e9 + 1)      # within each band
+    for j in range(1, 3):                                                   # Latin hypercube: one design per stratum
+        u = (F[:, j] - (grid[j] - 0.5e9)) / 1e9
+        assert sorted(np.floor(u * 20).astype(int).tolist()) == list(range(20))
+    assert all("frequencies_hz" not in d for d in by["test"] + by["ood"])  # test / ood keep the grid
+    m2 = plan_designs(prof, n_train=16, n_val=4, n_test=4, n_ood=2, seed=3)
+    assert m2["designs"] == m["designs"]                                    # deterministic
+    d0 = jit[0]
+    dp = design_profile(prof, d0)
+    assert dp.frequencies_hz == d0["frequencies_hz"] and dp.coeff_offset == d0["coeff_offset"]
+    assert design_profile(prof, {"id": "x"}) is prof
+    plain = plan_designs(tiny_profile(), n_train=3, n_val=0, n_test=1, n_ood=0, seed=1)
+    assert all("coeff_offset" not in d and "frequencies_hz" not in d for d in plain["designs"])
+
+
+def test_end_to_end_rotated_and_jittered(tmp_path, solver):
+    pytest.importorskip("gmsh")
+    import os
+    from rka_py.datagen import cli
+    from rka_py.datagen.sampling import design_profile
+    from rka_py.datagen.standin import standin_aircraft
+
+    v, t = standin_aircraft(0.016)
+    base = tmp_path / "base.npz"
+    np.savez(base, v=v, t=t.astype(np.int32), info=json.dumps({"n_unknowns": 0}))
+    prof = tiny_profile(frequencies_hz=[1.4e9, 1.6e9], mesh_edge_m=0.016, phi_step=60.0, coeff_every=2,
+                        coeff_rotate=True, freq_jitter=1.0)
+    pj = tmp_path / "profile.json"
+    pj.write_text(json.dumps(prof.to_dict()))
+    man = tmp_path / "man.json"
+    common = ["--profile", str(pj), "--base-mesh", str(base)]
+    assert cli.main(["plan", *common, "--out", str(man), "--n-train", "2", "--n-val", "0", "--n-test", "1",
+                     "--n-ood", "0", "--id-offset", "500"]) == 0
+    m = read_manifest(man)
+    assert [d["id"] for d in m["designs"]] == ["d000500", "d000501", "d000502"]
+    os.environ["RKA_SOLVER_PATH"] = solver
+    shard = tmp_path / "shards" / "s0.h5"
+    run = ["run", *common, "--manifest", str(man), "--out", str(shard), "--threads", "2"]
+    assert cli.main(run) == 0
+    assert cli.main(run) == 0                                               # resume: nothing solved again
+    with h5py.File(shard, "r") as f:
+        assert np.allclose(f.attrs["frequencies_hz"], prof.frequencies_hz)  # root keeps the nominal grid
+        for d in m["designs"]:
+            g = f[f"designs/{d['id']}"]
+            dp = design_profile(prof, d)
+            assert np.array_equal(g["coeff_exc_index"][()], dp.coeff_excitations())
+            if d["split"] == "test":
+                assert "frequencies_hz" not in g.attrs
+            else:
+                assert np.allclose(g.attrs["frequencies_hz"], d["frequencies_hz"])
+            assert int(g.attrs.get("coeff_offset", 0)) == d["coeff_offset"]
+            assert np.isfinite(g["coeff_re"][()]).all() and np.isfinite(g["sigma_m2"][()]).all()
+    # the label really is at the design's own frequency: sigma differs from a nominal-grid solve
+    jit = m["designs"][0]
+    assert abs(jit["frequencies_hz"][0] - prof.frequencies_hz[0]) > 1e6
+    merged = tmp_path / "merged.h5"
+    merge_shards([shard], merged)
+    with h5py.File(merged, "r") as f:
+        assert np.allclose(f[f"designs/{jit['id']}"].attrs["frequencies_hz"], jit["frequencies_hz"])
+    try:
+        from rka_surrogate.data import RcsDataset
+    except ImportError:
+        return
+    ds = RcsDataset(str(shard), {"preload": False}, splits=["train", "test"], mode="none")
+    got = {des["id"]: des["freqs"] for des in ds.designs}
+    assert np.allclose(got[jit["id"]], jit["frequencies_hz"]) and np.allclose(got["d000502"], prof.frequencies_hz)

@@ -31,7 +31,7 @@ def _design_matrix(ds: RcsDataset, rows):
         if des["params"] is None:
             raise ValueError("baselines need design parameters (/designs/<id> attr 'params')")
         p = (des["params"] - lo) / span
-        fn = (np.log(info.freqs[f]) - np.log(f_lo)) / max(np.log(f_hi) - np.log(f_lo), 1e-9) if f_hi > f_lo else 0.0
+        fn = (np.log(des["freqs"][f]) - np.log(f_lo)) / max(np.log(f_hi) - np.log(f_lo), 1e-9) if f_hi > f_lo else 0.0
         ph = np.deg2rad(ds.exc_phi[exc])
         th = np.deg2rad(ds.exc_theta[exc])
         x = np.column_stack([np.tile(p, (len(exc), 1)), np.full(len(exc), fn), np.cos(ph), np.sin(ph), np.cos(th), ds.exc_pol[exc]])

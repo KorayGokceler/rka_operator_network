@@ -14,7 +14,7 @@ import numpy as np
 
 from .profiles import PROFILES, Profile, get_profile
 
-PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20)}
+PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0)}
 
 
 def _log(msg: str) -> None:
@@ -70,7 +70,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
             return bool(rep["valid"])
     m = plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin, test_seed=args.test_seed,
                      frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
-                     validate=validate)
+                     validate=validate, id_offset=args.id_offset)
     from .sampling import write_manifest as _w
     _w(args.out, m)
     n = len(m["designs"])
@@ -94,7 +94,7 @@ def _selection_map(path: str | Path) -> dict[str, dict[int, set[int]]]:
 
 def cmd_run(args: argparse.Namespace) -> int:
     from .run_design import DesignRunner
-    from .sampling import design_label_map, read_manifest
+    from .sampling import design_label_map, design_profile, read_manifest
     from .shard import ShardWriter
 
     man = read_manifest(args.manifest)
@@ -138,7 +138,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             d = by_id[did]
             t0 = time.monotonic()
             res = runner.run_design(did, d["params"], d["split"], label_maps[did], deadline=deadline,
-                                    round_index=args.round)
+                                    round_index=args.round, profile=design_profile(p, d))
             if res.status == "pending":
                 n_pending += 1
                 _log(f"[{k + 1}/{len(ids)}] {did}: PENDING ({res.reason}); work files kept")
@@ -213,6 +213,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--frac-exc", type=float, default=1.0, help="fraction of excitations simulated for train/val designs")
     sp.add_argument("--frac-freq", type=float, default=1.0, help="fraction of frequencies simulated for train/val designs")
     sp.add_argument("--n-test-full", type=int, default=None, help="number of test designs simulated fully (default all)")
+    sp.add_argument("--id-offset", type=int, default=0,
+                    help="first design number (d{offset:06d}): a new manifest that extends an existing dataset")
     sp.add_argument("--no-validate", action="store_true", help="do not reject geometrically invalid designs")
     sp.set_defaults(fn=cmd_plan)
 

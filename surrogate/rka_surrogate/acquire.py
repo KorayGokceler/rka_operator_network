@@ -33,11 +33,11 @@ def fit_cost_model(ds: RcsDataset):
         for f in range(c.shape[0]):
             v = np.nanmedian(c[f])
             if np.isfinite(v) and v > 0:
-                xs.append([1.0, np.log(des["n_unknowns"]), np.log(ds.info.freqs[f])])
+                xs.append([1.0, np.log(des["n_unknowns"]), np.log(des["freqs"][f])])
                 ys.append(np.log(v))
     if len(ys) >= 4 and np.ptp(np.array(xs)[:, 1]) > 0:
         coef, *_ = np.linalg.lstsq(np.array(xs), np.array(ys), rcond=None)
-        return lambda d, f: float(np.exp(coef @ [1.0, np.log(max(ds.designs[d]["n_unknowns"], 1)), np.log(ds.info.freqs[f])]))
+        return lambda d, f: float(np.exp(coef @ [1.0, np.log(max(ds.designs[d]["n_unknowns"], 1)), np.log(ds.designs[d]["freqs"][f])]))
     med = float(np.exp(np.median(ys))) if ys else 1.0
     return lambda d, f: med
 
@@ -63,7 +63,7 @@ def acquire(ens: Ensemble, ds: RcsDataset, block_angles: int = 10, budget_second
             u = float(pred["unc_db"][i][todo].mean())
             c_each = cost_fn(d, f)
             cost = float(sum(known[e] if (known is not None and np.isfinite(known[e])) else c_each for e in todo))
-            items.append(dict(design=des["id"], shard=des["path"], frequency_index=int(f), frequency_hz=float(ds.info.freqs[f]),
+            items.append(dict(design=des["id"], shard=des["path"], frequency_index=int(f), frequency_hz=float(des["freqs"][f]),
                               excitations=[int(e) for e in todo], uncertainty_db=u, est_cost_s=cost, score=u / max(cost, 1e-9)))
     items.sort(key=lambda r: -r["score"])
     sel, tot = [], 0.0

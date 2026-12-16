@@ -279,6 +279,10 @@ class MergedDesign:
     solver_method: str = ""
     n_groups: int = 0
     mesh_quality: dict[str, Any] = field(default_factory=dict)
+    extra_attrs: dict[str, Any] = field(default_factory=dict)   # KEEP_ATTRS of the first ok group
+
+
+KEEP_ATTRS = ("frequencies_hz", "coeff_offset", "peak_memory_bytes", "solver_vertex_dev_m")
 
 
 class ShardSet:
@@ -341,6 +345,7 @@ class ShardSet:
         md.vertices = g_first["vertices"][()]
         md.triangles, md.rwg = self._topology(f_first, g_first)
         md.mesh_quality = json.loads(str(g_first.attrs.get("mesh_quality", "{}")))
+        md.extra_attrs = {k: g_first.attrs[k] for k in KEEP_ATTRS if k in g_first.attrs}
         sig = np.full(g_first["sigma_m2"].shape, np.nan, dtype=np.float32)
         ffr, ffi = sig.copy(), sig.copy()
         mask = np.zeros(g_first["label_mask"].shape, dtype=np.uint8)
@@ -407,7 +412,8 @@ def merge_shards(paths: Iterable[str | Path], out: str | Path, profile: Profile 
                                    triangles=md.triangles, rwg=md.rwg, sigma=md.sigma, ff_re=md.far_field.real,
                                    ff_im=md.far_field.imag, mask=md.mask, t_exc=md.t_exc, setup_seconds=md.setup_seconds,
                                    solve_seconds=md.solve_seconds, max_rel_residual=md.max_rel_residual,
-                                   n_iterations=md.n_iterations, coeff_exc_index=cidx, coeff_loader=loader)
+                                   n_iterations=md.n_iterations, coeff_exc_index=cidx, coeff_loader=loader,
+                                   extra_attrs=dict(md.extra_attrs))
                 w.write_design(rec)
                 counts["ok"] += 1
         return counts

@@ -165,7 +165,7 @@ def predict_splits(runs: Sequence[str], shards: str, splits: Sequence[str], cach
         out[f"{sp}/design"] = np.array([d for d, _ in items])
         out[f"{sp}/design_id"] = np.array([ds.designs[d]["id"] for d, _ in items])
         out[f"{sp}/freq_idx"] = np.array([f for _, f in items])
-        out[f"{sp}/freq_hz"] = np.array([ds.info.freqs[f] for _, f in items])
+        out[f"{sp}/freq_hz"] = np.array([ds.designs[d]["freqs"][f] for d, f in items])
         P = [ds.designs[d]["params"] for d, _ in items]
         out[f"{sp}/params"] = np.stack(P) if all(p is not None for p in P) else np.zeros((n, 0))
         out["phi"], out["theta"], out["pol"] = ds.exc_phi, ds.exc_theta, ds.exc_pol

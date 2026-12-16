@@ -63,7 +63,7 @@ def current_errors(models, ds, device: str = "cpu", max_exc_per_item: Optional[i
         pred /= len(models)
         g = ds._file(des["path"])["designs"][des["id"]]
         n = pred.shape[1]
-        freq = float(des["info"].freqs[f])
+        freq = float(des["freqs"][f])
         for j, s in enumerate(slots):
             t = np.asarray(g["coeff_re"][f, int(s)], np.float64) + 1j * np.asarray(g["coeff_im"][f, int(s)], np.float64)
             t = t[:n]

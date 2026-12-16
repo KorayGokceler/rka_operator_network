@@ -263,13 +263,33 @@ class DesignRunner:
 
     # -- main ----------------------------------------------------------------------
     def run_design(self, design_id: str, params: dict[str, float] | np.ndarray, split: str,
-                   label_map: dict[int, list[int]], deadline: float | None = None, round_index: int = 0) -> RunOutcome:
+                   label_map: dict[int, list[int]], deadline: float | None = None, round_index: int = 0,
+                   profile: Profile | None = None) -> RunOutcome:
         """Simulate ``label_map`` = {frequency_index: global excitation indices} of one design.
 
         ``deadline``: ``time.monotonic()`` value after which no further solver run is started / allowed to
-        continue (the design is then ``pending`` and resumes later).
+        continue (the design is then ``pending`` and resumes later).  ``profile``: this design's own profile
+        (sampling.design_profile: its frequencies / coefficient offset); default the runner's profile.
         """
+        if profile is None or profile is self.profile:
+            return self._run_design(design_id, params, split, label_map, deadline, round_index)
+        base = self.profile
+        self.profile = profile
+        try:
+            return self._run_design(design_id, params, split, label_map, deadline, round_index, base)
+        finally:
+            self.profile = base
+
+    def _run_design(self, design_id: str, params: dict[str, float] | np.ndarray, split: str,
+                    label_map: dict[int, list[int]], deadline: float | None, round_index: int,
+                    base: Profile | None = None) -> RunOutcome:
         p = self.profile
+        # what differs from the shard's (base) profile is part of the run key and stored with the design
+        own: dict[str, Any] = {}
+        if base is not None and list(p.frequencies_hz) != list(base.frequencies_hz):
+            own["frequencies_hz"] = [float(x) for x in p.frequencies_hz]
+        if base is not None and int(p.coeff_offset) != int(base.coeff_offset):
+            own["coeff_offset"] = int(p.coeff_offset)
         t_begin = time.monotonic()
         pv = param_vector(params)
         ddir = self.work / design_id
@@ -299,8 +319,11 @@ class DesignRunner:
         for fi in sorted(label_map):
             runs = plan_solver_runs(label_map[fi], Np, p.method)
             for run in runs:
-                key = hashlib.sha1(json.dumps([fi, run.phi_idx, run.pol_idx, p.coeff_every, p.method, p.solver,
-                                               p.mlfma, [round(float(x), 6) for x in pv]]).encode()).hexdigest()[:10]
+                kl = [fi, run.phi_idx, run.pol_idx, p.coeff_every, p.method, p.solver, p.mlfma,
+                      [round(float(x), 6) for x in pv]]
+                if own:         # (only then: keeps the keys -- and the resumable work files -- of plain profiles)
+                    kl.append([float(p.frequencies_hz[fi]), int(p.coeff_offset)])
+                key = hashlib.sha1(json.dumps(kl).encode()).hexdigest()[:10]
                 name = f"f{fi}_{key}"
                 meta_path, h5 = ddir / f"{name}.json", ddir / f"{name}.h5"
                 parsed = None
@@ -331,6 +354,10 @@ class DesignRunner:
                 self._merge(acc, fi, info, h5)
         rec = self._record(design_id, pv, split, mesh_q, round_index, acc, solved_v, solved_t, solved_rwg,
                            n_unknowns, method, ddir, v)
+        if "frequencies_hz" in own:
+            rec.extra_attrs["frequencies_hz"] = np.asarray(own["frequencies_hz"], dtype=np.float64)
+        if "coeff_offset" in own:
+            rec.extra_attrs["coeff_offset"] = int(own["coeff_offset"])
         return RunOutcome("ok", rec, "", time.monotonic() - t_begin, done, skipped)
 
     # -- helpers ---------------------------------------------------------------------

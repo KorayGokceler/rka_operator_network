@@ -372,7 +372,8 @@ def import_designs(store: Store, shards: Shards, designs: Sequence[str], freq_in
     for did in designs:
         g, at = shards.group(did), shards.attrs(did)
         file = shards.file_of(did)
-        freqs = np.asarray(at["frequencies_hz"], np.float64)
+        freqs = np.asarray(g.attrs["frequencies_hz"] if "frequencies_hz" in g.attrs else at["frequencies_hz"],
+                           np.float64)                      # the design's own frequencies (jittered sampling) if any
         fis = list(range(freqs.size)) if freq_indices is None else [int(x) for x in freq_indices]
         bad = [fi for fi in fis if not 0 <= fi < freqs.size]
         if bad:

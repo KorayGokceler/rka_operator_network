@@ -170,6 +170,36 @@ _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok
                "interp_idx", "interp_w", "symmetric", "n_tokens")
 
 
+def feature_key(cfg: dict) -> str:
+    """Name of the precomputed-feature set a data config needs (packed datasets: /features/<key>/<design>)."""
+    tb = cfg.get("token_budget")
+    sd = float(cfg.get("sharp_deg", 30.0))
+    return (f"T{int(tb) if tb else 'all'}_{cfg.get('token_method', 'auto')}_knn{int(cfg.get('knn', 8))}"
+            f"_ik{int(cfg.get('interp_k', 4))}_sd{sd:g}")
+
+
+FEATURE_ARRAYS = ("tok_feat", "tok_x", "tok_n", "tok_w", "edge_index", "interp_idx", "interp_w")
+FEATURE_SCALARS = ("L", "center", "tok_spacing", "symmetric", "n_tokens")
+
+
+def write_features(group, dc: "DesignCache") -> None:
+    """Store the static features of one design in an (empty) HDF5 group (packed datasets)."""
+    for k in FEATURE_ARRAYS:
+        a = np.asarray(getattr(dc, k))
+        group.create_dataset(k, data=a, compression="gzip", compression_opts=4, shuffle=True)
+    for k in FEATURE_SCALARS:
+        v = getattr(dc, k)
+        group.attrs[k] = np.asarray(v) if isinstance(v, np.ndarray) else v
+
+
+def read_features(group, vertices, triangles, rwg) -> "DesignCache":
+    a = group.attrs
+    return DesignCache(vertices=np.asarray(vertices, dtype=np.float32), triangles=np.asarray(triangles, dtype=np.int32),
+                       rwg=rwg, L=float(a["L"]), center=np.asarray(a["center"], dtype=np.float32),
+                       tok_spacing=float(a["tok_spacing"]), symmetric=bool(a["symmetric"]), n_tokens=int(a["n_tokens"]),
+                       **{k: np.asarray(group[k]) for k in FEATURE_ARRAYS})
+
+
 def _cache_path(cache_dir, shard, design, cfg, topo_sig) -> str:
     key = json.dumps([os.path.abspath(shard), design, cfg.get("token_budget"), cfg.get("token_method"), cfg.get("knn"),
                       cfg.get("interp_k"), cfg.get("sharp_deg"), topo_sig], sort_keys=True)
@@ -250,9 +280,14 @@ class RcsDataset(torch.utils.data.Dataset):
                 fidx = list(range(info.freqs.size)) if self.cfg["freq_indices"] is None else list(self.cfg["freq_indices"])
                 fidx = [i for i in fidx if mask[i].any() or "sigma_m2" not in g]
                 coef_idx = np.asarray(g["coeff_exc_index"], dtype=np.int64) if "coeff_exc_index" in g else np.zeros(0, np.int64)
+                freqs = info.freqs                   # a design may have its own frequencies (jittered sampling)
+                if "frequencies_hz" in g.attrs:
+                    freqs = np.asarray(g.attrs["frequencies_hz"], dtype=np.float64).reshape(-1)
+                    if freqs.size != info.freqs.size:
+                        raise ValueError(f"{path}:{did}: {freqs.size} frequencies, the shard grid has {info.freqs.size}")
                 self.designs.append(dict(
                     path=path, id=did, split=split, sigma=np.nan_to_num(sig),
-                    F=np.nan_to_num(F), mask=mask, cost=cost, coef_idx=coef_idx, freq_idx=fidx, info=info,
+                    F=np.nan_to_num(F), mask=mask, cost=cost, coef_idx=coef_idx, freq_idx=fidx, info=info, freqs=freqs,
                     params=np.asarray(g.attrs["params"], dtype=np.float64) if "params" in g.attrs else None,
                     n_unknowns=int(g.attrs.get("n_unknowns", 0))))
 
@@ -293,6 +328,11 @@ class RcsDataset(torch.utils.data.Dataset):
         verts = np.asarray(self._file(des["path"])["designs"][des["id"]]["vertices"], dtype=np.float64)
         cd = self.cfg.get("cache_dir")
         dc = None
+        fg = self._file(des["path"]).get(f"features/{feature_key(self.cfg)}/{des['id']}")
+        if fg is not None and not self.cfg.get("fine_features"):       # packed dataset: precomputed on the cluster
+            dc = _attach_anchors(read_features(fg, verts, tri, rwg), self.cfg.get("anchors"))
+            self._caches[d] = dc
+            return dc
         if cd:
             os.makedirs(cd, exist_ok=True)
             p = _cache_path(cd, des["path"], des["id"], self.cfg, int(tri.shape[0]))
@@ -370,7 +410,7 @@ class RcsDataset(torch.utils.data.Dataset):
             sel = np.arange(E)
             emask = des["mask"][f].copy()
         out = dict(
-            design=d, freq_idx=f, verts=dc.vertices, tris=dc.triangles, L=dc.L, center=dc.center, freq_hz=float(info.freqs[f]),
+            design=d, freq_idx=f, verts=dc.vertices, tris=dc.triangles, L=dc.L, center=dc.center, freq_hz=float(des["freqs"][f]),
             tok_feat=dc.tok_feat, tok_x=dc.tok_x, tok_n=dc.tok_n, tok_w=dc.tok_w, tok_spacing=dc.tok_spacing,
             edge_index=dc.edge_index, interp_idx=dc.interp_idx, interp_w=dc.interp_w,
             exc_theta=theta[sel].astype(np.float32), exc_phi=phi[sel].astype(np.float32), exc_pol=pol[sel].astype(np.int64),

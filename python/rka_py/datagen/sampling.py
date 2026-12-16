@@ -133,14 +133,67 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
             _subset(np.random.default_rng([seed, 11, j]), profile.n_freq, profile.n_exc, frac_freq, frac_exc))
     for j in range(x_ood.shape[0]):
         add(x_ood[j], "ood", None)
+    per_design_sampling(designs, profile, seed)
     return {
         "format": MANIFEST_FORMAT, "format_version": 1, "profile": profile.to_dict(),
         "param_names": list(PARAM_NAMES), "param_lo": lo.tolist(), "param_hi": hi.tolist(),
         "seed": seed, "test_seed": seed + 1000 if test_seed is None else test_seed, "ood_margin": ood_margin,
-        "policy": {"frac_exc": frac_exc, "frac_freq": frac_freq, "n_test_full": n_test_full},
+        "policy": {"frac_exc": frac_exc, "frac_freq": frac_freq, "n_test_full": n_test_full,
+                   "coeff_rotate": bool(profile.coeff_rotate), "freq_jitter": float(profile.freq_jitter),
+                   "freq_grid_splits": list(profile.freq_grid_splits)},
         "n_rejected": len(rejected), "rejected": rejected[:200],
         "designs": designs,
     }
+
+
+def per_design_sampling(designs: list[dict[str, Any]], profile: Profile, seed: int) -> None:
+    """Adds ``coeff_offset`` / ``frequencies_hz`` to the manifest designs when the profile asks for them.
+
+    coeff_rotate: within every split, each block of ``coeff_every`` designs uses every offset 0..coeff_every-1 once
+    (random order), so the stored currents of the split cover all angles and both polarizations evenly.
+    freq_jitter: designs outside ``freq_grid_splits`` get f_j + jitter * step_j * (u - 1/2) per grid frequency j, with
+    u a Latin-hypercube sample over those designs (each frequency band is covered evenly), reflected at the band
+    edges, rounded to 1 MHz.  The frequency index keeps its meaning (the j-th band of the grid)."""
+    if profile.coeff_rotate and int(profile.coeff_every) > 1:
+        k = int(profile.coeff_every)
+        rng = np.random.default_rng([seed, 20])
+        by_split: dict[str, list[dict[str, Any]]] = {}
+        for d in designs:
+            by_split.setdefault(d["split"], []).append(d)
+        for sp in sorted(by_split):
+            ds = by_split[sp]
+            offs = np.concatenate([rng.permutation(k) for _ in range(-(-len(ds) // k))])[:len(ds)]
+            for d, o in zip(ds, offs):
+                d["coeff_offset"] = int(o)
+    if profile.freq_jitter > 0 and profile.n_freq > 1:
+        f = np.asarray(profile.frequencies_hz, dtype=np.float64)
+        lo, hi = float(f.min()), float(f.max())
+        step = np.gradient(f)
+        ds = [d for d in designs if d["split"] not in set(profile.freq_grid_splits)]
+        n = len(ds)
+        if n:
+            rng = np.random.default_rng([seed, 21])
+            u = (np.stack([rng.permutation(n) for _ in range(f.size)], 1) + rng.uniform(size=(n, f.size))) / n
+            fj = f[None] + min(float(profile.freq_jitter), 1.0) * step[None] * (u - 0.5)
+            fj = np.where(fj < lo, 2 * lo - fj, fj)
+            fj = np.where(fj > hi, 2 * hi - fj, fj)
+            fj = np.sort(np.round(fj / 1e6) * 1e6, axis=1)
+            for d, row in zip(ds, fj):
+                d["frequencies_hz"] = [float(x) for x in row]
+
+
+def design_profile(profile: Profile, design: dict[str, Any]) -> Profile:
+    """The profile of one manifest design (its own frequencies / coefficient offset, if the manifest gives them)."""
+    from dataclasses import replace
+    kw: dict[str, Any] = {}
+    if design.get("frequencies_hz"):
+        fr = [float(x) for x in design["frequencies_hz"]]
+        if len(fr) != profile.n_freq:
+            raise ValueError(f"{design.get('id')}: {len(fr)} frequencies, the profile has {profile.n_freq}")
+        kw["frequencies_hz"] = fr
+    if design.get("coeff_offset") is not None:
+        kw["coeff_offset"] = int(design["coeff_offset"])
+    return replace(profile, **kw) if kw else profile
 
 
 def write_manifest(path: str | Path, manifest: dict[str, Any]) -> None:

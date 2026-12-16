@@ -12,9 +12,32 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
-| `manifests/` | committed design manifests (`large_v1.json`, `pilot_v1.json`) |
+| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`) |
 | `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
 | `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
+
+## Second round: `large2` (rotated current angles, jittered frequencies)
+
+`large2` is the `large` solver setup (same mesh, MLFMA, 362 excitations, 19 stored currents per frequency, same cost
+per design) with two sampling changes, written per design into `manifests/large2_v1.json` (200 new train designs,
+`d000240`-`d000439`; test / ood stay those of large_v1):
+
+* **current angles**: each design stores its currents at its own rotation (`coeff_offset` 0-19, 10 designs each) of
+  the 19-excitation set; together the designs cover all 181 angles x 2 polarizations instead of the same 19.
+* **frequencies**: each design is solved at its own 9 frequencies, one per 0.625 GHz band of the 10-15 GHz grid (Latin
+  hypercube over the designs), so the frequency axis is covered continuously. The frequency index keeps its meaning
+  (j-th band); the shard root keeps the nominal grid, the design group has `frequencies_hz` (and `coeff_offset`).
+
+```bash
+cd ~/rka_operator_network && git fetch origin demo/sunum && git checkout demo/sunum && git pull
+PROFILE=large2 bash cluster/truba/submit_datagen.sh prepare
+PROFILE=large2 bash cluster/truba/submit_datagen.sh run
+PROFILE=large2 bash cluster/truba/status.sh
+```
+
+The shards go to `/arf/scratch/$USER/rka_surrogate/large2_v1/shards` (own TAG). The code change is backward
+compatible: large_v1 runs keep their run keys and stored-current set. The surrogate loader reads both kinds; put the
+large_v1 and large2_v1 shards (or one packed file, below) in the same dataset.
 
 ## Sunum modeli (presentation model from the ~200 large shards)
 

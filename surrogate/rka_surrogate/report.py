@@ -150,7 +150,7 @@ def _read_json(path: str) -> Optional[dict]:
 
 def _item_name(ds: RcsDataset, d: int, f: int) -> str:
     des = ds.designs[d]
-    return f"{des['id']} @ {des['info'].freqs[f] / 1e9:.3g} GHz"
+    return f"{des['id']} @ {des['freqs'][f] / 1e9:.3g} GHz"
 
 
 def _key(ds: RcsDataset, d: int, f: int) -> tuple:
@@ -230,7 +230,7 @@ def plot_design(path: str, ds: RcsDataset, d: int, runs: list[tuple[str, dict]],
             if ph.size and ph.min() <= nose[1] <= ph.max():
                 ax.axvline(nose[1], color="#999999", linewidth=0.8, linestyle="--")
             _style(ax)
-            ax.set_title(f"{des['info'].freqs[f] / 1e9:.4g} GHz, tx {ds.info.pols[p]} (co-pol)", fontsize=9)
+            ax.set_title(f"{des['freqs'][f] / 1e9:.4g} GHz, tx {ds.info.pols[p]} (co-pol)", fontsize=9)
             if c == 0:
                 ax.set_ylabel("sigma (dBsm)")
             if r == len(freqs) - 1:

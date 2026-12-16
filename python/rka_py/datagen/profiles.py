@@ -45,6 +45,13 @@ class Profile:
     phi_step: float = 1.0
     polarizations: list[str] = field(default_factory=lambda: ["theta", "phi"])
     coeff_every: int = 10         # RWG coefficients stored for ~ n_exc / coeff_every excitations (see coeff_excitations)
+    coeff_offset: int = 0         # rotation 0..coeff_every-1 of that set (see coeff_excitations); per design (manifest)
+    # sampling policy of `plan` (written per design into the manifest, see sampling.plan_designs):
+    coeff_rotate: bool = False    # every design gets its own coeff_offset (balanced over 0..coeff_every-1): across the
+                                  # dataset the stored currents cover every angle / polarization, not the same few
+    freq_jitter: float = 0.0      # > 0: designs of the splits not in freq_grid_splits get their own frequencies
+                                  # f_j + freq_jitter * step * (u - 1/2), u stratified over the designs (Latin hypercube)
+    freq_grid_splits: list[str] = field(default_factory=lambda: ["test", "ood"])   # these keep the nominal grid
     save_rwg: bool = True
     # resources / budgets (hints for run_design and for the sbatch templates)
     threads: int = 4
@@ -107,6 +114,14 @@ class Profile:
                 break
             out.append(e)
             j += 1
+        off = int(self.coeff_offset) % k if k > 0 else 0
+        if off:
+            if k % npol == 0:   # rotate in (angle, polarization): angle step a = k / npol; offset o shifts the angles
+                a = k // npol   # by o % a and cycles the polarizations by o // a -> offsets 0..k-1 cover every exc.
+                s, flip = off % a, off // a
+                out = sorted({((a * j + s) % self.n_phi) * npol + (j + flip) % npol for j in range(len(out))})
+            else:               # odd stride: the polarization already cycles; a plain shift covers everything
+                out = sorted({(e + off) % self.n_exc for e in out})
         return np.asarray(out, dtype=np.int32)
 
     def excitation_angles(self) -> tuple[np.ndarray, np.ndarray]:
@@ -137,6 +152,11 @@ PROFILES: dict[str, Profile] = {
         description="PRIME scale model 10-15 GHz (9 freq), N~66k (2 mm mesh), MLFMA + GMRES(50) + SAI, 362 exc/freq",
     ),
 }
+# large2: the large solver setup, but every design stores its currents at its own (rotated) angles and train / val
+# designs are solved at their own jittered frequencies (test / ood keep the 9-point grid) -- same cost per design.
+PROFILES["large2"] = replace(
+    PROFILES["large"], name="large2", coeff_rotate=True, freq_jitter=1.0,
+    description="large + per-design rotated current angles + per-design jittered frequencies (train/val)")
 
 
 def get_profile(spec: str | dict | Profile, **overrides: Any) -> Profile:

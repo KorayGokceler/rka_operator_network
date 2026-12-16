@@ -108,7 +108,7 @@ def main(argv=None):
         d = next(i for i, des in enumerate(ds.designs) if des["id"] == a.design)
         tri, rwg = ds._topology(d)
         v = np.asarray(ds._file(ds.designs[d]["path"])["designs"][a.design]["vertices"], dtype=np.float64)
-        t, freq = tri, float(ds.info.freqs[a.freq_index])
+        t, freq = tri, float(ds.designs[d]["freqs"][a.freq_index])
         theta, phi, pol = ds.exc_theta, ds.exc_phi, ds.exc_pol
         exc_index = np.arange(theta.size)
         if a.job_config:

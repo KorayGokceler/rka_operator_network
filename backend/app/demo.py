@@ -821,15 +821,16 @@ class DemoService:
         if d is None:
             return None, []
         m = fam.meta
-        fi = int(np.argmin(np.abs(m.freqs - freq_hz)))
         npol = len(m.pols)
-        info: dict[str, Any] = {"design": d["id"], "file": Path(d["file"]).name, "split": d["split"],
-                                "params": {n: float(x) for n, x in zip(m.param_names, d["params"])},
-                                "distance": round(d["distance"], 4), "frequency_hz": float(m.freqs[fi]),
-                                "rcs": None, "current": None}
         arrays: list[tuple[str, np.ndarray]] = []
         with h5py.File(d["file"], "r") as f:
             g = f["designs"][d["id"]]
+            freqs = np.asarray(g.attrs["frequencies_hz"], np.float64) if "frequencies_hz" in g.attrs else m.freqs
+            fi = int(np.argmin(np.abs(freqs - freq_hz)))
+            info: dict[str, Any] = {"design": d["id"], "file": Path(d["file"]).name, "split": d["split"],
+                                    "params": {n: float(x) for n, x in zip(m.param_names, d["params"])},
+                                    "distance": round(d["distance"], 4), "frequency_hz": float(freqs[fi]),
+                                    "rcs": None, "current": None}
             if "sigma_m2" in g:
                 s = np.asarray(g["sigma_m2"][fi], np.float64).reshape(m.phi.size, npol, 2)
                 if "label_mask" in g:
