@@ -404,18 +404,19 @@ def test_committed_manifests_match_the_spec():
         assert np.all((x >= lo) & (x <= hi)) == (d["split"] != "ood") and d["labels"] is None
     p = read_manifest(REPO / "cluster/truba/manifests/pilot_v1.json")
     assert len(p["designs"]) == 330
-    m2 = read_manifest(REPO / "cluster/truba/manifests/large2_v1.json")        # v1 re-solved + 200 new train
+    m2 = read_manifest(REPO / "cluster/truba/manifests/large2_v1.json")        # large_v1 re-solved, every current
     assert Profile.from_dict(m2["profile"]).to_dict() == PROFILES["large2"].to_dict()
     assert PROFILES["large2"].coeff_every == 1
     d2 = m2["designs"]
     ids2 = [d["id"] for d in d2]
-    assert len(ids2) == 440 and len(set(ids2)) == 440
-    assert set(ids2) == {f"d{i:06d}" for i in range(440)}
+    assert len(ids2) == 240 and len(set(ids2)) == 240
+    assert set(ids2) == {f"d{i:06d}" for i in range(240)}
     assert {s: sum(d["split"] == s for d in d2) for s in ("train", "val", "test", "ood")} == \
-        {"train": 400, "val": 0, "test": 20, "ood": 20}
+        {"train": 200, "val": 0, "test": 20, "ood": 20}
     assert all(d["split"] in ("test", "ood") for d in d2[:40])               # eval designs solved first
     v1 = {d["id"]: d["params"] for d in m["designs"]}
-    assert all(np.allclose(d["params"], v1[d["id"]]) for d in d2 if d["id"] in v1)
+    sp = {d["id"]: d["split"] for d in m["designs"]}
+    assert all(np.allclose(d["params"], v1[d["id"]]) and d["split"] == sp[d["id"]] for d in d2)
     assert not any("coeff_offset" in d for d in d2)
     for d in d2:
         if d["split"] == "train":

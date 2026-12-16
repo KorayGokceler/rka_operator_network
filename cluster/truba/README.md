@@ -30,8 +30,9 @@ with two changes, written per design into `manifests/large2_v1.json` (`manifests
   meaning (j-th band); the shard root keeps the nominal grid, the design group has `frequencies_hz`. Test / ood stay
   on the grid.
 
-440 designs: the 240 large_v1 designs (same ids and parameters, re-solved with every current; test + ood first) and
-200 new train designs `d000240`-`d000439`. Total ~770 GB on scratch. The large2 run replaces the unfinished large_v1
+240 designs: the large_v1 designs (same ids, parameters and splits: 200 train, 20 test, 20 ood), re-solved with
+every current; test + ood first. Total ~415 GB on scratch (`make_large2.py --n-new N` would append N new train
+designs). The large2 run replaces the unfinished large_v1
 tasks (cancel them if you like: `scancel -n rka_large`).
 
 ```bash
@@ -79,8 +80,8 @@ its own rotation of that set: the designs together cover every angle) | `count:N
 label is still trained on (current loss only), and the reverse (σ loss only).
 
 Size: one current label = 532 kB (N = 66,474). `stride:K` keeps ~362 / K excitations per frequency, so e.g.
-400 train designs x 9 frequencies x `stride:20:rotate` (19) ≈ 68k current snapshots ≈ 36 GB; `stride:10:rotate` ≈ 73
-GB. σ / far-field labels and the meshes are small (~25 MB per design). Download with scp / WinSCP
+200 train designs x 9 frequencies x `stride:20:rotate` (19) ≈ 34k current snapshots ≈ 18 GB; `stride:10:rotate` (37)
+≈ 67k ≈ 35 GB; `stride:5:rotate` ≈ 70 GB. σ / far-field labels and the meshes are small (~25 MB per design). Download with scp / WinSCP
 (`/arf/scratch/$USER/rka_surrogate/datasets/<name>.h5`) and upload to `MyDrive/rka/`.
 
 `INPUTS="..."` overrides the input files (globs, several words), e.g. both rounds into one pack:
