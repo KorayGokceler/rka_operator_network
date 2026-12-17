@@ -71,6 +71,9 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
                                "help": "high: TF32 matmuls on Ampere+ for the fp32 parts (null = torch default)"},
     "train.progress_bar": {"type": "bool", "default": True, "help": "Lightning progress bar in the log (off in the UI)"},
     "train.check_val_every_n_epoch": {"type": "int", "nullable": True},
+    "train.ckpt_every_min": {"type": "float", "default": 15,
+                             "help": "also write last.ckpt every N minutes of training, independent of validation "
+                                     "('Devam ettir' resumes from it; 0 = only at validation)"},
     "train.metrics_jsonl": {"type": "bool", "default": True, "help": "write <run>/metrics.jsonl (loss curves of the web UI)"},
     "train.trainer_kwargs": {"type": "dict", "default": {},
                              "help": "further pytorch_lightning.Trainer options, e.g. {val_check_interval: 500, "
@@ -120,6 +123,7 @@ RANGES: dict[str, tuple[Optional[float], Optional[float]]] = {
     "train.warmup_steps": (0, None), "train.min_lr_ratio": (0, 1), "train.decay_frac": (0, 1), "train.ema_decay": (0, 0.99999),
     "train.val_coef_exc": (1, 100000), "train.gradient_clip_val": (0, None), "train.log_every_n_steps": (1, None),
     "train.check_val_every_n_epoch": (1, None), "train.patience": (0, None), "train.ensemble": (1, 1),
+    "train.ckpt_every_min": (0, None),
 }
 
 

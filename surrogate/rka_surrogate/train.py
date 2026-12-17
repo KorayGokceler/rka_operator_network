@@ -11,6 +11,7 @@ import json
 import math
 import os
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -513,7 +514,14 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     tag = "val_loss" if monitor == "val/loss" else (monitor or "").split("/")[-1]
     ckpt = ModelCheckpoint(dirpath=run_dir, filename=f"best-epoch={{epoch:02d}}-{tag}={{{monitor}:.4f}}" if monitor else "last",
                            auto_insert_metric_name=False, save_top_k=1 if monitor else 0, save_last=True, monitor=monitor, mode="min")
-    cbs = [ckpt, LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
+    cbs = [ckpt]
+    # train.ckpt_every_min: last.ckpt also every N minutes of training, independent of validation (a slow model with
+    # validation every few thousand steps would otherwise lose hours when the runtime dies); 0 = only at validation
+    every = float(tc.get("ckpt_every_min", 15) or 0)
+    if every > 0:
+        cbs.append(ModelCheckpoint(dirpath=run_dir, filename="last", save_top_k=0, save_last=True,
+                                   train_time_interval=timedelta(minutes=every)))
+    cbs += [LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
            RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds), *extra_callbacks]
     if tc.get("metrics_jsonl", True):     # <run>/metrics.jsonl: loss curves per term for the web UI
         cbs.append(MetricsLog(os.path.join(run_dir, "metrics.jsonl"), every_n=int(tc.get("log_every_n_steps", 10))))

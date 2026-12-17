@@ -101,6 +101,41 @@ def test_ema_wsd_val_coef_training_and_resume(tiny_shard, tmp_path):
 
 
 @pytest.mark.slow
+def test_time_based_last_checkpoint_before_validation(tiny_shard, tmp_path):
+    """train.ckpt_every_min writes last.ckpt during training, before the first validation (slow models validate
+    rarely); 0 keeps the old behaviour (checkpoints only at validation)."""
+    import pytorch_lightning as pl
+    from rka_surrogate.config import load_config
+    from rka_surrogate.train import train_one
+    torch.set_num_threads(2)
+
+    class Probe(pl.Callback):
+        def __init__(self, path):
+            self.path, self.seen = path, []
+
+        def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+            self.seen.append((trainer.global_step, os.path.isfile(self.path)))
+
+    for every, expect in ((1e-6, True), (0, False)):
+        run = str(tmp_path / f"run{every}")
+        ov = {"data.shards": str(tiny_shard), "data.token_budget": 120, "data.n_exc_per_item": 12, "data.batch_size": 1,
+              "model.dim": 32, "model.n_blocks": 1, "model.rff_dim": 16, "model.head_dim": 32, "model.cond_dim": 16,
+              "model.exc_chunk": 12, "train.max_epochs": 1, "train.max_steps": -1, "train.warmup_steps": 1,
+              "train.ckpt_every_min": every, "train.ema_decay": 0.9, "train.log_every_n_steps": 1,
+              "train.progress_bar": False,
+              "log_dir": str(tmp_path)}
+        probe = Probe(os.path.join(run, "last.ckpt"))
+        train_one(load_config(None, ov), 0, run, extra_callbacks=(probe,))
+        assert len(probe.seen) >= 2
+        # Lightning runs checkpoint callbacks last: the probe of batch 2 sees what batch 1 saved (before validation)
+        assert probe.seen[1][1] is expect
+        assert os.path.isfile(os.path.join(run, "last.ckpt"))      # end of the run (validation) as before
+        if expect:
+            ck = torch.load(os.path.join(run, "last.ckpt"), map_location="cpu", weights_only=False)
+            assert "raw_model_state" in ck            # EMA + raw weights: "Devam ettir" restores both
+
+
+@pytest.mark.slow
 def test_monitor_coef_rel_held_out_frequency_and_freq_terms(tiny_shard, tmp_path):
     """train.monitor = val/coef_rel names / selects the best checkpoint by the surface-current error;
     data.train_freq_indices keeps frequencies out of training only; model.freq_terms sizes the kL embedding."""
