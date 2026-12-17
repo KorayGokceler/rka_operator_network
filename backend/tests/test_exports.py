@@ -33,3 +33,16 @@ def test_safe_name():
 def test_default_export_dir_is_under_the_data_dir(tmp_path):
     with TestClient(create_app(make_settings(tmp_path))) as c:
         assert c.get("/api/exports").json()["dir"] == str(tmp_path / "data" / "exports")
+
+
+def test_export_dir_from_the_environment(tmp_path, monkeypatch):
+    from backend.app.settings import Settings
+    monkeypatch.delenv("RKA_EXPORT_DIR", raising=False)
+    monkeypatch.setenv("RKA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RKA_DATASET_DIRS", f"{tmp_path / 'drive' / 'rka'}:{tmp_path / 'other'}")
+    assert Settings.from_env().export_dir == tmp_path / "drive" / "rka" / "exports"     # Colab: MyDrive/rka/exports
+    monkeypatch.setenv("RKA_EXPORT_DIR", str(tmp_path / "x"))
+    assert Settings.from_env().export_dir == tmp_path / "x"
+    monkeypatch.delenv("RKA_EXPORT_DIR")
+    monkeypatch.delenv("RKA_DATASET_DIRS")
+    assert Settings.from_env().export_dir == tmp_path / "data" / "exports"

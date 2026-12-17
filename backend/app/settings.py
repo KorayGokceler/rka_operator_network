@@ -95,7 +95,13 @@ class Settings:
         )
         s.dataset_dirs = _paths(env.get("RKA_DATASET_DIRS")) or [s.data_dir / "datasets"]
         s.model_dirs = _paths(env.get("RKA_MODEL_DIRS"))
-        s.export_dir = Path(env["RKA_EXPORT_DIR"]).expanduser() if env.get("RKA_EXPORT_DIR") else s.data_dir / "exports"
+        # PNG exports: RKA_EXPORT_DIR, else next to the first dataset folder (Colab: Drive MyDrive/rka/exports)
+        if env.get("RKA_EXPORT_DIR"):
+            s.export_dir = Path(env["RKA_EXPORT_DIR"]).expanduser()
+        elif _paths(env.get("RKA_DATASET_DIRS")):
+            s.export_dir = _paths(env.get("RKA_DATASET_DIRS"))[0] / "exports"
+        else:
+            s.export_dir = s.data_dir / "exports"
         s.surrogate_device = env.get("RKA_SURROGATE_DEVICE", "cpu")
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]
