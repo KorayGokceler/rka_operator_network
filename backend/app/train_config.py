@@ -23,12 +23,13 @@ SUNUM_SWEEP = CONFIG_DIR / "sweeps" / "prime_akim.yaml"
 SECTIONS = ("data", "model", "loss", "train", "metrics")
 SECTION_TITLES = {"general": "Genel", "data": "Veri", "model": "Model", "loss": "Kayıp fonksiyonu", "train": "Eğitim",
                   "metrics": "Metrikler"}
-READ_ONLY = {"data.shards", "exp_name", "log_dir"}            # set by the backend (shard selection, run directory)
+READ_ONLY = {"data.shards", "exp_name", "log_dir",            # set by the backend (shard selection, run directory)
+             "data.query"}                                     # derived from model.decoder (config.resolve_derived)
 DICT_KEYS = {"train.trainer_kwargs"}                          # edited as one YAML mapping
 
 CHOICES: dict[str, list[Any]] = {
     "model.backbone": ["galerkin", "transolver", "anchor"],
-    "model.decoder": ["interp", "xattn"],
+    "model.decoder": ["interp", "xattn", "query"],
     "train.schedule": ["cosine", "wsd", "onecycle", "constant"],
     "train.monitor": ["val/loss", "val/coef_rel"],
     "train.precision": ["auto", "32-true", "16-mixed", "bf16-mixed"],
@@ -59,6 +60,18 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "model.fused_head": {"type": "bool", "default": False, "help": "GPU efficiency: fused FiLM + head matmul (exact algebra)"},
     "model.fused_mp": {"type": "bool", "default": False, "help": "GPU efficiency: fused local message passing (exact algebra)"},
     "model.compile": {"type": "bool", "default": False, "help": "torch.compile hot parts (~1-3 min compile; try once, keep if faster)"},
+    # AB-UPT query decoder (model.decoder=query). The model.query_* keys carry no "default" here: they come from the
+    # model package defaults (a preset must not hand them to a model version that does not know them).
+    "data.n_query": {"type": "int", "default": 4096,
+                     "help": "model.decoder=query: random query RWGs per training item (pointwise current loss; "
+                             "evaluation decodes every RWG)"},
+    "data.query": {"type": "bool", "help": "ship random query RWGs in training (set automatically by model.decoder=query)"},
+    "model.query_chunk": {"type": "int", "help": "model.decoder=query: RWG queries per chunk when every RWG is decoded "
+                                                 "(memory; does not change the result)"},
+    "model.query_farfield": {"type": "bool", "help": "model.decoder=query: evaluation / inference far field from the "
+                                                     "query currents of all RWGs (false: token interpolation)"},
+    "loss.coef_tok": {"type": "float", "default": 0.0,
+                      "help": "model.decoder=query: weight of the same current loss at the token RWGs (0 = off)"},
     "train.schedule": {"type": "str", "default": "cosine"},
     "train.min_lr_ratio": {"type": "float", "default": 0.01},
     "train.decay_frac": {"type": "float", "default": 0.2},
@@ -116,8 +129,9 @@ RANGES: dict[str, tuple[Optional[float], Optional[float]]] = {
     "model.freq_terms": (1, 32), "model.exc_chunk": (1, 4096), "model.rule_points": (1, 64), "model.n_slices": (1, 4096),
     "model.n_anchors": (1, 1 << 20), "model.head_mix_layers": (0, 16), "model.enrich_waves": (0, 64),
     "model.dec_dim": (1, 4096), "model.dec_heads": (1, 64), "model.dec_head_dim": (1, 4096), "model.dec_chunk": (1, None),
-    "model.fine_chunk": (1, None),
+    "model.fine_chunk": (1, None), "data.n_query": (0, None), "model.query_chunk": (1, None),
     "loss.sigma": (0, None), "loss.F": (0, None), "loss.coef": (0, None), "loss.sector": (0, None), "loss.rank": (0, None),
+    "loss.coef_tok": (0, None),
     "loss.lobe_weight": (0, None), "loss.floor_db": (1, 300), "loss.sector_deg": (0, 180),
     "train.max_epochs": (1, None), "train.max_steps": (-1, 10 ** 9), "train.lr": (1e-8, 1.0), "train.weight_decay": (0, 10),
     "train.warmup_steps": (0, None), "train.min_lr_ratio": (0, 1), "train.decay_frac": (0, 1), "train.ema_decay": (0, 0.99999),
@@ -285,7 +299,8 @@ def presets() -> list[dict[str, Any]]:
     if sw is not None:
         out.insert(0, {"id": "sunum", "label": "Sunum (PRIME, akım odaklı)", "variants": list(sw["variants"]),
                        "description": "surrogate/configs/sweeps/prime_akim.yaml: gpu24.yaml + akım odaklı ayarlar "
-                                      "(loss.coef 3, 8 katsayılı uyarım, freq_terms 3, EMA 0.999, val/coef_rel)."})
+                                      "(loss.coef 3, 8 katsayılı uyarım, freq_terms 3, EMA 0.999, val/coef_rel); "
+                                      "akim_query: AB-UPT sorgu çözücüsü (rastgele RWG'lerde noktasal akım kaybı)."})
     return out
 
 
@@ -446,7 +461,7 @@ def _known_cached(_sig: tuple) -> dict[str, dict[str, Any]]:
     for k in list(out):           # numbers written as integers in one file and floats in another
         if out[k].get("type") == "int" and k in RANGES and isinstance(RANGES[k][1], float):
             out[k]["type"] = "float"
-    for k in ("loss.sigma", "loss.F", "loss.coef", "loss.sector", "loss.rank", "loss.lobe_weight", "loss.floor_db",
+    for k in ("loss.sigma", "loss.F", "loss.coef", "loss.coef_tok", "loss.sector", "loss.rank", "loss.lobe_weight", "loss.floor_db",
               "loss.sector_deg", "loss.nose_theta_deg", "loss.nose_phi_deg", "loss.f_eps", "loss.rank_temp_db",
               "loss.rank_margin_db", "train.lr", "train.weight_decay", "train.gradient_clip_val", "data.sharp_deg",
               "data.label_fraction", "model.dropout", "model.enrich_max", "metrics.thresh_dbsm", "train.ema_decay",
@@ -545,6 +560,8 @@ def validate(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     d, h = out.get("model.dim"), out.get("model.n_heads")
     if isinstance(d, int) and isinstance(h, int) and h > 0 and d % h:
         errors.append(f"model.dim ({d}) model.n_heads ({h}) ile tam bölünmeli")
+    if out.get("model.decoder") == "query" and out.get("model.backbone", "galerkin") != "anchor":
+        errors.append("model.decoder query yalnız model.backbone anchor ile çalışır")
     if str(out.get("train.monitor", "")).startswith("val/coef") and not out.get("train.val_coef"):
         errors.append("train.monitor val/coef_rel için train.val_coef açık olmalı")
     tfi = out.get("data.train_freq_indices")

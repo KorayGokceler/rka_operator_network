@@ -59,9 +59,19 @@ def load_config(path=None, overrides=None) -> ConfigDict:
 
 def resolve_derived(cfg: dict) -> dict:
     """Settings implied by others (in place, returns cfg): model.decoder=xattn needs data.fine_features;
+    model.decoder=query (AB-UPT query decoder, anchor backbone only) needs data.fine_features (evaluation decodes every
+    RWG) and data.query (the training dataset ships random query RWGs, data.n_query per item);
     data.anchors=auto -> model.n_anchors for the anchor backbone (else off)."""
-    if (cfg.get("model") or {}).get("decoder", "interp") == "xattn":
+    m = cfg.get("model") or {}
+    dec = m.get("decoder", "interp")
+    if dec == "xattn":
         cfg.setdefault("data", {})["fine_features"] = True
+    elif dec == "query":
+        if m.get("backbone", "galerkin") != "anchor":
+            raise ValueError(f"model.decoder=query needs model.backbone=anchor (got {m.get('backbone', 'galerkin')!r})")
+        d = cfg.setdefault("data", {})
+        d["fine_features"] = True
+        d["query"] = True
     d = cfg.get("data") or {}
     if d.get("anchors") == "auto":      # precompute exactly the anchors the model uses (anchor backbone only)
         m = cfg.get("model") or {}

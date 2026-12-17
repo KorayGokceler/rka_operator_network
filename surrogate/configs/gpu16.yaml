@@ -26,7 +26,8 @@ data:
   mirror_augment: false          # xz-mirror (phi -> -phi) augmentation for mirror-symmetric designs
   cache_dir: cache/large_T8192   # npz cache of the per-design features (speeds up restarts on Colab)
   batch_size: 2
-  fine_features: false          # ship the features of every RWG (needed by model.decoder: xattn; set automatically)
+  fine_features: false          # ship the features of every RWG (needed by model.decoder: xattn | query; set automatically)
+  n_query: 4096                  # model.decoder=query: random query RWGs per training item (pointwise current loss)
   group_by_freq: false           # true: every training batch holds designs at one frequency (needed by loss.rank)
   num_workers: 2                 # hide h5 coefficient reads + collate (~6 MB/item at N = 66k)
   pin_memory: true
@@ -63,6 +64,8 @@ model:
   enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
   decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
                                  #   PO + per-excitation correction at every RWG; sets data.fine_features automatically)
+                                 #   | query (AB-UPT: every RWG is a query through the trunk blocks, attending to the
+                                 #   anchors; trains on data.n_query random RWGs per item; needs backbone: anchor)
   dec_dim: 64                    # xattn: per-RWG embedding width
   dec_heads: 4
   dec_head_dim: 64               # xattn: hidden width of the per-excitation MLP at every RWG
@@ -84,6 +87,7 @@ loss:
   rank: 0.0                      # > 0: pairwise ranking loss of the nose-sector means across the batch (Spearman)
   rank_temp_db: 1.0
   rank_margin_db: 0.25
+  coef_tok: 0.0                  # model.decoder=query: > 0 adds the same current loss at the token RWGs
 
 train:
   max_epochs: 10000

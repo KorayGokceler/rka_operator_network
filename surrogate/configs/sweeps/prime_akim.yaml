@@ -1,6 +1,7 @@
 # Presentation model: the large PRIME profile (N ~ 66.5k RWG, 9 freq 10-15 GHz, 362 exc/freq), surface-current oriented
-# (the ~200 TRUBA shards). Two token budgets side by side (one GPU each); the checkpoint with the lowest validation
-# surface-current error (val/coef_rel) is kept, and the sweep evaluates val/test/ood incl. the current rel-L2 at the end.
+# (the ~200 TRUBA shards). Two token budgets side by side and the AB-UPT query decoder (one GPU each); the checkpoint
+# with the lowest validation surface-current error (val/coef_rel) is kept, and the sweep evaluates val/test/ood incl.
+# the current rel-L2 at the end (query decoder: val/coef_rel over all N RWGs, comparable with the interp variants).
 #
 #   TRUBA (palamut A100, 2 GPUs at once, ~1-2 h):
 #     SWEEP=surrogate/configs/sweeps/prime_akim.yaml bash cluster/truba/submit_sweep.sh
@@ -32,3 +33,6 @@ common:
 variants:
   akim_T4096: {data.token_budget: 4096}
   akim_T8192: {data.token_budget: 8192}
+  # AB-UPT query decoder: pointwise current loss on data.n_query random RWGs per item (no interpolation floor);
+  # far field from the token interpolation in training, from the all-RWG query currents at inference
+  akim_query: {model.decoder: query, data.token_budget: 4096, data.n_query: 4096}
