@@ -41,6 +41,9 @@ partition:cores per worker): one worker array per partition, each worker claims 
 cores / 4 threads each), so a task's shard parts are the same on every partition. The concurrent-core limit
 (`CORE_LIMIT`) is read with `sacctmgr`, else 224; `CORE_LIMIT=448 ...` overrides it. A worker that finds no task
 left cancels the pending workers. `PARTITION=barbun ...` gives the old single-partition array job.
+Per-user submit limit (`QOSMaxSubmitJobPerUserLimit`): a refused array is resubmitted with half the workers.
+A broken node fails every worker within seconds (exit 127 on all of them): keep jobs off it with
+`EXCLUDE_NODES=barbun73 ...` at submit time, or for queued workers `scontrol update JobId=<id> ExcNodeList=barbun73`.
 
 ```bash
 cd ~/rka_operator_network && git fetch origin demo/sunum:refs/remotes/origin/demo/sunum

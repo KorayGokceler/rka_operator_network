@@ -377,7 +377,11 @@ def test_truba_dry_run_prints_sane_sbatch_commands():
     for c, cores, par in zip(cmd, (56, 56, 20), (4, 4, 11)):
         assert f"-c {cores} " in c and f"--array=0-59%{par}" in c and "POOL=1,PROCS_PER_TASK=4" in c
         assert "--chdir=/arf/scratch/" in c and "gen_shard.sbatch" in c and "--mem=24G" in c and "-t 1-00:00:00" in c
-    assert "core limit 224 (set by hand)" in r.stdout
+    assert "core limit 224 (set by hand)" in r.stdout and "--exclude" not in r.stderr
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True,
+                       env=dict(base, PROFILE="large", CORE_LIMIT="224", GEN_PARTITIONS="barbun:20", EXCLUDE_NODES="barbun73"))
+    cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
+    assert len(cmd) == 1 and "-p barbun " in cmd[0] and "--exclude=barbun73" in cmd[0] and "--array=0-59%11" in cmd[0]
     # per-user submit limit (100 queued jobs): orfoz takes 60, hamsi is retried with 30, barbun ends at 7
     import tempfile
     with tempfile.TemporaryDirectory() as td:

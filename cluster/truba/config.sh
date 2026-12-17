@@ -29,6 +29,7 @@ if [ -z "${TAG:-}" ]; then             # one TAG = one consistent dataset; chang
 fi
 
 # ── SLURM (check the current limits: `sinfo`, `lssrv`; TRUBA docs "Kuyruk Bilgisi") ──
+# EXCLUDE_NODES=barbun73,barbun12: never place jobs there (a broken node fails every job within seconds).
 # Concurrent-core limit (CORE_LIMIT): read from SLURM (association GrpTRES cpu=, else the QOS MaxTRESPerUser cpu=),
 # 224 (4 x 56, half orfoz nodes) if neither says; set CORE_LIMIT=... to override.  MAX_PARALLEL defaults to
 # CORE_LIMIT / CPUS.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per core.  orfoz: 112-core
@@ -97,9 +98,9 @@ container_prefix() {
       --bind "$bind" --pwd "$REPO_DIR" "$CONTAINER")
 }
 
-sbatch_common() {   # common sbatch / srun flags: partition, account, scratch working directory
+sbatch_common() {   # common sbatch / srun flags: partition, account, scratch working directory, excluded nodes
   [ "${DRY_RUN:-0}" = 1 ] || mkdir -p "$JOB_CWD"
-  echo "-p $1 ${ACCOUNT:+-A $ACCOUNT} --chdir=$JOB_CWD"
+  echo "-p $1 ${ACCOUNT:+-A $ACCOUNT} --chdir=$JOB_CWD${EXCLUDE_NODES:+ --exclude=$EXCLUDE_NODES}"
 }
 
 n_designs() {   # number of designs in the manifest (the pilot-of-large uses the first PILOT_DESIGNS only)
