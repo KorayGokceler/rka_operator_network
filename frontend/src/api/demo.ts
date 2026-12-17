@@ -26,6 +26,9 @@ export interface DemoModel {
   match: 'exact' | 'family' | 'pattern' | null;
   token_budget?: number | null;
   backbone?: string | null;
+  decoder?: string | null;
+  /** rcs (RcsOperator) | abupt (AbuptOperator) */
+  arch?: string | null;
   /** val_loss of the best checkpoint (lower is better) */
   val_loss?: number | null;
   loaded: boolean;
@@ -96,6 +99,29 @@ export interface DemoReference {
   frequency_hz: number;
   rcs: DemoRcsCut | null;
   current: DemoCurrentMeta | null;
+}
+
+/** A validation design of the selected model's training data (GET /demo/families/{id}/val). */
+export interface DemoValExample {
+  design: string;
+  file: string;
+  /** split as the training run sees it (data.val_fraction carve-out applied) */
+  split: string;
+  /** split stored in the shard */
+  stored_split: string;
+  params: Record<string, number>;
+  /** the design's own frequencies (data.freq_indices applied) */
+  frequencies_hz: number[];
+}
+
+export interface DemoValExamples {
+  family: string;
+  model: string | null;
+  val_fraction: number;
+  val_splits: string[];
+  /** run: the run's training shards were found; family: all files of the family */
+  source: 'run' | 'family';
+  examples: DemoValExample[];
 }
 
 export interface DemoMeta {
@@ -197,6 +223,9 @@ export async function getDemoBaseMesh(familyId: string): Promise<MeshData> {
   return parseMeshBin(buf);
 }
 
+export const getDemoValExamples = (familyId: string, model: string | null) =>
+  requestJson<DemoValExamples>(`/demo/families/${encodeURIComponent(familyId)}/val`, undefined, model ? { model } : undefined);
+
 export const warmupDemo = (family: string, model: string | null) =>
   requestJson<{ family: string; model: { device: string; load_seconds: number } | null }>('/demo/warmup', {
     method: 'POST',
@@ -241,6 +270,17 @@ export const useDemoBaseMesh = (familyId: string | null) =>
     staleTime: Infinity,
     gcTime: 10 * 60_000,
     retry: 1,
+    meta: { silent: true },
+  });
+
+/** Validation designs of the model's training data; fetched on demand (the "Doğrulama örneği aç" button). */
+export const useDemoValExamples = (familyId: string | null, model: string | null, enabled: boolean) =>
+  useQuery({
+    queryKey: ['demo', 'val', familyId, model],
+    queryFn: () => getDemoValExamples(familyId!, model),
+    enabled: !!familyId && enabled,
+    staleTime: 60_000,
+    retry: 0,
     meta: { silent: true },
   });
 

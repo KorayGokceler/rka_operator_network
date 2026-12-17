@@ -8,7 +8,8 @@ the solver's:
     e = ||I_pred - I_true||_2 / ||I_true||_2        (per excitation, over the N RWG coefficients, complex)
 
 Reported over all such excitations of a split: mean, median, 90th percentile, and the pooled value
-sqrt(sum ||dI||^2 / sum ||I||^2); per frequency the mean. An ensemble is evaluated on its mean coefficients.
+sqrt(sum ||dI||^2 / sum ||I||^2); per frequency the mean. An ensemble is evaluated on its mean coefficients;
+model.arch=abupt: all N RWGs decoded as queries from seeded anchors, optionally averaged over `anchor_draws` draws.
 
     python -m rka_surrogate.current_metrics --runs sweeps/minibench/anchor_T256_long/s0 --shards "data/*.h5"
     python -m rka_surrogate.current_metrics --sweep-dir sweeps/minibench --shards "data/*.h5" --update-results
@@ -28,12 +29,13 @@ CURRENT_KEYS = ("coef_rel_l2", "coef_rel_l2_median", "coef_rel_l2_p90", "coef_re
 
 
 def current_errors(models, ds, device: str = "cpu", max_exc_per_item: Optional[int] = None,
-                   chunk_exc: int = 8) -> dict:
+                   chunk_exc: int = 8, anchor_draws: int = 1) -> dict:
     """Relative L2 coefficient errors of `models` (one model or a list = ensemble mean) on the eval-mode dataset `ds`.
     Returns {coef_rel_l2, coef_rel_l2_median, coef_rel_l2_p90, coef_rel_l2_pooled, per_frequency: {f_hz: mean},
     n_exc, errors: per-excitation list of (design id, freq_idx, excitation index, error)} (fractions, not %)."""
     import torch
     from .data import collate, to_device
+    from .inference import predict_coefficients, strip_query_keys
     models = list(models) if isinstance(models, (list, tuple)) else [models]
     errs, num2, den2 = [], 0.0, 0.0
     per_f: dict[float, list[float]] = {}
@@ -51,14 +53,14 @@ def current_errors(models, ds, device: str = "cpu", max_exc_per_item: Optional[i
         if slots.size == 0:
             continue
         exc = cidx[slots]
-        b = to_device(collate([ds[i]]), device)
+        b = to_device(strip_query_keys(collate([ds[i]])), device)
         sel = torch.as_tensor(exc, device=b["exc_theta"].device)
         for k in ("exc_theta", "exc_phi", "exc_pol"):
             b[k] = b[k][:, sel]
         pred = None
         with torch.no_grad():
             for m in models:
-                p = m.predict_coefficients(b, chunk_exc=chunk_exc)[0].numpy().astype(np.complex128)
+                p = predict_coefficients(m, b, ds.cfg, anchor_draws, chunk_exc, [des["id"]])[0].numpy().astype(np.complex128)
                 pred = p if pred is None else pred + p
         pred /= len(models)
         g = ds._file(des["path"])["designs"][des["id"]]
@@ -89,16 +91,15 @@ def current_errors(models, ds, device: str = "cpu", max_exc_per_item: Optional[i
 
 
 def evaluate_run_currents(run_dir: str | Sequence[str], shards, splits=("val", "test", "ood"), device: str = "cpu",
-                          max_exc_per_item: Optional[int] = None) -> dict:
+                          max_exc_per_item: Optional[int] = None, anchor_draws: int = 1) -> dict:
     """{split: current_errors(...) without the per-excitation list} for a run directory (or several = ensemble)."""
-    from .config import to_plain
     from .data import RcsDataset
-    from .inference import Ensemble
+    from .inference import Ensemble, inference_data_cfg
     runs = [run_dir] if isinstance(run_dir, str) else list(run_dir)
     ens = Ensemble(runs, device, 0)
     for m in ens.models:
         m.eval()
-    dcfg = to_plain(ens.cfg["data"])
+    dcfg = inference_data_cfg(ens.cfg)             # xattn / query / abupt: rwg_feat of all RWGs, no train queries
     dcfg.update(label_fraction=1.0, shards=shards)
     out = {}
     for sp in splits:
@@ -106,7 +107,7 @@ def evaluate_run_currents(run_dir: str | Sequence[str], shards, splits=("val", "
             ds = RcsDataset(shards, dcfg, splits=[sp], mode="eval", with_coefficients=False)
         except ValueError:
             continue
-        r = current_errors(ens.models, ds, device, max_exc_per_item)
+        r = current_errors(ens.models, ds, device, max_exc_per_item, anchor_draws=anchor_draws)
         r.pop("errors")
         out[sp] = r
     return out
@@ -126,6 +127,7 @@ def main(argv=None) -> int:
     ap.add_argument("--splits", nargs="*", default=["val", "test", "ood"])
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--max-exc-per-item", type=int, default=None, help="subsample the stored excitations (speed)")
+    ap.add_argument("--anchor-draws", type=int, default=1, help="model.arch=abupt: anchor draws averaged per item")
     ap.add_argument("--update-results", action="store_true",
                     help="write the metrics into each run's result.json (sweep --summary-only then shows them)")
     ap.add_argument("--out", default=None, help="JSON file with all results")
@@ -141,7 +143,7 @@ def main(argv=None) -> int:
     print(hdr + "\n" + "-" * len(hdr), flush=True)
     for r in runs:
         name = "/".join(os.path.normpath(r).split(os.sep)[-2:])
-        res = evaluate_run_currents(r, a.shards, a.splits, a.device, a.max_exc_per_item)
+        res = evaluate_run_currents(r, a.shards, a.splits, a.device, a.max_exc_per_item, a.anchor_draws)
         allres[name] = res
         cells = "".join(
             f" | {100 * res[sp]['coef_rel_l2']:9.1f} {100 * res[sp]['coef_rel_l2_median']:5.1f} "

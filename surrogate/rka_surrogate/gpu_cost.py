@@ -271,7 +271,7 @@ def report(trace: Trace, label: str, gpus=None, tf32: bool = False) -> list[dict
 
 
 def main(argv=None):
-    from .model import RcsOperator
+    from .inference import build_model
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--N", type=int, default=66000)
     ap.add_argument("--T", type=int, default=8192)
@@ -295,8 +295,8 @@ def main(argv=None):
     batch, _ = synthetic_batch(a.N, a.T, a.E, a.B, a.Kc if a.train else 0, a.freq_hz,
                                anchors=a.anchors if a.precompute_anchors else None, fine_features=a.decoder == "xattn")
     torch.manual_seed(0)
-    m = RcsOperator(backbone="anchor", n_anchors=a.anchors, dim=a.dim, head_dim=a.dim, fused_head=a.fused_head,
-                    grad_checkpoint=a.grad_checkpoint, exc_chunk=a.exc_chunk, decoder=a.decoder)
+    m = build_model(dict(backbone="anchor", n_anchors=a.anchors, dim=a.dim, head_dim=a.dim, fused_head=a.fused_head,
+                         grad_checkpoint=a.grad_checkpoint, exc_chunk=a.exc_chunk, decoder=a.decoder))
     for p in m.head_out.parameters():
         torch.nn.init.normal_(p, std=0.02)
     dt = {"fp32": None, "bf16": torch.bfloat16, "fp16": torch.float16}[a.precision]

@@ -7,6 +7,7 @@ import {
   useDemoFamilies,
   useDemoMorph,
   useDemoPredict,
+  useDemoValExamples,
   useDemoWarmup,
   type DemoFamily,
   type DemoPayload,
@@ -15,7 +16,7 @@ import { Field, Loading, Panel, Spinner, Toggle } from '../components/ui';
 import { Colorbar } from '../components/Colorbar';
 import { computeBounds } from '../three/meshUtils';
 import { colorizeToBytes, normalizeValues } from '../lib/colormap';
-import { clampParams, defaults, formatParam, randomParams, sliderStep } from '../lib/demo';
+import { clampParams, defaults, formatParam, frequencyOptions, randomParams, sliderStep, valFrequency } from '../lib/demo';
 import { formatFrequency } from '../lib/format';
 import { DemoScene } from './demo/DemoScene';
 import type { ViewPreset } from '../three/Scene3D';
@@ -110,6 +111,39 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const [view, setView] = useState<'polar' | 'cartesian'>('polar');
   const [layout, setLayout] = useState<'single' | 'three'>('single');
   const thetaDeg = fam.theta_deg.length === 1 ? fam.theta_deg[0] : 90;
+
+  // validation examples of the model's training data ("Doğrulama örneği aç"): fetched on the first click, then
+  // previous / next; opening one sets the design's parameters and frequency and turns the comparison view on
+  const [valOn, setValOn] = useState(false);
+  const [valPos, setValPos] = useState(-1);
+  const [valPending, setValPending] = useState<number | null>(null);
+  const val = useDemoValExamples(fam.id, model, valOn);
+  const valList = val.data?.examples ?? [];
+  const nVal = valList.length;
+  const openVal = (i: number) => {
+    const ex = valList[i];
+    if (!ex) return;
+    setValPos(i);
+    setRaw(clampParams(fam.params, ex.params));
+    setFreq((f) => valFrequency(ex.frequencies_hz, fam.frequencies_hz, f));
+    setCompare(true);
+  };
+  useEffect(() => {
+    if (valPending != null && val.data) {
+      setValPending(null);
+      const n = val.data.examples.length;
+      if (n) openVal(((valPending % n) + n) % n);
+    }
+  }, [valPending, val.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setValPos(-1), [model]);
+  const stepVal = (d: number) => {
+    if (!valOn || !val.data) {
+      setValOn(true);
+      setValPending(d < 0 ? -1 : 0);
+      return;
+    }
+    if (nVal) openVal((((valPos < 0 && d < 0 ? 0 : valPos) + d) % nVal + nVal) % nVal);
+  };
 
   const base = useDemoBaseMesh(fam.id);
   const warm = useDemoWarmup(fam.id, model);
@@ -314,7 +348,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
               <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
                 <Field label={T.frequency}>
                   <select aria-label={T.frequency} data-testid="demo-freq" value={freq} onChange={(e) => setFreq(Number(e.target.value))}>
-                    {fam.frequencies_hz.map((f) => (
+                    {frequencyOptions(fam.frequencies_hz, freq).map((f) => (
                       <option key={f} value={f}>
                         {formatFrequency(f)}
                       </option>
@@ -337,6 +371,37 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                   onChange={(e) => setPhi(Number(e.target.value))}
                 />
               </Field>
+              <div className="stack" style={{ gap: 6 }} data-testid="demo-val">
+                <div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+                  <button className="btn sm" data-testid="demo-val-open" title={T.valTitle} onClick={() => stepVal(1)}>
+                    {T.valOpen}
+                  </button>
+                  {valPos >= 0 && nVal > 0 && (
+                    <>
+                      <button className="btn sm" data-testid="demo-val-prev" onClick={() => stepVal(-1)}>
+                        {T.valPrev}
+                      </button>
+                      <button className="btn sm" data-testid="demo-val-next" onClick={() => stepVal(1)}>
+                        {T.valNext}
+                      </button>
+                    </>
+                  )}
+                  {valOn && val.isFetching && <Spinner />}
+                </div>
+                {valPos >= 0 && valList[valPos] && (
+                  <div className="small mono" data-testid="demo-val-index">
+                    {T.valIndex(valPos + 1, nVal)} · {valList[valPos].design}
+                  </div>
+                )}
+                {valOn && val.isLoading && <div className="small muted">{T.valLoading}</div>}
+                {valOn && val.data && nVal === 0 && (
+                  <div className="small muted" data-testid="demo-val-none">
+                    {T.valNone}
+                  </div>
+                )}
+                {valOn && val.data?.source === 'family' && nVal > 0 && <div className="small faint">{T.valFamilySource}</div>}
+                {valOn && errorText(val.error) && <div className="small" style={{ color: 'var(--err)' }}>{errorText(val.error)}</div>}
+              </div>
             </div>
           </Panel>
 

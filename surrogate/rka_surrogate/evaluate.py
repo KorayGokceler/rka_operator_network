@@ -15,6 +15,8 @@ operator trained with some label_fraction, or a deep ensemble = run dir with m0,
     speed-up = T_full / (T_sim + T_train + T_infer),   budget fraction = T_sim / T_full
 
 Per-excitation solver seconds come from `solve_seconds_per_exc` (or solve_seconds / (Na*Np)); NaN -> costs unknown.
+model.arch=abupt: seeded anchors per (design, frequency), all RWGs decoded; `--anchor-draws k` averages the far field
+over k anchor draws (AB-UPT App. C.5.3 iv) and reports the spread over the draws (anchor_unc_db_mean, App. A.4).
 """
 from __future__ import annotations
 
@@ -81,6 +83,7 @@ def main(argv=None):
     ap.add_argument("--label-fraction", type=float, default=1.0, help="baselines: fraction of labelled angle blocks")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--mc-samples", type=int, default=0)
+    ap.add_argument("--anchor-draws", type=int, default=1, help="model.arch=abupt: anchor draws averaged per prediction")
     ap.add_argument("--thresh-dbsm", type=float, default=-80.0)
     ap.add_argument("--out", default=None)
     args = ap.parse_args(argv)
@@ -96,8 +99,8 @@ def main(argv=None):
         t0 = time.perf_counter()
         meta = None
         if base is None:
-            ens = Ensemble([name], args.device, args.mc_samples)
-            dcfg = inference_data_cfg(ens.cfg)          # xattn / query decoders: rwg_feat of all RWGs, no train queries
+            ens = Ensemble([name], args.device, args.mc_samples, anchor_draws=args.anchor_draws)
+            dcfg = inference_data_cfg(ens.cfg)          # xattn / query / abupt: rwg_feat of all RWGs, no train queries
             dcfg.update(label_fraction=1.0, shards=args.shards)
             meta_path = os.path.join(member_dirs(name)[0], "run_meta.json")
             meta = json.load(open(meta_path)) if os.path.isfile(meta_path) else None
@@ -122,6 +125,9 @@ def main(argv=None):
             pred = model.predict(test)
             frac = args.label_fraction
         m = evaluate_predictions(test, pred, args.thresh_dbsm)
+        if "unc_anchor_db" in pred:
+            sel = pred["mask"].astype(bool)
+            m["anchor_unc_db_mean"] = float(pred["unc_anchor_db"][sel].mean()) if sel.any() else float("nan")
         m.update(run=name, label_fraction=frac, n_test_items=len(test.items), n_test_designs=len(test.designs),
                  **cost_report(meta, t_full, t_val, t_feat + pred["seconds"]))
         results.append(m)

@@ -3,6 +3,7 @@ precision of the far-field phase exp(j k rhat . r) at large kL (docs/research/gp
 
     python -m rka_surrogate.tools.precision_check --ckpt <run dir or .ckpt> --shards "<mini>/*.h5" --device cpu
     python -m rka_surrogate.tools.precision_check --synthetic 66000 --tokens 8192 --device cuda     (any GPU)
+    python -m rka_surrogate.tools.precision_check --synthetic 66000 --arch abupt --n-anchor 16384 --device cuda
 
 Reported per precision: sigma dB difference (mean / max), relative L2 change of the predicted RWG coefficients
 ||I_amp - I_fp32|| / ||I_fp32|| (the primary accuracy metric of the surrogate), loss terms, and the gradient
@@ -42,14 +43,16 @@ def compare_precisions(model, batch, loss_cfg=None, dtypes=(torch.bfloat16, torc
     res = {"fp32": dict(loss=t32)}
     for dt in dtypes:
         o, t, g = run(dt)
-        d = (_db(o["sigma_norm"]) - _db(o32["sigma_norm"])).abs()
-        r = dict(loss=t, sigma_db_mean=float(d.mean()), sigma_db_max=float(d.max()),
-                 grad_cos=float(torch.nn.functional.cosine_similarity(g, g32, dim=0)),
+        r = dict(loss=t, grad_cos=float(torch.nn.functional.cosine_similarity(g, g32, dim=0)),
                  grad_rel=float((g - g32).norm() / g32.norm().clamp(min=1e-300)))
-        if "coeff" in o32:
-            a, b = o["coeff"].to(torch.complex128), o32["coeff"].to(torch.complex128)
-            rel = (a - b).abs().pow(2).sum(-1).sqrt() / b.abs().pow(2).sum(-1).sqrt().clamp(min=1e-300)   # (B,Kc)
-            r.update(coef_rel_l2_mean=float(rel.mean()), coef_rel_l2_max=float(rel.max()))
+        if "sigma_norm" in o32:          # model.arch=abupt training batches: pointwise outputs only (no far field)
+            d = (_db(o["sigma_norm"]) - _db(o32["sigma_norm"])).abs()
+            r.update(sigma_db_mean=float(d.mean()), sigma_db_max=float(d.max()))
+        for key, tag in (("coeff", "coef"), ("coeff_a", "coef_a"), ("coeff_q", "coef_q")):
+            if key in o32:
+                a, b = o[key].to(torch.complex128), o32[key].to(torch.complex128)
+                rel = (a - b).abs().pow(2).sum(-1).sqrt() / b.abs().pow(2).sum(-1).sqrt().clamp(min=1e-300)   # (B,Kc)
+                r.update({f"{tag}_rel_l2_mean": float(rel.mean()), f"{tag}_rel_l2_max": float(rel.max())})
         res[str(dt).replace("torch.", "")] = r
     model.zero_grad(set_to_none=True)
     return res
@@ -105,6 +108,9 @@ def main(argv=None):
     ap.add_argument("--synthetic", type=int, default=0, help="N of a synthetic sphere design (random-init head)")
     ap.add_argument("--tokens", type=int, default=8192)
     ap.add_argument("--exc", type=int, default=16)
+    ap.add_argument("--arch", default="rcs", choices=["rcs", "abupt"], help="synthetic model: RcsOperator or AbuptOperator")
+    ap.add_argument("--n-anchor", type=int, default=16384, help="--arch abupt: anchors per item")
+    ap.add_argument("--n-query", type=int, default=0, help="--arch abupt: query RWGs per item (paper App. A.3 (iii))")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--phase-check", type=int, default=0, help="N of the far-field phase precision check (0 = skip)")
     ap.add_argument("--kL", type=float, default=300.0)
@@ -128,22 +134,35 @@ def main(argv=None):
         print(json.dumps(dict(case=f"checkpoint {a.ckpt}", **r), indent=1))
     if a.synthetic:
         from ..gpu_cost import synthetic_batch
-        from ..model import RcsOperator
-        batch, _ = synthetic_batch(a.synthetic, a.tokens, a.exc, B=1, Kc=2, anchors=1024)
+        from ..inference import build_model
+        abupt = a.arch == "abupt"
+        batch, _ = synthetic_batch(a.synthetic, a.tokens, a.exc, B=1, Kc=2, anchors=None if abupt else 1024,
+                                   fine_features=abupt)
         torch.manual_seed(0)
-        m = RcsOperator(backbone="anchor", n_anchors=1024, grad_checkpoint=True, fused_head=True)
-        for p in m.head_out.parameters():
+        if abupt:
+            from .gpu_profile import abupt_train_batch
+            m = build_model(dict(arch="abupt", grad_checkpoint=True))
+            batch = abupt_train_batch(batch, dict(n_anchor=a.n_anchor, geo_points=4 * a.n_anchor,
+                                                  geo_supernodes=a.n_anchor), a.n_query)
+        else:
+            m = build_model(dict(backbone="anchor", n_anchors=1024, grad_checkpoint=True, fused_head=True))
+        head = getattr(m, "head_out", None)
+        for p in (head.parameters() if head is not None else []):
             torch.nn.init.normal_(p, std=0.05)
         # labels = the fp32 prediction perturbed (a loss near a realistic operating point, not at a random far label)
         with torch.no_grad():
             o = m(batch)
-            noise = 1.0 + 0.3 * torch.randn_like(o["sigma"])
-            batch["sigma"] = (o["sigma"] * noise).float()
-            batch["F_re"], batch["F_im"] = (o["F"].real * noise).float(), (o["F"].imag * noise).float()
-            batch["coef_re"] = (o["coeff"].real * 1.2).float()
-            batch["coef_im"] = (o["coeff"].imag * 0.9).float()
+            if "sigma" in o:
+                noise = 1.0 + 0.3 * torch.randn_like(o["sigma"])
+                batch["sigma"] = (o["sigma"] * noise).float()
+                batch["F_re"], batch["F_im"] = (o["F"].real * noise).float(), (o["F"].imag * noise).float()
+            for key, pre in (("coeff", "coef"), ("coeff_a", "a_coef"), ("coeff_q", "q_coef")):
+                if key in o:
+                    batch[f"{pre}_re"] = (o[key].real * 1.2).float()
+                    batch[f"{pre}_im"] = (o[key].imag * 0.9).float()
         r = compare_precisions(m.to(dev), to_device(batch, dev), {}, dtypes, dev.type)
-        print(json.dumps(dict(case=f"synthetic N={batch['rwg_mask'].shape[1]} T={batch['tok_feat'].shape[1]}", **r), indent=1))
+        print(json.dumps(dict(case=f"synthetic {a.arch} N={batch['rwg_mask'].shape[1]} T={batch['tok_feat'].shape[1]}", **r),
+                         indent=1))
     if a.phase_check:
         print(json.dumps(farfield_phase_check(a.phase_check, a.kL), indent=1))
 

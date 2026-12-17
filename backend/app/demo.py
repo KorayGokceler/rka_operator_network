@@ -18,6 +18,11 @@ excitation the token currents -> RWG coefficients -> exact far field. For the de
 * one forward pass gives the coefficients of the selected excitation (put first) and the far field of the whole
   monostatic azimuth cut of the shard.
 
+model.arch = "abupt" (AbuptOperator, docs/SURROGATE_RESEARCH.md 4f): the item carries seeded uniform anchors and the
+geometry-branch inputs (``abupt_item_keys``: the same RWG indices for every morph of a family, the radius graph rebuilt
+on the morphed midpoints), and per (design, params, frequency) the results of ``model.encode`` (geometry + anchor
+branch) and ``model.decode_queries`` (all N RWGs as queries) are memoised across the excitation chunks and requests.
+
 Everything heavy (families, base meshes, loaded models, design caches) lives in process memory.
 """
 from __future__ import annotations
@@ -519,8 +524,11 @@ class Predictor:
         # takes the far field from those query currents when model.query_farfield)
         self.dcfg = inference_data_cfg(self.cfg)
         mc = self.cfg.get("model") or {}
-        self.decoder = str(mc.get("decoder") or "interp")
-        self.n_anchors = int(mc.get("n_anchors", 0)) if mc.get("backbone") == "anchor" else None
+        from rka_surrogate.inference import is_abupt
+        self.abupt = is_abupt(mc)
+        self.arch = "abupt" if self.abupt else "rcs"
+        self.decoder = "abupt" if self.abupt else str(mc.get("decoder") or "interp")
+        self.n_anchors = int(mc.get("n_anchors", 0)) if (mc.get("backbone") == "anchor" and not self.abupt) else None
         self.lock = threading.Lock()
         self.plans: dict[str, DesignPlan] = {}
         self._items: OrderedDict = OrderedDict()   # (family, params) -> item arrays
@@ -538,6 +546,8 @@ class Predictor:
             self._items.move_to_end(key)
             return self._items[key], True
         it = self.plan(fam).build(v)
+        if self.abupt:
+            it.update(abupt_item(it["rwg_feat"], self.dcfg, fam.id))
         self._items[key] = it
         while len(self._items) > 4:
             self._items.popitem(last=False)
@@ -562,7 +572,10 @@ class Predictor:
                     sigma=np.zeros((K, 2), np.float32), F_re=np.zeros((K, 2), np.float32), F_im=np.zeros((K, 2), np.float32),
                     coef_re=np.zeros((1, n), np.float32), coef_im=np.zeros((1, n), np.float32),
                     coef_mask=np.ones(1, bool))
-        b = to_device(collate([item]), self.device)
+        b = collate([item])
+        if self.abupt:
+            b = with_abupt_keys(b, item)
+        b = to_device(b, self.device)
         m = self.model
         hkey = (fam.id, tuple(np.round(vec, 12)), float(freq_hz))
         gpu = self.device.startswith("cuda")
@@ -572,6 +585,8 @@ class Predictor:
         coef = None
         with torch.no_grad():
             t2 = time.perf_counter()
+            if self.abupt:
+                return self._predict_abupt(m, b, hkey, K, chunk, timings, cancelled, sync, t2)
             query = m.cfg.get("decoder") == "query"
             if self._h is not None and self._h[0] == hkey:
                 h = self._h[1]
@@ -629,6 +644,142 @@ class Predictor:
         return {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)}
 
 
+    def _predict_abupt(self, m, b, hkey, K, chunk, timings, cancelled, sync, t2) -> dict[str, Any]:
+        """AbuptOperator: forward() in its full mode per excitation chunk; model.encode (geometry + anchor branch) and
+        model.decode_queries (all N RWGs) are memoised per (design, params, frequency) by patching the two methods
+        while the chunks run (both depend on the geometry and the frequency only, never on the excitations)."""
+        import rka_surrogate.model as model_mod
+        from rka_surrogate.inference import model_forward
+        if self._h is not None and self._h[0] == hkey:
+            ctx = self._h[1]
+            timings["encode_cached"] = True
+        else:
+            ctx = m.encode(b)
+            sync()
+            self._h = (hkey, ctx, None)
+            timings["encode_cached"] = False
+        t3 = time.perf_counter()
+        timings["encode_ms"] = (t3 - t2) * 1e3
+        orig_dq = m.decode_queries
+
+        def _dq(batch, ctx_, idx=None):
+            if idx is not None:                       # a subset of RWGs: not memoised
+                return orig_dq(batch, ctx_, idx)
+            if self._h[2] is None:
+                self._h = (hkey, ctx, orig_dq(batch, ctx_))
+            return self._h[2]
+
+        m.encode = lambda _batch: ctx
+        m.decode_queries = _dq
+        orig_quad = model_mod.rwg_quadrature
+        model_mod.rwg_quadrature = _QuadMemo(orig_quad)
+        sigmas: list[np.ndarray] = []
+        coef = None
+        try:
+            for s0 in range(0, K, chunk):
+                if s0 and cancelled():
+                    raise Cancelled()
+                sl = slice(s0, min(K, s0 + chunk))
+                bc = dict(b)
+                for k in ("exc_theta", "exc_phi", "exc_pol", "exc_mask", "exc_id", "sigma", "F_re", "F_im"):
+                    bc[k] = b[k][:, sl]
+                if s0:
+                    for k in ("coef_re", "coef_im", "coef_mask"):
+                        bc.pop(k, None)
+                o = model_forward(m, bc, return_coefficients=(s0 == 0))
+                if s0 == 0:
+                    coef = o["coeff"][0, 0].detach().cpu().numpy().astype(np.complex128)
+                    sync()
+                    timings["current_ms"] = (time.perf_counter() - t3) * 1e3
+                sigmas.append(o["sigma"][0].detach().float().cpu().numpy().astype(np.float64))
+        finally:
+            del m.encode
+            del m.decode_queries
+            model_mod.rwg_quadrature = orig_quad
+        sync()
+        timings["head_ms"] = (time.perf_counter() - t3) * 1e3
+        return {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)}
+
+
+def abupt_item(rwg_feat: np.ndarray, dcfg: dict[str, Any], family_id: str) -> dict[str, np.ndarray]:
+    """AB-UPT anchors / geometry points / supernode graph of a demo item, exactly as the eval-mode dataset builds them
+    (rka_surrogate.inference.abupt_item_keys -> data.abupt_eval_rngs + data.abupt_sample when available): seeded by
+    (data.eval_seed, "demo:<family>", 0), so every morph of a family keeps the same anchor RWGs while the radius graph
+    follows the morphed midpoints."""
+    from rka_surrogate.inference import abupt_item_keys
+    return abupt_item_keys(rwg_feat, dcfg, f"demo:{family_id}", 0, 0)
+
+
+def with_abupt_keys(batch: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """The abupt keys of a one-item batch (collate pads them itself once the data package knows them)."""
+    import torch
+    from rka_surrogate.inference import ABUPT_KEYS
+    for k in ABUPT_KEYS:
+        if k not in batch:
+            batch[k] = torch.from_numpy(np.ascontiguousarray(item[k]))[None]
+    return batch
+
+
+def design_split(design_id: str, split: str, val_fraction: float = 0.0) -> str:
+    """The split a training run gives a design: rka_surrogate.data.design_split (a "train" design whose
+    sha1(id) < val_fraction becomes "val"; same in every run / process). Kept here so that listing the validation
+    designs needs neither the surrogate package nor PyTorch (the tests check that both rules agree)."""
+    if split == "train" and val_fraction and float(val_fraction) > 0:
+        h = int(hashlib.sha1(design_id.encode()).hexdigest()[:8], 16) / 2.0 ** 32
+        if h < float(val_fraction):
+            return "val"
+    return split
+
+
+def run_shard_files(cfg: dict[str, Any], fam: Family) -> list[str]:
+    """The family's files (resolved) that the run's data.shards names; empty if none of them exists here (a copy
+    of the shards on another machine / a Colab runtime that is gone)."""
+    spec = (cfg.get("data") or {}).get("shards")
+    if not spec:
+        return []
+    specs = [spec] if isinstance(spec, str) else [str(x) for x in spec]
+    mine = {str(Path(f).resolve()) for f in fam.files}
+    hits: list[str] = []
+    for sp in specs:
+        for p in sorted(glob.glob(sp)) or ([sp] if os.path.isfile(sp) else []):
+            rp = str(Path(p).resolve())
+            if rp in mine and rp not in hits:
+                hits.append(rp)
+    return hits
+
+
+def val_examples(fam: Family, cfg: dict[str, Any], run: Optional[str] = None) -> dict[str, Any]:
+    """Validation designs of a family for a model run: the designs of the run's training shards (data.shards; all of
+    the family's files when none of them is found here) whose split, after data.val_fraction's hash carve-out, is in
+    data.val_splits (default ["val"]; a stored "val" split counts as well). Frequencies: the design's own (jittered)
+    frequencies, restricted to data.freq_indices if set. Without a run: the stored "val" designs of the family."""
+    d = cfg.get("data") or {}
+    vf = float(d.get("val_fraction") or 0.0)
+    vs = [str(x) for x in (d.get("val_splits") or ["val"])]
+    files = run_shard_files(cfg, fam)
+    use = set(files) if files else {str(Path(f).resolve()) for f in fam.files}
+    fidx = d.get("freq_indices")
+    out = []
+    for des in fam.designs:
+        if str(Path(des["file"]).resolve()) not in use:
+            continue
+        split = design_split(str(des["id"]), str(des.get("split", "?")), vf)
+        if split not in vs:
+            continue
+        freqs = [float(x) for x in (des.get("freqs") or fam.meta.freqs)]
+        if fidx is not None:
+            freqs = [freqs[int(i)] for i in fidx if 0 <= int(i) < len(freqs)]
+        if not freqs:
+            continue
+        out.append({"design": des["id"], "file": Path(des["file"]).name, "split": split,
+                    "stored_split": des.get("split", "?"),
+                    "params": {n: float(x) for n, x in zip(fam.meta.param_names, des["params"])},
+                    "frequencies_hz": freqs})
+    out.sort(key=lambda e: (e["design"], e["file"]))
+    return {"family": fam.id, "model": run, "val_fraction": vf, "val_splits": vs,
+            "source": "run" if files else "family", "examples": out}
+
+
 # ----------------------------------------------------------------------------------------------- service
 class DemoService:
     """Families of the dataset folders, loaded predictors (at most 2) and the predict / morph operations."""
@@ -684,7 +835,8 @@ class DemoService:
                 for m in metas:
                     for r in designs_of.get(m.path) or []:
                         designs.append({"id": r["id"], "file": m.path, "split": r.get("split", "?"),
-                                        "params": [float(r.get("params", {}).get(n, 0.0)) for n in m.param_names]})
+                                        "params": [float(r.get("params", {}).get(n, 0.0)) for n in m.param_names],
+                                        "freqs": [float(x) for x in (r.get("frequencies_hz") or [])]})
                 m0 = metas[0]
                 name = m0.profile or Path(m0.path).stem
                 if len(metas) > 1:
@@ -723,6 +875,7 @@ class DemoService:
                 mc = cfg.get("model") or {}
                 out.append({"path": r["path"], "name": r["name"], "match": how, "token_budget": d.get("token_budget"),
                             "backbone": mc.get("backbone"), "decoder": mc.get("decoder") or "interp",
+                            "arch": mc.get("arch") or "rcs",
                             "val_loss": best_val_loss(r["path"]),
                             "loaded": r["path"] in self._predictors})
         rank = {"exact": 0, "family": 1, "pattern": 2}
@@ -763,6 +916,12 @@ class DemoService:
             while len(self._predictors) > 2:
                 self._predictors.popitem(last=False)
             return p
+
+    def val_examples(self, fid: str, run: Optional[str]) -> dict[str, Any]:
+        fam = self.families.get(fid)
+        if fam is None:
+            raise DemoError(f"aile bulunamadı: {fid}", 404)
+        return val_examples(fam, self.run_config(run) if run else {}, run)
 
     def is_loaded(self, run: str) -> bool:
         return str(Path(run).resolve()) in self._predictors
@@ -819,7 +978,7 @@ class DemoService:
             arrays.append(("current", q))
             meta["current"] = {"max": mx, "min": mn, "unit": "A/m", "theta_deg": theta, "phi_deg": phi, "pol": pol}
             meta["model"] = {"path": pred.run, "name": Path(pred.run).name if Path(pred.run).name not in ("s0", "s1", "s2", "s3")
-                             else "/".join(Path(pred.run).parts[-2:]), "device": pred.device, "decoder": pred.decoder}
+                             else "/".join(Path(pred.run).parts[-2:]), "device": pred.device, "decoder": pred.decoder, "arch": pred.arch}
             if want_rcs:
                 s = out["sigma"][1:]
                 meta["rcs"] = {"phi_deg": finite_list(cut_phi, 4), "theta_deg": finite_list(cut_theta, 4),

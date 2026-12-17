@@ -41,6 +41,22 @@ export function clampParams(params: ParamLike[], values: Record<string, number>)
 }
 
 /** Linear interpolation of y(x) at x0 (x ascending); null values break the curve. */
+/**
+ * Frequency of a validation example closest in spirit to the current choice: the design's frequency at the grid index
+ * nearest to `current` (designs may store jittered frequencies), else the design frequency nearest to `current`.
+ */
+export function valFrequency(designFreqs: number[], grid: number[], current: number): number {
+  const nearest = (xs: number[]) => xs.reduce((bi, x, i) => (Math.abs(x - current) < Math.abs(xs[bi] - current) ? i : bi), 0);
+  if (!designFreqs.length) return current;
+  if (grid.length === designFreqs.length && grid.length > 0) return designFreqs[nearest(grid)];
+  return designFreqs[nearest(designFreqs)];
+}
+
+/** Frequency options of the select: the family grid plus the current value when it is not on the grid. */
+export function frequencyOptions(grid: number[], current: number): number[] {
+  return grid.some((f) => f === current) ? grid : [...grid, current].sort((a, b) => a - b);
+}
+
 export function interpAt(x: number[], y: (number | null)[], x0: number): number | null {
   if (!x.length) return null;
   if (x0 <= x[0]) return y[0];

@@ -21,7 +21,8 @@ import torch
 
 from .data import RWG_KEYS, build_design_cache, collate
 from .farfield import DEFAULT_ELEMENTS
-from .model import DEFAULT_MODEL, RcsOperator
+from .inference import build_model
+from .model import DEFAULT_MODEL
 from .rwg import build_rwg_topology
 from .tools.meshgen import uv_sphere
 
@@ -109,7 +110,7 @@ def run(sizes, tokens: int, exc: int, freq_hz: float, threads: int, backward_max
         mcfg = dict(rule_points=rule_points, grad_checkpoint=True, fused_head=fused, fused_mp=fused)
         if anchors:
             mcfg.update(backbone="anchor", n_anchors=anchors)
-        m = RcsOperator(**mcfg).to(dev)
+        m = build_model(mcfg).to(dev)
         m.eval()
         with torch.no_grad(), amp():
             m(mk(2), return_coefficients=False)                  # warm-up (thread pools, allocator, kernels)
