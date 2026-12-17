@@ -26,18 +26,29 @@ function HeadLight() {
   return null;
 }
 
-function FitCamera({ bounds, resetToken }: { bounds: Bounds; resetToken: number }) {
+/** Camera presets: direction from the target to the camera and the screen-up vector. The fixed views put the nose
+ * (-x, the aircraft convention of the datasets) to the left of the screen. */
+export type ViewPreset = 'iso' | 'top' | 'bottom' | 'side';
+const VIEWS: Record<ViewPreset, { dir: [number, number, number]; up: [number, number, number] }> = {
+  iso: { dir: [1.15, -1.6, 0.85], up: [0, 0, 1] },
+  top: { dir: [0, 0, 1], up: [0, 1, 0] },
+  bottom: { dir: [0, 0, -1], up: [0, -1, 0] },
+  side: { dir: [0, -1, 0], up: [0, 0, 1] },
+};
+
+function FitCamera({ bounds, resetToken, view }: { bounds: Bounds; resetToken: number; view: ViewPreset }) {
   const { camera, controls, invalidate } = useThree();
   useEffect(() => {
     const cam = camera as THREE.PerspectiveCamera;
     const fov = (cam.fov * Math.PI) / 180;
     const dist = (bounds.radius / Math.sin(fov / 2)) * 1.15;
-    const dir = new THREE.Vector3(1.15, -1.6, 0.85).normalize();
+    const v = VIEWS[view];
+    const dir = new THREE.Vector3(...v.dir).normalize();
     const c = new THREE.Vector3(...bounds.center);
     cam.position.copy(c).addScaledVector(dir, dist);
     cam.near = Math.max(bounds.radius * 0.01, 1e-4);
     cam.far = bounds.radius * 200;
-    cam.up.set(0, 0, 1);
+    cam.up.set(...v.up);
     cam.lookAt(c);
     cam.updateProjectionMatrix();
     const ctl = controls as unknown as OrbitControlsImpl | null;
@@ -46,7 +57,7 @@ function FitCamera({ bounds, resetToken }: { bounds: Bounds; resetToken: number 
       ctl.update();
     }
     invalidate();
-  }, [bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius, resetToken, camera, controls, invalidate]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius, resetToken, view, camera, controls, invalidate]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -59,7 +70,10 @@ export function Scene3D(props: {
   overlay?: ReactNode;
   /** 'low' disables antialiasing and caps the pixel ratio (very large meshes on weak GPUs) */
   quality?: 'high' | 'low';
+  /** camera preset; the fixed views (top / bottom / side) pan and zoom but do not rotate */
+  view?: ViewPreset;
 }) {
+  const view = props.view ?? 'iso';
   const theme = useUi((s) => s.theme);
   const { bounds } = props;
   return (
@@ -74,8 +88,8 @@ export function Scene3D(props: {
         <ambientLight intensity={0.55} />
         <hemisphereLight args={['#ffffff', '#445066', 0.45]} />
         <HeadLight />
-        <FitCamera bounds={bounds} resetToken={props.resetToken ?? 0} />
-        <OrbitControls makeDefault enableDamping={false} />
+        <FitCamera bounds={bounds} resetToken={props.resetToken ?? 0} view={view} />
+        <OrbitControls makeDefault enableDamping={false} enableRotate={view === 'iso'} />
         {props.children}
         {props.showGizmo !== false && (
           <GizmoHelper alignment="bottom-right" margin={[62, 62]}>

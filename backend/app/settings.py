@@ -54,6 +54,7 @@ class Settings:
     geom_jobs: int = 1                        # concurrent heavy geometry jobs (CAD import / re-mesh)
     dataset_dirs: list[Path] = field(default_factory=list)   # folders the "Veri seti" page lists shards from
     model_dirs: list[Path] = field(default_factory=list)     # folders of trained surrogate runs
+    export_dir: Optional[Path] = None         # PNG exports of the UI (Colab: Drive rka/exports); None -> data_dir/exports
     surrogate_device: str = "cpu"
     version: str = "0.1.0"
 
@@ -94,6 +95,7 @@ class Settings:
         )
         s.dataset_dirs = _paths(env.get("RKA_DATASET_DIRS")) or [s.data_dir / "datasets"]
         s.model_dirs = _paths(env.get("RKA_MODEL_DIRS"))
+        s.export_dir = Path(env["RKA_EXPORT_DIR"]).expanduser() if env.get("RKA_EXPORT_DIR") else s.data_dir / "exports"
         s.surrogate_device = env.get("RKA_SURROGATE_DEVICE", "cpu")
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]

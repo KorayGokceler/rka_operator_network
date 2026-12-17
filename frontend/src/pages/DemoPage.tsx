@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { tr } from '../i18n/tr';
 import { ApiError } from '../api/client';
 import type { Polarization } from '../api/types';
@@ -18,6 +18,11 @@ import { colorizeToBytes, normalizeValues } from '../lib/colormap';
 import { clampParams, defaults, formatParam, randomParams, sliderStep } from '../lib/demo';
 import { formatFrequency } from '../lib/format';
 import { DemoScene } from './demo/DemoScene';
+import type { ViewPreset } from '../three/Scene3D';
+import { savePng } from '../api/exports';
+import { loadPlotly, PLOT_COLORS } from '../charts/PlotlyChart';
+import { useUi } from '../store/ui';
+import { chartSize, composeSnapshot, downloadBlob, fileStem, type SnapshotPanel } from '../lib/snapshot';
 import { RcsCutChart } from './demo/RcsCutChart';
 
 const T = tr.demo;
@@ -103,6 +108,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const [range, setRange] = useState(40);
   const [compare, setCompare] = useState(false);
   const [view, setView] = useState<'polar' | 'cartesian'>('polar');
+  const [layout, setLayout] = useState<'single' | 'three'>('single');
   const thetaDeg = fam.theta_deg.length === 1 ? fam.theta_deg[0] : 90;
 
   const base = useDemoBaseMesh(fam.id);
@@ -153,6 +159,84 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const busy = morph.isFetching || cur.isFetching || (!!model && warm.isFetching);
   const curErr = errorText(cur.error) ?? errorText(warm.error);
   const morphErr = errorText(morph.error) ?? errorText(base.error);
+
+  // ---- viewers: one 3-D view, or top / bottom / side rows (model left, dataset solution right)
+  const showRef = !!(compare && refData?.refVertices && ref?.current);
+  const views: { v: ViewPreset; label: string }[] =
+    layout === 'three'
+      ? [
+          { v: 'top', label: T.viewTop },
+          { v: 'bottom', label: T.viewBottom },
+          { v: 'side', label: T.viewSide },
+        ]
+      : [{ v: 'iso', label: '' }];
+  const viewerH = layout === 'three' ? 300 : showRef ? 440 : 520;
+  const modelTitle = model ? `${T.modelCurrent}${modelInfo ? ` · ${modelInfo.name}` : ''}` : T.modelOff;
+  const refTitle = ref?.current ? `${T.truthCurrent(ref.current.phi_deg.toFixed(0))} · ${ref.design}` : '';
+  const withView = (title: string, label: string) => (label ? `${label} · ${title}` : title);
+
+  // ---- PNG export: the viewers as shown + colour bar + σ(φ) cut + caption -> Drive (backend export folder) / download
+  const theme = useUi((s) => s.theme);
+  const viewersRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [exportState, setExportState] = useState<{ busy: boolean; msg: string | null; err: boolean }>({ busy: false, msg: null, err: false });
+  const makePng = async (): Promise<{ blob: Blob; stem: string }> => {
+    const panels: SnapshotPanel[] = [];
+    viewersRef.current?.querySelectorAll<HTMLElement>('[data-snap-title]').forEach((el) => {
+      const canvas = el.querySelector<HTMLCanvasElement>('.viewport canvas');
+      if (canvas) panels.push({ canvas, title: el.dataset.snapTitle ?? '' });
+    });
+    if (!panels.length) throw new Error('3B görünüm yok');
+    const canvases = panels.map((p) => p.canvas);
+    const columns = showRef ? 2 : 1;
+    const scale = canvases[0].width / Math.max(1, canvases[0].clientWidth);
+    const c = PLOT_COLORS[theme];
+    let chart: { url: string; title: string } | null = null;
+    const gd = chartRef.current?.querySelector<HTMLElement>('.plot-host');
+    if (gd && gd.querySelector('.plotly')) {
+      const P = await loadPlotly();
+      const sz = chartSize(panels, columns, scale);
+      chart = { url: await P.toImage(gd, { format: 'png', width: sz.width, height: sz.height, scale }), title: T.rcsTitle(thetaDeg.toFixed(0)) };
+    }
+    const polText = pol === 'theta' ? T.polTheta : T.polPhi;
+    const caption = [
+      `${T.captionModel}: ${modelInfo?.name ?? T.captionNone} · ${T.frequency} ${formatFrequency(freq)} · ${T.polarization} ${polText} · ` +
+        `φ = ${phi.toFixed(0)}° (θ = ${thetaDeg.toFixed(0)}°) · ${fam.id}`,
+      fam.params.map((p) => `${T.paramLabels[p.name] ?? p.name} ${formatParam(params[p.name], p.unit)}`).join(' · '),
+      new Date().toLocaleString('tr-TR'),
+    ];
+    const blob = await composeSnapshot(
+      {
+        panels,
+        columns,
+        colorbar: scaleMax && colors ? { colormap: 'jet', lo: db ? -range : 0, hi: db ? 0 : scaleMax, title: db ? T.legendDb : T.legend } : null,
+        chart,
+        caption,
+        colors: { bg: theme === 'dark' ? '#0a1018' : '#e3e9f2', panel: c.paper, text: c.text, dim: c.dim },
+      },
+      scale,
+    );
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-` +
+      `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const stem = fileStem(['demo', layout === 'three' ? '3view' : null, modelInfo?.name, ref?.design, `${(freq / 1e9).toFixed(2)}GHz`, `phi${phi.toFixed(0)}`, pol, stamp]);
+    return { blob, stem };
+  };
+  const exportPng = async (where: 'drive' | 'download') => {
+    setExportState({ busy: true, msg: T.exporting, err: false });
+    try {
+      const { blob, stem } = await makePng();
+      if (where === 'download') {
+        downloadBlob(blob, `${stem}.png`);
+        setExportState({ busy: false, msg: null, err: false });
+      } else {
+        const r = await savePng(blob, stem);
+        setExportState({ busy: false, msg: T.exported(r.path), err: false });
+      }
+    } catch (e) {
+      setExportState({ busy: false, msg: `${T.exportError}: ${e instanceof Error ? e.message : String(e)}`, err: true });
+    }
+  };
 
   const legend = scaleMax ? (
     <Colorbar colormap="jet" lo={db ? -range : 0} hi={db ? 0 : scaleMax} title={db ? T.legendDb : T.legend} height={160} />
@@ -298,6 +382,16 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
 
           <Panel title={T.display}>
             <div className="stack" style={{ gap: 12 }}>
+              <Field group label={T.layout}>
+                <Toggle
+                  value={layout}
+                  onChange={setLayout}
+                  options={[
+                    { value: 'single', label: T.layoutSingle },
+                    { value: 'three', label: T.layoutThree },
+                  ]}
+                />
+              </Field>
               <Field group label={T.colorScale}>
                 <Toggle
                   value={scaleMode}
@@ -356,71 +450,96 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
               {T.geomError}: {morphErr}
             </div>
           )}
+          {mesh && bounds && (
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn sm primary" data-testid="demo-export-drive" disabled={exportState.busy} title={T.exportDriveTitle} onClick={() => void exportPng('drive')}>
+                {T.exportDrive}
+              </button>
+              <button className="btn sm" data-testid="demo-export-download" disabled={exportState.busy} onClick={() => void exportPng('download')}>
+                {T.exportDownload}
+              </button>
+              {exportState.busy && <Spinner />}
+              {exportState.msg && (
+                <span className={`small mono ${exportState.err ? '' : 'muted'}`} data-testid="demo-export-msg" style={{ wordBreak: 'break-all', color: exportState.err ? 'var(--err)' : undefined }}>
+                  {exportState.msg}
+                </span>
+              )}
+            </div>
+          )}
           {!mesh || !bounds ? (
             <Panel>
               <Loading text={T.loadingModel} />
             </Panel>
           ) : (
-            <div style={{ display: 'grid', gap: 12, gridTemplateColumns: compare && refData?.refVertices ? 'minmax(0,1fr) minmax(0,1fr)' : 'minmax(0,1fr)' }}>
-              <DemoScene
-                testId="demo-viewer"
-                base={mesh}
-                bounds={bounds}
-                cameraBounds={camBounds ?? bounds}
-                vertices={morphData?.vertices ?? null}
-                colors={colors}
-                incidence={{ thetaDeg, phiDeg: phi, pol }}
-                height={compare && refData?.refVertices ? 440 : 520}
-                overlay={
-                  <>
-                    <div className="overlay-tl">
-                      <div className="overlay-card small">
-                        {model ? `${T.modelCurrent}${modelInfo ? ` · ${modelInfo.name}` : ''}` : T.modelOff}
-                        {busy && (
-                          <span style={{ marginLeft: 8, verticalAlign: 'middle' }} data-testid="demo-busy">
-                            <Spinner />
-                          </span>
+            <div ref={viewersRef} style={{ display: 'grid', gap: 12, gridTemplateColumns: showRef ? 'minmax(0,1fr) minmax(0,1fr)' : 'minmax(0,1fr)' }}>
+              {views.map(({ v, label }, row) => (
+                <Fragment key={v}>
+                  <DemoScene
+                    testId={row === 0 ? 'demo-viewer' : `demo-viewer-${v}`}
+                    snapTitle={withView(modelTitle, label)}
+                    view={v}
+                    base={mesh}
+                    bounds={bounds}
+                    cameraBounds={camBounds ?? bounds}
+                    vertices={morphData?.vertices ?? null}
+                    colors={colors}
+                    incidence={{ thetaDeg, phiDeg: phi, pol }}
+                    height={viewerH}
+                    overlay={
+                      <>
+                        <div className="overlay-tl">
+                          <div className="overlay-card small">
+                            {withView(modelTitle, label)}
+                            {row === 0 && busy && (
+                              <span style={{ marginLeft: 8, verticalAlign: 'middle' }} data-testid="demo-busy">
+                                <Spinner />
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {row === 0 && <div className="overlay-tr">{latency}</div>}
+                        {row === 0 && model && warm.isLoading && (
+                          <div className="overlay-tl" style={{ top: '45%', left: '35%' }}>
+                            <Loading text={T.loadingModel} />
+                          </div>
                         )}
-                      </div>
-                    </div>
-                    <div className="overlay-tr">{latency}</div>
-                    {model && warm.isLoading && (
-                      <div className="overlay-tl" style={{ top: '45%', left: '35%' }}>
-                        <Loading text={T.loadingModel} />
-                      </div>
-                    )}
-                    {legend && <div className="overlay-bl">{legend}</div>}
-                  </>
-                }
-              />
-              {compare && refData?.refVertices && ref?.current && (
-                <DemoScene
-                  testId="demo-ref-viewer"
-                  base={mesh}
-                  bounds={bounds}
-                  cameraBounds={camBounds ?? bounds}
-                  vertices={refData.refVertices}
-                  colors={refColors}
-                  incidence={{ thetaDeg: ref.current.theta_deg, phiDeg: ref.current.phi_deg, pol }}
-                  height={440}
-                  overlay={
-                    <>
-                      <div className="overlay-tl">
-                        <div className="overlay-card small">
-                          {T.truthCurrent(ref.current.phi_deg.toFixed(0))} · <span className="mono">{ref.design}</span>
-                        </div>
-                      </div>
-                      {Math.abs(ref.current.phi_deg - phi) > 0.5 && (
-                        <div className="overlay-br">
-                          <button className="btn sm interactive" onClick={() => setPhi(ref.current!.phi_deg)}>
-                            {T.setPhi(ref.current.phi_deg.toFixed(0))}
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  }
-                />
-              )}
+                        {row === 0 && legend && <div className="overlay-bl">{legend}</div>}
+                      </>
+                    }
+                  />
+                  {showRef && ref?.current && refData?.refVertices && (
+                    <DemoScene
+                      testId={row === 0 ? 'demo-ref-viewer' : `demo-ref-viewer-${v}`}
+                      snapTitle={withView(refTitle, label)}
+                      view={v}
+                      base={mesh}
+                      bounds={bounds}
+                      cameraBounds={camBounds ?? bounds}
+                      vertices={refData.refVertices}
+                      colors={refColors}
+                      incidence={{ thetaDeg: ref.current.theta_deg, phiDeg: ref.current.phi_deg, pol }}
+                      height={viewerH}
+                      overlay={
+                        <>
+                          <div className="overlay-tl">
+                            <div className="overlay-card small">
+                              {label ? `${label} · ` : ''}
+                              {T.truthCurrent(ref.current.phi_deg.toFixed(0))} · <span className="mono">{ref.design}</span>
+                            </div>
+                          </div>
+                          {row === 0 && Math.abs(ref.current.phi_deg - phi) > 0.5 && (
+                            <div className="overlay-br">
+                              <button className="btn sm interactive" onClick={() => setPhi(ref.current!.phi_deg)}>
+                                {T.setPhi(ref.current.phi_deg.toFixed(0))}
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      }
+                    />
+                  )}
+                </Fragment>
+              ))}
             </div>
           )}
           {compare && ref && !ref.current && <div className="small muted">{T.noTruthCurrent}</div>}
@@ -439,6 +558,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
             }
           >
             {model || ref?.rcs ? (
+              <div ref={chartRef}>
               <RcsCutChart
                 model={rcsData?.meta.rcs ?? null}
                 truth={ref?.rcs ?? null}
@@ -447,6 +567,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                 view={view}
                 height={300}
               />
+              </div>
             ) : (
               <div className="empty">{T.rcsNone}</div>
             )}

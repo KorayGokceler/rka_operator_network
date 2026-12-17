@@ -2,7 +2,7 @@ import { useEffect, useMemo, type ReactNode } from 'react';
 import * as THREE from 'three';
 import type { MeshData } from '../../api/types';
 import { Arrow } from '../../three/Arrow';
-import { Scene3D } from '../../three/Scene3D';
+import { Scene3D, type ViewPreset } from '../../three/Scene3D';
 import { applyTriangleColors, buildSoupGeometry, type Bounds } from '../../three/meshUtils';
 import { useInvalidate } from '../../three/useInvalidate';
 import { directionTo, fillSoupPositions, polarizationVector, type Vec3 } from '../../lib/demo';
@@ -76,10 +76,13 @@ export function DemoScene(props: {
   height: number;
   overlay?: ReactNode;
   testId?: string;
+  view?: ViewPreset;
+  /** title of this viewer in a PNG export (lib/snapshot) */
+  snapTitle?: string;
 }) {
   return (
-    <div data-testid={props.testId}>
-      <Scene3D bounds={props.cameraBounds ?? props.bounds} height={props.height} overlay={props.overlay}>
+    <div data-testid={props.testId} data-snap-title={props.snapTitle}>
+      <Scene3D bounds={props.cameraBounds ?? props.bounds} height={props.height} overlay={props.overlay} view={props.view}>
         <MorphMesh base={props.base} vertices={props.vertices} colors={props.colors} />
         {props.incidence && <IncidenceArrow bounds={props.bounds} {...props.incidence} />}
       </Scene3D>
