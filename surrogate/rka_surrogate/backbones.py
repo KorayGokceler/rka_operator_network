@@ -168,18 +168,32 @@ class AnchorAttention(nn.Module):
         self.p = dropout
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor, ctx: dict) -> torch.Tensor:
-        B, T, D = x.shape
-        idx = ctx["anchor_idx"]
-        A = idx.shape[1]
-        xa = x[torch.arange(B, device=x.device)[:, None], idx]                              # [B,A,D]
-        q = self.q(x).view(B, T, self.h, self.hd).transpose(1, 2)
+        xa = x[torch.arange(x.shape[0], device=x.device)[:, None], ctx["anchor_idx"]]      # [B,A,D]
+        k, v = self.anchor_kv(xa, ctx["anchor_x"])
+        return self.cross(x, ctx["x"], k, v, ctx["anchor_logw"])
+
+    def anchor_kv(self, xa: torch.Tensor, anchor_x: torch.Tensor):
+        """Keys / values (B, h, A, hd) of the (normalised) anchor inputs xa [B, A, D] at positions anchor_x [B, A, 3]
+        (RoPE applied to the keys)."""
+        B, A, _ = xa.shape
         k, v = self.kv(xa).view(B, A, 2, self.h, self.hd).permute(2, 0, 3, 1, 4)
         if self.rope is not None:
-            q, k = self.rope(q, ctx["x"]), self.rope(k, ctx["anchor_x"])
-        bias = ctx["anchor_logw"][:, None, None, :].to(q.dtype)                             # [B,1,1,A]
+            k = self.rope(k, anchor_x)
+        return k, v
+
+    def cross(self, xq: torch.Tensor, pos_q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
+              anchor_logw: torch.Tensor) -> torch.Tensor:
+        """Attention of arbitrary query points xq [B, Q, D] at positions pos_q [B, Q, 3] to the anchors (k, v from
+        anchor_kv; anchor_logw [B, A] log-mass bias, -inf = invalid anchor). Every query row is independent of the
+        others (the AB-UPT query path: queries never attend to each other, so chunking them is exact)."""
+        B, Q, D = xq.shape
+        q = self.q(xq).view(B, Q, self.h, self.hd).transpose(1, 2)
+        if self.rope is not None:
+            q = self.rope(q, pos_q)
+        bias = anchor_logw[:, None, None, :].to(q.dtype)                                    # [B,1,1,A]
         # float bias -> SDPA picks the memory-efficient kernel on GPU (flash takes no mask); cost O(T A D) is small
         o = F.scaled_dot_product_attention(q, k, v, attn_mask=bias, dropout_p=self.p if self.training else 0.0)
-        return self.drop(self.out(o.transpose(1, 2).reshape(B, T, D)))
+        return self.drop(self.out(o.transpose(1, 2).reshape(B, Q, D)))
 
 
 class MixerBlock(nn.Module):
@@ -201,6 +215,23 @@ class MixerBlock(nn.Module):
         if film is not None:
             h = h * (1.0 + film[0][0]) + film[0][1]
         return x + self.mixer(h, mask, ctx)
+
+    def anchor_kv(self, x, ctx, film=None):
+        """AnchorAttention keys / values of this block for the block input x [B, T, D] (tokens): LN1 + FiLM of the
+        anchor rows only (LayerNorm is per row, so this equals gathering the normalised mixer input)."""
+        xa = x[torch.arange(x.shape[0], device=x.device)[:, None], ctx["anchor_idx"]]
+        h = self.norm1(xa)
+        if film is not None:
+            h = h * (1.0 + film[0][0]) + film[0][1]
+        return self.mixer.anchor_kv(h, ctx["anchor_x"])
+
+    def attn_part_query(self, u, pos_q, kv, anchor_logw, film=None):
+        """u += AnchorAttention-cross(LN1(u) FiLM) for query points u [B, Q, D] at pos_q [B, Q, 3]; kv = anchor_kv(...)
+        of the tokens (same weights as the token path)."""
+        h = self.norm1(u)
+        if film is not None:
+            h = h * (1.0 + film[0][0]) + film[0][1]
+        return u + self.mixer.cross(h, pos_q, kv[0], kv[1], anchor_logw)
 
     def ffn_part(self, x, mask, film=None):
         h = self.norm2(x)

@@ -219,3 +219,36 @@ class LocalMessagePassing(nn.Module):
             agg = agg / deg.clamp(min=1.0)[:, None]
         out = self.upd(torch.cat([hf, agg], dim=-1)).reshape(B, T, D)
         return h + out * mask.unsqueeze(-1).to(h.dtype)
+
+    def source(self, h, film=None):
+        """Normalised (+ FiLM) node states [B, T, D] = the message inputs of forward() (per token)."""
+        hn = self.norm(h)
+        if film is not None:
+            hn = hn * (1.0 + film[0]) + film[1]
+        return hn
+
+    def cross(self, hq, xq, nq, src, x_tok, n_tok, spacing, nbr_idx, mask, film=None):
+        """Messages from tokens to arbitrary query points with the SAME weights as forward() (src = token j, dst =
+        query q): hq [B, Q, D] query states at xq / nq [B, Q, 3]; src = source(h_tok, film) [B, T, D] of the tokens at
+        x_tok / n_tok [B, T, 3]; spacing [B]; nbr_idx [B, Q, K] token indices (each query's K nearest tokens); mask
+        [B, Q]. m_qj = msg([src_j, LN q, geo_jq]) with geo = ((x_j - x_q)/spacing, |.|, n_j . n_q), mean over the K
+        neighbours, hq += upd([LN q, agg]). Queries are independent of each other (chunking is exact)."""
+        B, Q, D = hq.shape
+        qn = self.source(hq, film)
+        ar = torch.arange(B, device=hq.device)[:, None, None]
+        nbr = nbr_idx.long()
+        rel = (x_tok[ar, nbr] - xq[:, :, None, :]) / spacing.clamp(min=1e-6)[:, None, None, None]
+        geo = torch.cat([rel, rel.norm(dim=-1, keepdim=True), (n_tok[ar, nbr] * nq[:, :, None, :]).sum(-1, keepdim=True)], dim=-1)
+        if self.fused:
+            l1, l2 = self.msg[0], self.msg[2]
+            w = l1.weight
+            ps = F.linear(src, w[:, :D])[ar, nbr]                                     # (B,Q,K,D)
+            pd = F.linear(qn, w[:, D:2 * D])[:, :, None, :]
+            a = self.msg[1](ps + pd + F.linear(geo.to(ps.dtype), w[:, 2 * D:], l1.bias))
+            agg = F.linear(a.float().mean(2).to(qn.dtype), l2.weight, l2.bias)
+        else:
+            K = nbr.shape[2]
+            m = self.msg(torch.cat([src[ar, nbr], qn[:, :, None, :].expand(B, Q, K, D), geo.to(qn.dtype)], dim=-1))
+            agg = m.float().mean(2).to(qn.dtype)
+        out = self.upd(torch.cat([qn, agg.to(qn.dtype)], dim=-1))
+        return hq + out * mask.unsqueeze(-1).to(hq.dtype)

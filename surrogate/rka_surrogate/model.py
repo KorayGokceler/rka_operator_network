@@ -19,6 +19,12 @@ sparse interpolation to all RWGs -> exact phase -> far-field integral -> sigma.
       sigma   = 4 pi |F|^2,  sigma_norm = sigma / lambda^2        (the quantity the losses work with)
 
 The last layer of the head is zero-initialised, so an untrained model equals the (collocation) PO baseline.
+
+decoder=query (AB-UPT query path, backbone=anchor): RWGs are queries that pass through every trunk block with the
+token weights (attention to the anchors only, FFN, messages from the interp_k nearest tokens) and the same head at
+their own normal: I_q = nu_q . J~(q) exp(-j k khat . c_q) without interpolation (untrained: collocation PO on the full
+mesh). Training batches carry a random query subset (q_idx; far field from the token interp path); without q_idx all
+N RWGs are decoded in chunks (exact) and, with query_farfield, the far field comes from the query coefficients.
 """
 from __future__ import annotations
 
@@ -59,6 +65,13 @@ DEFAULT_MODEL = dict(
     # cross-attends to its interp_k nearest tokens once per (design, frequency) and a per-excitation MLP adds a
     # fine-scale correction at every RWG (PO evaluated per RWG; needs data.fine_features, set by train.py)
     decoder="interp", dec_dim=64, dec_heads=4, dec_head_dim=64, dec_chunk=4096,
+    # decoder=query (AB-UPT query path, needs backbone=anchor): every RWG is a query that runs through every trunk
+    # block with the SAME weights as the tokens but attends only to the anchors (+ local messages from its interp_k
+    # nearest tokens), then the same excitation head at its own normal -> RWG coefficient without interpolation.
+    # Training: random query RWGs per item (batch q_idx / q_feat, pointwise current loss), far field from the tokens
+    # (interp path). Eval / inference (no q_idx): all N RWGs, decoded in chunks of query_chunk (exact: queries never
+    # see each other); query_farfield: far field from the query coefficients of all RWGs (else from the interp path)
+    query_chunk=8192, query_farfield=True,
     # GPU efficiency (docs/research/gpu-efficiency.md; numerically equivalent, defaults off):
     # fused_head: FiLM + concat + first Linear of the excitation head as one (T,D) x (D, E*H) matmul per design
     #   (W diag(1+g) h + W b + W_lf lf), never materialising the (B,E,T,D) FiLM output and its concat copy
@@ -173,8 +186,15 @@ class RcsOperator(nn.Module):
         self.head_out = nn.Linear(d, 4 + 6 * int(c["enrich_waves"]))
         nn.init.zeros_(self.head_out.weight)
         nn.init.zeros_(self.head_out.bias)
-        if c["decoder"] not in ("interp", "xattn"):
-            raise ValueError(f"unknown decoder {c['decoder']!r} (choices: interp, xattn)")
+        if c["decoder"] not in ("interp", "xattn", "query"):
+            raise ValueError(f"unknown decoder {c['decoder']!r} (choices: interp, xattn, query)")
+        if c["decoder"] == "query":
+            if c["backbone"] != "anchor":
+                raise ValueError(f"decoder=query needs backbone=anchor (got {c['backbone']!r})")
+            if not c["phase_extraction"]:
+                raise ValueError("decoder=query needs phase_extraction=true")
+            if c["head_mix_layers"] or c["enrich_waves"]:   # both couple / interpolate tokens: no per-point meaning
+                raise ValueError("decoder=query needs head_mix_layers=0 and enrich_waves=0")
         if c["decoder"] == "xattn":
             if not c["phase_extraction"]:
                 raise ValueError("decoder=xattn needs phase_extraction=true")
@@ -228,8 +248,11 @@ class RcsOperator(nn.Module):
             rff.append(m(x if kind == "body" else x * (kL / two_pi)[:, None, None]))
         return self.encoder(torch.cat(rff + [feat, derived], dim=-1))
 
-    def encode(self, batch) -> torch.Tensor:
-        """Trunk embedding h (B, T, D): once per (design, frequency)."""
+    def encode(self, batch, keep_states: bool = False):
+        """Trunk embedding h (B, T, D): once per (design, frequency). keep_states: return (h, states) with what the
+        query path (decoder=query) needs from every block: the block input (anchor keys / values) and the message
+        passing input (token message sources) — references to tensors the trunk keeps anyway (also under
+        grad_checkpoint, where they are the checkpoint inputs) — the FiLM tuples, and the shared anchor context."""
         k = self.wavenumber(batch)
         kL = (k * batch["L"].to(torch.float64)).to(torch.float32)              # (B,)
         feat, x, mask = batch["tok_feat"], batch["tok_x"], batch["tok_mask"]
@@ -249,19 +272,29 @@ class RcsOperator(nn.Module):
                     pre = (batch["anchor_idx"], batch["anchor_valid"], batch["anchor_mass"])
                 ctx.update(anchor_context(x, w, mask, A, pre))
         mps = self.mps if self.mps is not None else [None] * len(self.blocks)
+        rec = []
         for blk, mp, fl in zip(self.blocks, mps, self.films):
             film = [tuple(t[:, None, :] for t in fl[i](cond)) for i in range(3)]
+            if keep_states:
+                rec.append(dict(h_att=h, film=film))
             if ckpt:
                 h = checkpoint(blk.attn_part, h, mask, ctx, film[:2], use_reentrant=False)
                 h = checkpoint(blk.ffn_part, h, mask, film[:2], use_reentrant=False)
+                if keep_states:
+                    rec[-1]["h_mp"] = h
                 if mp is not None:
                     h = checkpoint(mp, h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2],
                                    use_reentrant=False)
             else:
                 h = blk(h, mask, ctx, film[:2])
+                if keep_states:
+                    rec[-1]["h_mp"] = h
                 if mp is not None:
                     h = mp(h, x, batch["tok_n"], batch["tok_spacing"], batch["edge_index"], mask, film[2])
-        return self.norm(h) * mask.unsqueeze(-1).to(h.dtype)
+        out = self.norm(h) * mask.unsqueeze(-1).to(h.dtype)
+        if keep_states:
+            return out, dict(blocks=rec, ctx=ctx, kL=kL, x=x, n=batch["tok_n"], spacing=batch["tok_spacing"])
+        return out
 
     # ------------------------------------------------------------------------------------------ head
     @staticmethod
@@ -343,10 +376,19 @@ class RcsOperator(nn.Module):
     def _token_currents(self, h, batch, khat, e, pol, kL_emb):
         """Token current envelope for E excitations: returns (Jre, Jim) (B, E, T, 3) in A/m (phase extracted).
         khat, e (B, E, 3); pol (B, E)."""
+        # PO residual on the tokens for interp and query (query: the training far field comes from this token path);
+        # xattn evaluates PO at every RWG instead
+        add_po = bool(self.cfg["po_residual"]) and self.cfg["decoder"] != "xattn"
+        return self._head_currents(h, batch["tok_n"], batch["tok_x"], khat, e, pol, kL_emb, add_po, batch)
+
+    def _head_currents(self, h, n_pts, x_pts, khat, e, pol, kL_emb, add_po: bool, batch=None):
+        """The excitation head on arbitrary points: states h (B,P,D) with unit normals n_pts and positions x_pts/L
+        (B,P,3) -> (Jre, Jim) (B,E,P,3) [A/m, phase extracted] and G (enriched waves or None). `batch` (token
+        path only) is needed by head_mix_layers and by po_residual without phase_extraction."""
         c = self.cfg
-        n = batch["tok_n"][:, None]                                            # (B,1,T,3)
+        n = n_pts[:, None]                                                     # (B,1,P,3)
         kh, ee = khat[:, :, None, :], e[:, :, None, :]
-        lf, po, t1, t2 = self._incidence(n, batch["tok_x"][:, None], kh, ee)
+        lf, po, t1, t2 = self._incidence(n, x_pts[:, None], kh, ee)
         dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
         cond = self._exc_cond(khat, e, pol, kL_emb)
         g, b = self.exc_film(cond)                                              # (B,E,D)
@@ -369,7 +411,7 @@ class RcsOperator(nn.Module):
         out = (self._head_compiled or self._head_mlp_eager)(y, fused)          # (B,E,T,4)
         a_re = out[..., 0:2]
         a_im = out[..., 2:4]
-        if c["po_residual"] and c["decoder"] == "interp":       # (xattn: PO is evaluated at every RWG instead)
+        if add_po:
             po2 = 2.0 * torch.stack([dot(po, t1), dot(po, t2)], dim=-1)         # eta0 * J_PO in the local frame
             if c["phase_extraction"]:
                 a_re = a_re + po2
@@ -447,15 +489,166 @@ class RcsOperator(nn.Module):
 
         return fn
 
+    # ------------------------------------------------------------------------------------------ query decoder
+    @staticmethod
+    def _mean_support(batch) -> torch.Tensor:
+        """(B,) mean RWG support area (A+ + A-)/3 over the valid RWGs in units of L^2, from the mesh: training with a
+        random query subset and full decoding normalise the query log-mass identically (cf. _fine_context)."""
+        v = batch["verts"].to(torch.float64)
+        tri = batch["tris"].long()
+        ar = torch.arange(v.shape[0], device=v.device)[:, None]
+        p0, p1, p2 = v[ar, tri[..., 0]], v[ar, tri[..., 1]], v[ar, tri[..., 2]]
+        area = 0.5 * torch.cross(p1 - p0, p2 - p0, dim=-1).norm(dim=-1)                  # (B,Nt); padding: 0
+        sup = (area.gather(1, batch["rwg_tri_plus"].long()) + area.gather(1, batch["rwg_tri_minus"].long())) / 3.0
+        m = batch["rwg_mask"].to(sup.dtype)
+        mean = (sup * m).sum(1) / m.sum(1).clamp(min=1.0)
+        return (mean / batch["L"].to(torch.float64) ** 2).to(torch.float32)
+
+    @staticmethod
+    def _query_points(feat, mean_sup):
+        """Positions x/L, unit normals (B,Q,3) and log relative mass (B,Q) of query RWGs from their static features."""
+        x = torch.stack([feat[..., _IDX[a]] for a in "xyz"], dim=-1)
+        n = torch.stack([feat[..., _IDX["n" + a]] for a in "xyz"], dim=-1)
+        sup = feat[..., _IDX["sqrtSupport"]].square()
+        logm = torch.log(sup.clamp(min=1e-12) / mean_sup.to(sup.dtype).clamp(min=1e-12)[:, None])
+        return x, n, logm
+
+    def _query_prep(self, i: int, st: dict):
+        """Token-side inputs of block i for the queries: anchor (k, v) and the message sources (or None)."""
+        rec = st["blocks"][i]
+        kv = self.blocks[i].anchor_kv(rec["h_att"], st["ctx"], rec["film"][:2])
+        src = self.mps[i].source(rec["h_mp"], rec["film"][2]) if self.mps is not None else None
+        return kv, src
+
+    def _query_block(self, i, u, xq, nq, qmask, nbr, st, prep=None):
+        """Block i of the trunk applied to query states u (B,Q,D), same weights as the tokens: attention to the
+        anchors, FFN, messages from the K nearest tokens nbr (B,Q,K)."""
+        kv, src = self._query_prep(i, st) if prep is None else prep
+        film = st["blocks"][i]["film"]
+        blk = self.blocks[i]
+        u = blk.attn_part_query(u, xq, kv, st["ctx"]["anchor_logw"], film[:2])
+        u = blk.ffn_part(u, qmask, film[:2])
+        if self.mps is not None:
+            u = self.mps[i].cross(u, xq, nq, src, st["x"], st["n"], st["spacing"], nbr, qmask, film[2])
+        return u
+
+    def query_states(self, st, feat, nbr, qmask, mean_sup, preps=None):
+        """Query trunk: static RWG features feat (B,Q,F), K nearest tokens nbr (B,Q,K), mask (B,Q) -> (u (B,Q,D),
+        x/L (B,Q,3), n (B,Q,3)). st = encode(batch, keep_states=True)[1]. Queries never see each other."""
+        xq, nq, logm = self._query_points(feat, mean_sup)
+        qm = qmask.unsqueeze(-1).to(feat.dtype)
+        u = self._embed(feat, xq, logm, st["kL"]) * qm
+        ckpt = self.cfg["grad_checkpoint"] and self.training and torch.is_grad_enabled()
+        for i in range(len(self.blocks)):
+            if ckpt:
+                u = checkpoint(self._query_block, i, u, xq, nq, qmask, nbr, st, None, use_reentrant=False)
+            else:
+                u = self._query_block(i, u, xq, nq, qmask, nbr, st, None if preps is None else preps[i])
+        return self.norm(u) * qm, xq, nq
+
+    def decode_queries(self, batch, st) -> dict:
+        """All N RWGs as queries (chunks of model.query_chunk; exact): dict(u (B,N,D), x, n (B,N,3), mask (B,N)).
+        Once per (design, frequency)."""
+        if "rwg_feat" not in batch:
+            raise KeyError("decoder=query decodes all RWGs without q_idx: needs the per-RWG features (data.fine_features=true)")
+        feat = batch["rwg_feat"].to(batch["tok_feat"].dtype)
+        mask, nbr = batch["rwg_mask"], batch["interp_idx"]
+        mean_sup = self._mean_support(batch)
+        ckpt = self.cfg["grad_checkpoint"] and self.training and torch.is_grad_enabled()
+        preps = None if ckpt else [self._query_prep(i, st) for i in range(len(self.blocks))]
+        N = feat.shape[1]
+        step = max(1, int(self.cfg["query_chunk"]))
+        us, xs, ns = [], [], []
+        for a in range(0, N, step):
+            sl = slice(a, min(N, a + step))
+            u, x, n = self.query_states(st, feat[:, sl], nbr[:, sl], mask[:, sl], mean_sup, preps)
+            us.append(u), xs.append(x), ns.append(n)
+        return dict(u=torch.cat(us, 1), x=torch.cat(xs, 1), n=torch.cat(ns, 1), mask=mask)
+
+    def _query_coef(self, u, n, x, nu, mid, k, kh, ee, pl, kL_emb, mask):
+        """Query RWG coefficients (re, im) (B,E,c) fp32: I = nu . J~(q) exp(-j k khat . mid), J~ = head at the query's
+        own normal / position (+ PO). u (B,c,D), n/x/nu/mid (B,c,3), kh/ee (B,E,3), pl (B,E), mask (B,c)."""
+        amp, amp_dtype = self._amp            # the head may run in bf16/fp16 (re-entered inside the fp32 far field)
+        with torch.autocast(device_type=u.device.type, dtype=amp_dtype, enabled=amp):
+            Jre, Jim, _ = self._head_currents(u, n, x, kh, ee, pl, kL_emb, bool(self.cfg["po_residual"]))
+        with torch.autocast(device_type=u.device.type, enabled=False):         # phases k r ~ 1e2 rad: fp32 only
+            nu32, m = nu.float()[:, None], mask[:, None].float()
+            er, ei = (Jre.float() * nu32).sum(-1) * m, (Jim.float() * nu32).sum(-1) * m
+            arg = -k.float()[:, None, None] * torch.einsum("bcx,bex->bec", mid.float(), kh.float())
+            cs, sn = torch.cos(arg), torch.sin(arg)
+            return er * cs - ei * sn, er * sn + ei * cs
+
+    def _query_coef_fn(self, qctx, nu, mid, k, kh, ee, pl, kL_emb):
+        """coef_fn(a, b) for radiation_vector from the query states of all RWGs: (re, im) (B,E,b-a). The head runs
+        per RWG chunk, so memory stays bounded; grad_checkpoint recomputes it in backward."""
+        ckpt = self.cfg["grad_checkpoint"] and torch.is_grad_enabled()
+
+        def fn(a, b):
+            args = (qctx["u"][:, a:b], qctx["n"][:, a:b], qctx["x"][:, a:b], nu[:, a:b], mid[:, a:b], k, kh,
+                    ee, pl, kL_emb, qctx["mask"][:, a:b])
+            return checkpoint(self._query_coef, *args, use_reentrant=False) if ckpt else self._query_coef(*args)
+        return fn
+
+    def _query_chunk_len(self, B, E) -> int:
+        per = 2 * (int(self.cfg["dim"]) + int(self.cfg["head_dim"]))           # head activations per RWG & excitation
+        return max(256, DEFAULT_ELEMENTS // max(1, B * E * per))
+
+    def _query_coeff_all(self, qctx, quad, k, kh, ee, pl, kL_emb) -> torch.Tensor:
+        """Query coefficients of all RWGs, complex (B,E,N)."""
+        fn = self._query_coef_fn(qctx, quad.nu, quad.mid, k, kh, ee, pl, kL_emb)
+        N = qctx["u"].shape[1]
+        step = self._query_chunk_len(kh.shape[0], kh.shape[1])
+        parts = [fn(a, min(N, a + step)) for a in range(0, N, step)]
+        return torch.complex(torch.cat([p[0] for p in parts], -1), torch.cat([p[1] for p in parts], -1))
+
+    def _query_coeff_train(self, batch, st, quad, k, khat, e, pol, kL_emb) -> torch.Tensor:
+        """Training batch with q_idx: query coefficients complex (B,E,Q) of the excitations khat/e/pol (B,E,.)."""
+        q_idx = batch["q_idx"].long()
+        B, Q = q_idx.shape
+        ar = torch.arange(B, device=q_idx.device)[:, None]
+        qmask = batch["q_mask"].bool() if "q_mask" in batch else torch.ones(B, Q, dtype=torch.bool, device=q_idx.device)
+        feat = batch["q_feat"] if "q_feat" in batch else batch["rwg_feat"][ar, q_idx]
+        nbr = batch["interp_idx"][ar, q_idx]                                   # (B,Q,K)
+        u, xq, nq = self.query_states(st, feat.to(batch["tok_feat"].dtype), nbr, qmask, self._mean_support(batch))
+        qctx = dict(u=u, x=xq, n=nq, mask=qmask)
+        nu, mid = quad.nu[ar, q_idx], quad.mid[ar, q_idx]
+        ech = max(1, int(self.cfg["exc_chunk"]))
+        res = []
+        for s0 in range(0, khat.shape[1], ech):
+            sl = slice(s0, min(khat.shape[1], s0 + ech))
+            fn = self._query_coef_fn(qctx, nu, mid, k, khat[:, sl], e[:, sl], pol[:, sl], kL_emb)
+            res.append(fn(0, Q))
+        return torch.complex(torch.cat([r[0] for r in res], 1), torch.cat([r[1] for r in res], 1))
+
+    def _token_coeff(self, Jre, Jim, batch, quad, k, khat) -> torch.Tensor:
+        """Token-path coefficients at the token RWGs (batch tok_rwg): nu . J~_tok exp(-j k khat . mid), complex
+        (B,E,T), no interpolation; 0 at padded tokens."""
+        with torch.autocast(device_type=Jre.device.type, enabled=False):
+            tr = batch["tok_rwg"].long()
+            ar = torch.arange(tr.shape[0], device=tr.device)[:, None]
+            nu, mid = quad.nu[ar, tr].float()[:, None], quad.mid[ar, tr].float()
+            m = batch["tok_mask"][:, None].float()
+            er, ei = (Jre.float() * nu).sum(-1) * m, (Jim.float() * nu).sum(-1) * m
+            arg = -k.float()[:, None, None] * torch.einsum("bcx,bex->bec", mid, khat.float())
+            cs, sn = torch.cos(arg), torch.sin(arg)
+            return torch.complex(er * cs - ei * sn, er * sn + ei * cs)
+
     # ------------------------------------------------------------------------------------------ forward
     def forward(self, batch, return_coefficients: bool = True):
         """Returns dict: F complex (B,K,2), sigma (B,K,2) [m^2], sigma_norm = sigma/lambda^2, and (if the batch has
-        coefficient labels) coeff complex (B,Kc,N) for the first Kc excitations (data.py puts them first)."""
+        coefficient labels) coeff complex (B,Kc,N) for the first Kc excitations (data.py puts them first).
+
+        decoder=query: a batch with q_idx (training) adds coeff_q complex (B,Kq,Q) at the query RWGs and (with
+        tok_rwg) coeff_tok complex (B,Kq,T) of the token path at the token RWGs for the first Kq excitations
+        (Kq = q_coef_re.shape[1], else coef_mask.shape[1]); the far field comes from the token interp path. Without
+        q_idx all RWGs are decoded as queries: coeff (B,Kc,N) from the query path, far field from the query
+        coefficients (model.query_farfield) or from the interp path."""
         c = self.cfg
         dev = batch["tok_feat"].device
         dtype = batch["tok_feat"].dtype
         self._amp = _amp_state(dev.type)
-        h = self.encode(batch)
+        query = c["decoder"] == "query"
+        h, st = self.encode(batch, keep_states=True) if query else (self.encode(batch), None)
         fctx = self._fine_context(batch, h) if c["decoder"] == "xattn" else None
         B, K = batch["exc_theta"].shape
         k = self.wavenumber(batch)
@@ -467,22 +660,35 @@ class RcsOperator(nn.Module):
         quad = rwg_quadrature(batch["verts"], batch["tris"].long(), rwg, batch["rwg_mask"], c["rule_points"], dtype=dtype)
         N, Q = quad.pts.shape[1], quad.pts.shape[2]
         kc = int(batch["coef_re"].shape[1]) if (return_coefficients and "coef_re" in batch) else 0
+        has_q = query and "q_idx" in batch
+        kq = 0                                   # excitations with query / token coefficients (training batch)
+        if has_q and return_coefficients:
+            kq = int(batch["q_coef_re"].shape[1]) if "q_coef_re" in batch else \
+                int(batch["coef_mask"].shape[1]) if "coef_mask" in batch else 0
+        full_q = query and not has_q             # eval / inference: all RWGs are queries
+        q_ff = full_q and bool(c["query_farfield"])
+        qctx = self.decode_queries(batch, st) if (full_q and (q_ff or kc > 0)) else None
         ck = int(batch["interp_idx"].shape[2])
         ckpt = c["grad_checkpoint"] and self.training and torch.is_grad_enabled()
-        Fs, coeff = [], None
-        ech = max(int(c["exc_chunk"]), kc)
+        Fs, coeff, tokJ = [], None, None
+        ech = max(int(c["exc_chunk"]), kc, kq)
         for s0 in range(0, K, ech):
             sl = slice(s0, min(K, s0 + ech))
             kh, ee, pl = khat_all[:, sl], e_all[:, sl], batch["exc_pol"][:, sl]
             E = kh.shape[1]
-            if ckpt:
-                Jre, Jim, G = checkpoint(self._token_currents, h, batch, kh, ee, pl, kL_emb, use_reentrant=False)
+            if q_ff:
+                fn = self._query_coef_fn(qctx, quad.nu, quad.mid, k, kh, ee, pl, kL_emb)
             else:
-                Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb)
-            fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
-            fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
+                if ckpt:
+                    Jre, Jim, G = checkpoint(self._token_currents, h, batch, kh, ee, pl, kL_emb, use_reentrant=False)
+                else:
+                    Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb)
+                if s0 == 0 and kq > 0 and "tok_rwg" in batch:
+                    tokJ = (Jre[:, :kq], Jim[:, :kq], kh[:, :kq])
+                fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
+                fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
             store = []
-            if s0 == 0 and kc > 0:
+            if s0 == 0 and kc > 0 and (q_ff or not full_q):     # full_q without q_ff: coeff from the queries below
                 def capture(a, b, _fn=fn, _store=store):
                     r = _fn(a, b)
                     _store.append((r[0][:, :kc], r[1][:, :kc]))
@@ -490,7 +696,8 @@ class RcsOperator(nn.Module):
                 cfn = capture
             else:
                 cfn = fn
-            per = max(Q, 6 * ck, 24 * ck * int(c["enrich_waves"]), 3 * int(c["dec_head_dim"]) if fctx is not None else 0)
+            per = max(Q, 6 * ck, 24 * ck * int(c["enrich_waves"]), 3 * int(c["dec_head_dim"]) if fctx is not None else 0,
+                      2 * (int(c["dim"]) + int(c["head_dim"])) if q_ff else 0)
             chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * per))
             rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
             with torch.autocast(device_type=dev.type, enabled=False):
@@ -498,6 +705,8 @@ class RcsOperator(nn.Module):
                 Fs.append(far_field_from_radiation(nvec, quad, k, theta[:, sl], phi[:, sl]))
             if store:
                 coeff = torch.complex(torch.cat([a for a, _ in store], dim=-1), torch.cat([b for _, b in store], dim=-1))
+        if full_q and not q_ff and kc > 0:
+            coeff = self._query_coeff_all(qctx, quad, k, khat_all[:, :kc], e_all[:, :kc], batch["exc_pol"][:, :kc], kL_emb)
         F = torch.cat(Fs, dim=1)
         Fc = F.to(torch.complex64) if dtype == torch.float32 else F
         sigma = 4.0 * math.pi * (Fc.real ** 2 + Fc.imag ** 2)
@@ -505,14 +714,21 @@ class RcsOperator(nn.Module):
         out = {"F": Fc, "sigma": sigma, "sigma_norm": sigma / lam2[:, None, None]}
         if coeff is not None:
             out["coeff"] = coeff
+        if kq > 0:
+            out["coeff_q"] = self._query_coeff_train(batch, st, quad, k, khat_all[:, :kq], e_all[:, :kq],
+                                                     batch["exc_pol"][:, :kq], kL_emb)
+            if tokJ is not None:
+                out["coeff_tok"] = self._token_coeff(tokJ[0], tokJ[1], batch, quad, k, tokJ[2])
         return out
 
     @torch.no_grad()
     def predict_coefficients(self, batch, chunk_exc: int = 8):
-        """Fine RWG coefficients (B, K, N) complex64 on the CPU for all excitations of the batch (export_guess)."""
+        """Fine RWG coefficients (B, K, N) complex64 on the CPU for all excitations of the batch (export_guess);
+        decoder=query: the query-path coefficients (needs batch rwg_feat)."""
         dtype = batch["tok_feat"].dtype
         self._amp = _amp_state(batch["tok_feat"].device.type)
-        h = self.encode(batch)
+        query = self.cfg["decoder"] == "query"
+        h, st = self.encode(batch, keep_states=True) if query else (self.encode(batch), None)
         fctx = self._fine_context(batch, h) if self.cfg["decoder"] == "xattn" else None
         k = self.wavenumber(batch)
         kL_emb = self.freq((k * batch["L"].to(torch.float64)).to(dtype))
@@ -523,10 +739,18 @@ class RcsOperator(nn.Module):
         B, K = theta.shape
         N = quad.pts.shape[1]
         res = torch.zeros(B, K, N, dtype=torch.complex64)
+        qctx = self.decode_queries(batch, st) if query else None
         for s0 in range(0, K, chunk_exc):
             sl = slice(s0, min(K, s0 + chunk_exc))
             kh, ee = khat_all[:, sl], e_all[:, sl]
             pl = batch["exc_pol"][:, sl]
+            if query:                    # query path: every RWG decoded by the network itself (no interpolation)
+                fn = self._query_coef_fn(qctx, quad.nu, quad.mid, k, kh, ee, pl, kL_emb)
+                step = self._query_chunk_len(B, kh.shape[1])
+                for a in range(0, N, step):
+                    cr, ci = fn(a, min(N, a + step))
+                    res[:, sl, a:a + cr.shape[-1]] = torch.complex(cr, ci).cpu()
+                continue
             Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb)
             fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
             fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
