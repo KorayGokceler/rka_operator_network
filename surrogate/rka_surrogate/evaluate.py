@@ -26,9 +26,9 @@ from typing import Optional
 
 import numpy as np
 
-from .config import load_config, to_plain
+from .config import load_config
 from .data import RcsDataset
-from .inference import Ensemble, member_dirs
+from .inference import Ensemble, inference_data_cfg, member_dirs
 from .metrics import sigma_metrics
 
 
@@ -97,7 +97,7 @@ def main(argv=None):
         meta = None
         if base is None:
             ens = Ensemble([name], args.device, args.mc_samples)
-            dcfg = to_plain(ens.cfg["data"])
+            dcfg = inference_data_cfg(ens.cfg)          # xattn / query decoders: rwg_feat of all RWGs, no train queries
             dcfg.update(label_fraction=1.0, shards=args.shards)
             meta_path = os.path.join(member_dirs(name)[0], "run_meta.json")
             meta = json.load(open(meta_path)) if os.path.isfile(meta_path) else None

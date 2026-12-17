@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from .config import resolve_derived
+from .config import resolve_derived, to_plain
 from .data import RcsDataset, collate, to_device
 from .metrics import dbsm
 from .model import RcsOperator
@@ -23,10 +23,40 @@ def member_dirs(run: str) -> list[str]:
     return subs if subs else [run]
 
 
+# decoders that evaluate a learned part at EVERY RWG at inference (xattn: local cross-attention per RWG; query: every
+# RWG is an AB-UPT query through the trunk) -> the batches must carry the static features of all RWGs (rwg_feat)
+FINE_DECODERS = ("xattn", "query")
+QUERY_KEYS = ("q_idx", "q_mask", "q_feat", "q_coef_re", "q_coef_im")
+
+
+def needs_fine_features(model_cfg: Optional[dict]) -> bool:
+    """True if inference batches of this model need rwg_feat of all RWGs (model.decoder xattn or query)."""
+    return str((model_cfg or {}).get("decoder", "interp") or "interp") in FINE_DECODERS
+
+
+def inference_data_cfg(cfg: dict) -> dict:
+    """Plain copy of a run's data config for inference datasets / hand-built batches: fine_features on whenever the
+    decoder needs them (even if the stored config predates the rule), training queries off (inference decodes ALL RWGs:
+    no q_* keys)."""
+    d = to_plain(cfg.get("data") or {})
+    if needs_fine_features(cfg.get("model")):
+        d["fine_features"] = True
+    d["query"] = False
+    d["n_query"] = 0
+    return d
+
+
+def strip_query_keys(batch: dict) -> dict:
+    """The batch without training-query keys: a model without q_idx decodes all RWGs (decoder=query)."""
+    return {k: v for k, v in batch.items() if k not in QUERY_KEYS}
+
+
 def load_model(ckpt_or_run: str, device="cpu") -> tuple[RcsOperator, dict]:
     path = find_checkpoint(ckpt_or_run)
     ck = torch.load(path, map_location="cpu", weights_only=False)
     cfg = resolve_derived(ck["hyper_parameters"]["cfg"])
+    if needs_fine_features(cfg.get("model")):      # consumers build their datasets from cfg["data"]
+        cfg.setdefault("data", {})["fine_features"] = True
     model = RcsOperator(**cfg["model"])
     model.load_state_dict({k[len("model."):]: v for k, v in ck["state_dict"].items() if k.startswith("model.")})
     return model.to(device).eval(), cfg
@@ -64,7 +94,7 @@ class Ensemble:
         out = {k: [] for k in ("db", "F", "unc", "theta", "phi", "pol", "mask", "freq_idx", "design")}
         t_fwd = 0.0
         for bi, batch in enumerate(dl):
-            batch = to_device(batch, self.device)
+            batch = to_device(strip_query_keys(batch), self.device)
             dbs, Fs = [], []
             t0 = time.perf_counter()
             for m, mc in draws:

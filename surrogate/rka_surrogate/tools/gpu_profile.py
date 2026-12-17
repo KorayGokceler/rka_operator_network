@@ -13,6 +13,8 @@ and optionally writes a torch.profiler trace (chrome://tracing / Perfetto) + the
     python -m rka_surrogate.tools.gpu_profile --N 66000 --T 8192 --E 32 --precision auto --mode both --profile prof66k
     python -m rka_surrogate.tools.gpu_profile --N 1000000 --T 65536 --E 16 --mode infer --precision auto
     # same flags as configs/gpu16.yaml / gpu24.yaml: --fused --anchors 1024 --grad-checkpoint (defaults on here)
+    # AB-UPT query decoder: training step on --n-query random RWGs per item, inference decodes all N RWGs
+    python -m rka_surrogate.tools.gpu_profile --N 66000 --T 4096 --E 32 --decoder query --n-query 4096
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ import torch
 
 from ..data import to_device
 from ..gpu_cost import synthetic_batch
+from ..inference import QUERY_KEYS, needs_fine_features, strip_query_keys
 from ..losses import compute_loss
 from ..model import RcsOperator
 
@@ -51,6 +54,29 @@ def resolve_precision(p: str, dev) -> str:
     if dev.type != "cuda":
         return "fp32"
     return "bf16" if torch.cuda.is_bf16_supported() and torch.cuda.get_device_capability(dev)[0] >= 8 else "fp16"
+
+
+def query_batch(batch: dict, n_query: int, seed: int = 0) -> dict:
+    """A full synthetic training batch (rwg_feat, coef_re/im over all N RWGs) -> the train-mode batch of
+    decoder=query (docs/SURROGATE_RESEARCH.md 4e): Q = min(n_query, N_b) random RWGs per item (q_idx, q_mask, q_feat,
+    q_coef_re/im); the full rwg_feat / coef_re / coef_im are not shipped, as RcsDataset does in train mode."""
+    g = torch.Generator().manual_seed(seed)
+    B = batch["rwg_mask"].shape[0]
+    n_b = batch["rwg_mask"].sum(1)
+    Q = int(min(n_query, int(n_b.max())))
+    qi = torch.zeros(B, Q, dtype=torch.long)
+    qm = torch.zeros(B, Q, dtype=torch.bool)
+    for b in range(B):
+        q = min(Q, int(n_b[b]))
+        qi[b, :q] = torch.randperm(int(n_b[b]), generator=g)[:q]
+        qm[b, :q] = True
+    out = {k: v for k, v in batch.items() if k not in ("rwg_feat", "coef_re", "coef_im") + QUERY_KEYS}
+    take = lambda x: torch.gather(x, -1, qi[:, None, :].expand(-1, x.shape[1], -1))       # noqa: E731
+    feat = batch["rwg_feat"]
+    out.update(q_idx=qi, q_mask=qm, q_feat=torch.gather(feat, 1, qi[..., None].expand(-1, -1, feat.shape[-1])))
+    if "coef_re" in batch:
+        out.update(q_coef_re=take(batch["coef_re"]), q_coef_im=take(batch["coef_im"]))
+    return out
 
 
 def make_model(a, dev):
@@ -146,7 +172,8 @@ def main(argv=None):
     ap.add_argument("--anchors", type=int, default=1024)
     ap.add_argument("--dim", type=int, default=128)
     ap.add_argument("--exc-chunk", type=int, default=16)
-    ap.add_argument("--decoder", default="interp")
+    ap.add_argument("--decoder", default="interp", choices=["interp", "xattn", "query"])
+    ap.add_argument("--n-query", type=int, default=4096, help="decoder=query: random query RWGs per training item")
     ap.add_argument("--precision", default="auto", choices=["auto", "fp32", "bf16", "fp16"])
     ap.add_argument("--mode", default="both", choices=["train", "infer", "both"])
     ap.add_argument("--no-fused", dest="fused", action="store_false")
@@ -170,16 +197,21 @@ def main(argv=None):
     for N in a.N:
         rows = []
         if a.mode in ("train", "both"):
-            batch, cache = synthetic_batch(N, a.T, a.E, a.B, a.Kc, a.freq_hz, anchors=a.anchors, fine_features=a.decoder == "xattn")
+            fine = needs_fine_features({"decoder": a.decoder})
+            batch, cache = synthetic_batch(N, a.T, a.E, a.B, a.Kc, a.freq_hz, anchors=a.anchors, fine_features=fine)
+            if a.decoder == "query":
+                batch = query_batch(batch, a.n_query)
             rows.append(bench_train(a, dev, prec, to_device(batch, dev)))
             del batch
         if a.mode in ("infer", "both"):
-            batch, cache = synthetic_batch(N, a.T, a.E_infer, 1, 0, a.freq_hz, anchors=a.anchors, fine_features=a.decoder == "xattn")
-            rows.append(bench_infer(a, dev, prec, to_device(batch, dev)))
+            batch, cache = synthetic_batch(N, a.T, a.E_infer, 1, 0, a.freq_hz, anchors=a.anchors,
+                                           fine_features=needs_fine_features({"decoder": a.decoder}))
+            rows.append(bench_infer(a, dev, prec, to_device(strip_query_keys(batch), dev)))     # all RWGs decoded
             del batch
         for r in rows:
             r.update(device=name, precision=prec, N=int(cache.rwg["tri_plus"].size), T=int(cache.n_tokens), E=a.E, B=a.B,
-                     anchors=a.anchors, fused=a.fused, compile=a.compile, grad_checkpoint=a.grad_checkpoint)
+                     decoder=a.decoder, n_query=a.n_query if a.decoder == "query" else None, anchors=a.anchors,
+                     fused=a.fused, compile=a.compile, grad_checkpoint=a.grad_checkpoint)
             print(json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()}), flush=True)
             if a.out:
                 with open(a.out, "a") as f:

@@ -9,7 +9,8 @@
 
 Output datasets: excitation_index i32 (Nexc,), coeff_re / coeff_im f32 (Nexc, N): the predicted RWG coefficients in the
 solver's unknown ordering. The model works on the mesh as stored (vertices / triangles / RWG of the shard or result), so
-the job must solve that very mesh (same vertex/triangle order and orientation).
+the job must solve that very mesh (same vertex/triangle order and orientation). Decoders with a learned per-RWG part
+(model.decoder xattn / query) get the static features of all RWGs; decoder=query decodes every RWG as a query.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import numpy as np
 import torch
 
 from .data import RcsDataset, build_design_cache, collate, to_device
-from .inference import load_model
+from .inference import inference_data_cfg, load_model, needs_fine_features
 from .rwg import RWG_KEYS, build_rwg_topology
 
 
@@ -49,7 +50,11 @@ def job_excitations(cfg: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return (np.repeat(T, len(pols)), np.repeat(P, len(pols)), np.tile([0 if p == "theta" else 1 for p in pols], T.size))
 
 
-def _batch_for(model_cfg: dict, data_cfg: dict, vertices, triangles, rwg, freq_hz, theta, phi, pol):
+def _batch_for(model_cfg: Optional[dict], data_cfg: dict, vertices, triangles, rwg, freq_hz, theta, phi, pol):
+    """One-item batch of a mesh for all given excitations (inference: no training-query keys, all RWGs decoded)."""
+    data_cfg = dict(data_cfg, query=False, n_query=0)
+    if needs_fine_features(model_cfg):
+        data_cfg["fine_features"] = True
     dc = build_design_cache(vertices, triangles, rwg, data_cfg)
     item = dict(design=0, freq_idx=0, verts=dc.vertices, tris=dc.triangles, L=dc.L, center=dc.center, freq_hz=float(freq_hz),
                 tok_feat=dc.tok_feat, tok_x=dc.tok_x, tok_n=dc.tok_n, tok_w=dc.tok_w, tok_spacing=dc.tok_spacing,
@@ -60,6 +65,8 @@ def _batch_for(model_cfg: dict, data_cfg: dict, vertices, triangles, rwg, freq_h
                 **{f"rwg_{k}": rwg[k] for k in RWG_KEYS})
     if dc.rwg_feat is not None:
         item["rwg_feat"] = dc.rwg_feat
+    if getattr(dc, "tok_ids", None) is not None:
+        item["tok_rwg"] = np.asarray(dc.tok_ids, dtype=np.int64)
     return collate([item])
 
 
@@ -71,7 +78,8 @@ def write_guess(path: str, exc_index: np.ndarray, coeff: np.ndarray) -> None:
 
 
 def export_guess(model, data_cfg, vertices, triangles, rwg, freq_hz, theta, phi, pol, exc_index, out, device="cpu") -> np.ndarray:
-    batch = to_device(_batch_for(None, data_cfg, vertices, triangles, rwg, freq_hz, theta, phi, pol), device)
+    mcfg = getattr(model, "cfg", None)
+    batch = to_device(_batch_for(mcfg, data_cfg, vertices, triangles, rwg, freq_hz, theta, phi, pol), device)
     coeff = model.predict_coefficients(batch)[0].numpy()
     write_guess(out, exc_index, coeff)
     return coeff
@@ -88,7 +96,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     model, cfg = load_model(a.run, a.device)
-    data_cfg = dict(cfg["data"])
+    data_cfg = inference_data_cfg(cfg)
     if a.result:
         with h5py.File(a.result, "r") as f:
             v, t = np.asarray(f["mesh/vertices"]), np.asarray(f["mesh/triangles"], dtype=np.int32)
