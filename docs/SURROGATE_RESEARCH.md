@@ -233,6 +233,9 @@ I_q = ν_q · J~_q · exp(−j k k̂·c_q)          (po_residual: q'da PO ekleni
 * Şimdilik yalnız CPU birim testleri var, doğruluk ölçümü yok. Testler: çıkarım batch'lerinde `rwg_feat` var, `q_*`
   yok; eğitimsiz küçük bir sorgu modeliyle `export_guess` ve Demo sekmesi sonlu akım ve σ veriyor (`test_infer_query.py`,
   `test_demo_query.py`). Sorgu parça boyunun sonucu değiştirmemesi model testlerinde.
+* **CPU ölçümü** (`gpu_profile`, 4 iş parçacığı, fp32, N≈16k, T=4096, Q=4096, B=1, E=8, dim 128, 256 çapa):
+  eğitim adımı interp 9,35 s / query 9,73 s (+%4); 32 uyarımlık çıkarım interp 2,27 s / query 7,81 s (×3,4, çünkü
+  baş tüm RWG'lerde × her uyarım çalışıyor). GPU oranı farklı olabilir.
 * **GPU sonucu henüz yok.** Adım süresi (hedef: interp'e yakın, xattn'ın çok altında), tepe bellek, `val/coef_rel`
   (hedef: %24 oracle tabanının altı), σ RMS dB ve yukarıdaki uzak-alan farkı **ölçülecek**. Bunlar gelince §6'ya yazılacak.
 * Adım süresi tek GPU'da şöyle ölçülür:

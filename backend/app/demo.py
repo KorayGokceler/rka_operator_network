@@ -524,7 +524,7 @@ class Predictor:
         self.lock = threading.Lock()
         self.plans: dict[str, DesignPlan] = {}
         self._items: OrderedDict = OrderedDict()   # (family, params) -> item arrays
-        self._h: Optional[tuple[Any, Any]] = None  # (key, trunk embedding)
+        self._h: Optional[tuple] = None  # (key, trunk embedding[, query decoding])
 
     def plan(self, fam: Family) -> DesignPlan:
         p = self.plans.get(fam.id)
@@ -572,17 +572,33 @@ class Predictor:
         coef = None
         with torch.no_grad():
             t2 = time.perf_counter()
+            query = m.cfg.get("decoder") == "query"
             if self._h is not None and self._h[0] == hkey:
                 h = self._h[1]
                 timings["encode_cached"] = True
             else:
-                h = m.encode(b)
+                # query decoder: keep the per-block anchor states too (h, st); queries are decoded from them
+                h = m.encode(b, keep_states=True) if query else m.encode(b)
                 sync()
                 self._h = (hkey, h)
                 timings["encode_cached"] = False
             t3 = time.perf_counter()
             timings["encode_ms"] = (t3 - t2) * 1e3
-            m.encode = lambda _batch: h          # forward() re-uses the memoised trunk embedding
+            if query:
+                # forward() re-uses the memoised trunk and the per-(design, frequency) query decoding
+                m.encode = lambda _batch, keep_states=False: h if keep_states else h[0]
+                orig_dq = m.decode_queries
+                qmemo = self._h[2] if len(self._h) > 2 else None
+
+                def _dq(batch, st):
+                    nonlocal qmemo
+                    if qmemo is None:
+                        qmemo = orig_dq(batch, st)
+                        self._h = (hkey, h, qmemo)
+                    return qmemo
+                m.decode_queries = _dq
+            else:
+                m.encode = lambda _batch: h          # forward() re-uses the memoised trunk embedding
             import rka_surrogate.model as model_mod
             orig_quad = model_mod.rwg_quadrature
             model_mod.rwg_quadrature = _QuadMemo(orig_quad)
@@ -605,6 +621,8 @@ class Predictor:
                     sigmas.append(o["sigma"][0].detach().float().cpu().numpy().astype(np.float64))
             finally:
                 del m.encode
+                if query:
+                    del m.decode_queries
                 model_mod.rwg_quadrature = orig_quad
             sync()
             timings["head_ms"] = (time.perf_counter() - t3) * 1e3

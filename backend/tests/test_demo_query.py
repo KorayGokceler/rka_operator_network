@@ -104,3 +104,28 @@ def test_predict_fine_decoders(client, world, dec):
     assert meta2["timings"]["encode_cached"] is True
     cur2 = arr2["current"].astype(np.float64)
     assert np.all(np.isfinite(cur2)) and not np.allclose(cur2, cur)
+
+
+@pytest.mark.parametrize("dec", DECODERS)
+def test_memoised_trunk_matches_fresh(client, world, dec, monkeypatch):
+    """The demo memoises the trunk (and, for decoder=query, the per-design query decoding) across excitation chunks
+    and requests: the σ cut and the current must equal one un-memoised forward over all excitations."""
+    if dec not in world["runs"]:
+        pytest.skip(f"RcsOperator does not accept decoder={dec!r} yet")
+    run = world["runs"][dec]
+    fam = client.get("/api/demo/families").json()["families"][0]
+    monkeypatch.setattr(dm, "EXC_CHUNK_CPU", 2)                                      # several forward passes per cut
+    assert len(fam["phi_deg"]) > 2
+    body = {"family": fam["id"], "model": run, "params": {"sweep_deg": 2.0, "nose_scale": 0.02},
+            "frequency_hz": FREQS[1], "phi_deg": 45.0, "pol": "phi", "want_rcs": True, "reference": False}
+    meta_a, arr_a = dm.unpack(client.post("/api/demo/predict", json=body).content)
+    meta_b, arr_b = dm.unpack(client.post("/api/demo/predict", json=body).content)   # fully cached
+    assert meta_b["timings"]["encode_cached"] is True
+    (svc,) = dm._SERVICES.values()
+    svc._predictors[run]._h = None
+    monkeypatch.setattr(dm, "EXC_CHUNK_CPU", 100000)                                 # one pass, nothing re-used
+    meta_c, arr_c = dm.unpack(client.post("/api/demo/predict", json=body).content)
+    for meta, arr in ((meta_a, arr_a), (meta_b, arr_b)):
+        np.testing.assert_allclose(arr["current"], arr_c["current"], rtol=1e-4, atol=1e-6)
+        np.testing.assert_allclose(meta["rcs"]["co_dbsm"], meta_c["rcs"]["co_dbsm"], atol=1e-3)
+        np.testing.assert_allclose(meta["rcs"]["cross_dbsm"], meta_c["rcs"]["cross_dbsm"], atol=1e-3)
