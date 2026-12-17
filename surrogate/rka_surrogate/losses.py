@@ -3,13 +3,19 @@
   sigma  : dB error of sigma/lambda^2 with a soft floor (max label - floor_db), lobe-weighted
   F      : relative error of the complex far field (phase information)
   coef   : relative L2 error of the RWG coefficients on the stored subset (first Kc excitations); with the query
-           decoder (model.decoder=query) on the random query RWGs of the item (q_mask) instead of all N RWGs
+           decoder (model.decoder=query) on the random query RWGs of the item (q_mask) instead of all N RWGs;
+           AB-UPT (model.arch=abupt, training): on the anchor RWGs of the item (a_mask) and, with data.n_query > 0, on
+           the query RWGs as a SEPARATE term averaged with equal weight (paper App. A.3 (i) / (iii))
   coef_tok: optional (weight 0 by default) same relative L2 error at the token RWGs (out["coeff_tok"] vs tok_coef_*)
   sector : error of the nose-sector mean (|angle to the nose direction| <= sector_deg) in dB, co-polar
   rank   : pairwise logistic ranking loss of the nose-sector means across the items of the batch (per polarisation,
            pairs of the same frequency only; data.group_by_freq makes every batch one frequency):
            softplus(-sign(dl_i - dl_j) (dp_i - dp_j) / rank_temp_db) over pairs whose labels differ by > rank_margin_db.
            Targets the business metric (Spearman of designs); needs batch_size >= 2 (more is better). Default weight 0.
+
+sigma / F / sector / rank need the far field (out["sigma_norm"], out["F"]): an AB-UPT training step without the
+far field (pointwise loss only, the paper's setting; train.ff_every adds a full step every k steps) has none of them
+in `terms` and in `total`.
 
 The network works with the non-dimensional sigma_norm = sigma / lambda^2 (docs: input-encoding spec); dB differences
 are identical to dBsm differences, only the offset changes.
@@ -60,15 +66,30 @@ def _masked_rel2(pred: torch.Tensor, re: torch.Tensor, im: torch.Tensor, mask=No
 
 
 def _coef_rel2(out: dict, batch: dict):
-    """(rel2 (B,Kc), coef_mask (B,Kc)) of the coefficient term, or None. Query decoder in training (coeff_q + q_coef_*):
-    on the query RWGs of every item (q_mask); otherwise on all N RWGs (coeff + coef_re/coef_im)."""
+    """(rel2 (B,Kc), coef_mask (B,Kc)) of the coefficient term, or None.
+
+    AB-UPT training (coeff_a + a_coef_*): on the anchor RWGs of every item (a_mask); with queries (coeff_q + q_coef_*)
+    the query RWGs form a separate relative error, averaged with equal weight: rel2 = (rel2_anchor + rel2_query) / 2.
+    Query decoder in training (coeff_q + q_coef_*, no anchors): on the query RWGs of every item (q_mask). Otherwise
+    on all N RWGs (coeff + coef_re/coef_im; padded RWGs masked by rwg_mask)."""
+    if "coeff_a" in out and "a_coef_re" in batch:
+        if batch["a_coef_re"].shape[1] == 0:
+            return None
+        rel2 = _masked_rel2(out["coeff_a"], batch["a_coef_re"], batch["a_coef_im"], batch.get("a_mask"))
+        if "coeff_q" in out and "q_coef_re" in batch and batch["q_coef_re"].shape[-1] > 0:
+            rq = _masked_rel2(out["coeff_q"], batch["q_coef_re"], batch["q_coef_im"], batch.get("q_mask"))
+            rel2 = 0.5 * (rel2 + rq[:, :rel2.shape[1]])
+        return rel2, batch["coef_mask"][:, :rel2.shape[1]]
     if "coeff_q" in out and "q_coef_re" in batch:
         if batch["q_coef_re"].shape[1] == 0:
             return None
         rel2 = _masked_rel2(out["coeff_q"], batch["q_coef_re"], batch["q_coef_im"], batch.get("q_mask"))
         return rel2, batch["coef_mask"][:, :rel2.shape[1]]
     if "coeff" in out and "coef_re" in batch and batch["coef_re"].shape[1] > 0:
-        return _masked_rel2(out["coeff"], batch["coef_re"], batch["coef_im"]), batch["coef_mask"]
+        m = batch.get("rwg_mask")
+        if m is not None and tuple(m.shape) != (batch["coef_re"].shape[0], batch["coef_re"].shape[-1]):
+            m = None
+        return _masked_rel2(out["coeff"], batch["coef_re"], batch["coef_im"], m), batch["coef_mask"]
     return None
 
 
@@ -81,7 +102,9 @@ def coef_rel_err(out: dict, batch: dict):
     """Relative L2 error ||I_pred - I|| / ||I|| of every stored-coefficient excitation (coef_mask entries, 1-D), or None
     when the batch has no coefficients. The mean is the reported current error (val/coef_rel, train/coef_rel); the
     loss term `coef` is the mean of its SQUARE. Query decoder in training: the norms run over the query RWGs of the
-    item (an unbiased estimate of the full-N error); evaluation (all RWGs decoded, full labels): over all N RWGs."""
+    item (an unbiased estimate of the full-N error); AB-UPT training: over the uniformly sampled anchor RWGs (with
+    queries: the square root of the equal-weight mean of the anchor and query squared errors); evaluation (all RWGs
+    decoded, full labels): over all N RWGs."""
     r = _coef_rel2(out, batch)
     if r is None:
         return None
@@ -92,6 +115,26 @@ def coef_rel_err(out: dict, batch: dict):
 def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
     c = dict(DEFAULT_LOSS)
     c.update(cfg or {})
+    terms = {}
+    r = _coef_rel2(out, batch)
+    if "sigma_norm" in out and "F" in out:
+        terms.update(_farfield_terms(out, batch, c))
+        ref = terms["sigma"]
+    else:                                   # AB-UPT training step without the far field: pointwise current loss only
+        anyt = next((v for v in out.values() if torch.is_tensor(v)), None)
+        ref = r[0].new_zeros(()) if r is not None else \
+            (anyt.real.float().new_zeros(()) if anyt is not None else torch.zeros(()))
+    terms["coef"] = _mean_over(*r) if r is not None else ref.new_zeros(())
+    # optional pointwise current loss at the token RWGs (query decoder: the tokens are RWGs too)
+    if c["coef_tok"] > 0 and "coeff_tok" in out and "tok_coef_re" in batch and batch["tok_coef_re"].shape[1] > 0:
+        rel2 = _masked_rel2(out["coeff_tok"], batch["tok_coef_re"], batch["tok_coef_im"], batch.get("tok_mask"))
+        terms["coef_tok"] = _mean_over(rel2, batch["coef_mask"][:, :rel2.shape[1]])
+    terms["total"] = sum(c[k] * terms[k] for k in TOTAL_TERMS if k in terms)
+    return {k: terms[k] for k in ("sigma", "F", "coef", "coef_tok", "sector", "rank", "total") if k in terms}
+
+
+def _farfield_terms(out: dict, batch: dict, c: dict) -> dict:
+    """sigma / F / sector / rank terms (need the predicted far field of every excitation of the batch)."""
     m = batch["exc_mask"]
     mf = m.to(torch.float32)
     cnt = mf.sum().clamp(min=1.0)
@@ -112,13 +155,6 @@ def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
     eps = c["f_eps"] * pw.sum(dim=(1, 2), keepdim=True) / (2.0 * cnt)
     dF = Fp - Fl
     terms["F"] = (((dF.real ** 2 + dF.imag ** 2) / (Fl.real ** 2 + Fl.imag ** 2 + eps + 1e-30)) * mf[..., None]).sum() / (2.0 * cnt)
-
-    r = _coef_rel2(out, batch)
-    terms["coef"] = _mean_over(*r) if r is not None else sp.new_zeros(())
-    # optional pointwise current loss at the token RWGs (query decoder: the tokens are RWGs too)
-    if c["coef_tok"] > 0 and "coeff_tok" in out and "tok_coef_re" in batch and batch["tok_coef_re"].shape[1] > 0:
-        rel2 = _masked_rel2(out["coeff_tok"], batch["tok_coef_re"], batch["tok_coef_im"], batch.get("tok_mask"))
-        terms["coef_tok"] = _mean_over(rel2, batch["coef_mask"][:, :rel2.shape[1]])
 
     sm = sector_mask(batch, c) & m
     pol = batch["exc_pol"]
@@ -146,5 +182,4 @@ def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
             nrank = nrank + pair.sum()
     terms["sector"] = sec / nsec.clamp(min=1.0) if torch.is_tensor(sec) else sp.new_zeros(())
     terms["rank"] = rank / nrank.clamp(min=1.0)
-    terms["total"] = sum(c[k] * terms[k] for k in TOTAL_TERMS if k in terms)
     return terms

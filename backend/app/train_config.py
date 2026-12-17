@@ -24,10 +24,13 @@ SECTIONS = ("data", "model", "loss", "train", "metrics")
 SECTION_TITLES = {"general": "Genel", "data": "Veri", "model": "Model", "loss": "Kayıp fonksiyonu", "train": "Eğitim",
                   "metrics": "Metrikler"}
 READ_ONLY = {"data.shards", "exp_name", "log_dir",            # set by the backend (shard selection, run directory)
-             "data.query"}                                     # derived from model.decoder (config.resolve_derived)
+             "data.query",                                     # derived from model.decoder (config.resolve_derived)
+             "data.abupt"}                                     # derived from model.arch (config.resolve_derived)
 DICT_KEYS = {"train.trainer_kwargs"}                          # edited as one YAML mapping
 
 CHOICES: dict[str, list[Any]] = {
+    "model.arch": ["rcs", "abupt"],
+    "train.optimizer": ["adamw", "lion"],
     "model.backbone": ["galerkin", "transolver", "anchor"],
     "model.decoder": ["interp", "xattn", "query"],
     "train.schedule": ["cosine", "wsd", "onecycle", "constant"],
@@ -70,6 +73,39 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
                                                  "(memory; does not change the result)"},
     "model.query_farfield": {"type": "bool", "help": "model.decoder=query: evaluation / inference far field from the "
                                                      "query currents of all RWGs (false: token interpolation)"},
+    # AB-UPT architecture (model.arch=abupt, AbuptOperator). model.arch and the AbuptOperator-only model keys carry no
+    # "default" (a preset must not hand them to a model version that does not know them); the data / train keys do
+    # (the dataset and the training loop ignore them for model.arch=rcs).
+    "model.arch": {"type": "str", "nullable": True,
+                   "help": "network: rcs (RcsOperator, default) | abupt (paper-faithful AB-UPT: geometry branch with "
+                           "supernode pooling + anchor attention over uniform random anchor RWGs, every RWG decoded as "
+                           "a query at inference; model.backbone / model.decoder are not used)"},
+    "model.mlp_ratio": {"type": "int", "help": "model.arch=abupt: hidden width of the Transformer MLPs / model.dim (4)"},
+    "model.geo_blocks": {"type": "int", "help": "model.arch=abupt: self-attention blocks of the geometry branch (1)"},
+    "model.geo_max_degree": {"type": "int",
+                             "help": "model.arch=abupt: neighbours per supernode in the supernode pooling (32)"},
+    "data.abupt": {"type": "bool", "help": "ship AB-UPT anchors / geometry points / supernodes (set automatically by "
+                                           "model.arch=abupt)"},
+    "data.n_anchor": {"type": "int", "default": 16384,
+                      "help": "model.arch=abupt: uniform random anchor RWGs per item (resampled every training step; "
+                              "deterministic at evaluation); the loss is computed on them"},
+    "data.geo_points": {"type": "int", "default": 65536,
+                        "help": "model.arch=abupt: random RWG midpoints of the geometry branch per item"},
+    "data.geo_supernodes": {"type": "int", "default": 16384,
+                            "help": "model.arch=abupt: supernodes (a random subset of the geometry points) per item"},
+    "data.geo_radius": {"type": "any", "default": "auto",
+                        "help": "model.arch=abupt: supernode pooling radius in normalised units ((x - centre) / L); "
+                                "auto = 2.5 x sqrt(surface area / geo_points) per design"},
+    "data.geo_max_degree": {"type": "int", "default": 32,
+                            "help": "model.arch=abupt: at most this many geometry points per supernode (nearest first)"},
+    "data.eval_seed": {"type": "int", "default": 0,
+                       "help": "model.arch=abupt: seed of the evaluation anchors / geometry points (same every epoch)"},
+    "train.optimizer": {"type": "str", "default": "adamw",
+                        "help": "adamw | lion (AB-UPT paper: Lion lr 5e-5, weight decay 0.05; sign updates: ~10x "
+                                "smaller lr and ~10x larger weight decay than AdamW)"},
+    "train.ff_every": {"type": "int", "default": 0,
+                       "help": "model.arch=abupt: every k-th step decodes all RWGs and adds the far-field losses "
+                               "(sigma / F / sector); 0 = pointwise current loss only (paper)"},
     "loss.coef_tok": {"type": "float", "default": 0.0,
                       "help": "model.decoder=query: weight of the same current loss at the token RWGs (0 = off)"},
     "train.schedule": {"type": "str", "default": "cosine"},
@@ -114,7 +150,7 @@ FALLBACK_HELP = {
     "train.accelerator": "cpu | gpu | auto", "train.gradient_clip_val": "gradyan normu kırpma",
     "train.log_every_n_steps": "kaç adımda bir metrik yazılır", "train.lr": "en yüksek öğrenme oranı (AdamW)",
     "train.max_epochs": "en çok epoch (adım sınırı genelde önce gelir)", "train.max_steps": "eğitim adımı sayısı (-1: sınırsız)",
-    "train.warmup_steps": "öğrenme oranı ısınma adımları", "train.weight_decay": "AdamW ağırlık sönümü",
+    "train.warmup_steps": "öğrenme oranı ısınma adımları", "train.weight_decay": "ağırlık sönümü (AdamW / Lion)",
 }
 TRAINER_KWARGS = {"val_check_interval", "check_val_every_n_epoch", "limit_val_batches", "limit_train_batches",
                   "accumulate_grad_batches", "deterministic", "benchmark", "num_sanity_val_steps"}
@@ -130,6 +166,9 @@ RANGES: dict[str, tuple[Optional[float], Optional[float]]] = {
     "model.n_anchors": (1, 1 << 20), "model.head_mix_layers": (0, 16), "model.enrich_waves": (0, 64),
     "model.dec_dim": (1, 4096), "model.dec_heads": (1, 64), "model.dec_head_dim": (1, 4096), "model.dec_chunk": (1, None),
     "model.fine_chunk": (1, None), "data.n_query": (0, None), "model.query_chunk": (1, None),
+    "data.n_anchor": (1, None), "data.geo_points": (1, None), "data.geo_supernodes": (1, None),
+    "data.geo_max_degree": (1, 1024), "data.eval_seed": (0, None), "train.ff_every": (0, None),
+    "model.mlp_ratio": (1, 64), "model.geo_blocks": (1, 16), "model.geo_max_degree": (1, 1024),
     "loss.sigma": (0, None), "loss.F": (0, None), "loss.coef": (0, None), "loss.sector": (0, None), "loss.rank": (0, None),
     "loss.coef_tok": (0, None),
     "loss.lobe_weight": (0, None), "loss.floor_db": (1, 300), "loss.sector_deg": (0, 180),
@@ -300,7 +339,9 @@ def presets() -> list[dict[str, Any]]:
         out.insert(0, {"id": "sunum", "label": "Sunum (PRIME, akım odaklı)", "variants": list(sw["variants"]),
                        "description": "surrogate/configs/sweeps/prime_akim.yaml: gpu24.yaml + akım odaklı ayarlar "
                                       "(loss.coef 3, 8 katsayılı uyarım, freq_terms 3, EMA 0.999, val/coef_rel); "
-                                      "akim_query: AB-UPT sorgu çözücüsü (rastgele RWG'lerde noktasal akım kaybı)."})
+                                      "akim_query: AB-UPT sorgu çözücüsü (rastgele RWG'lerde noktasal akım kaybı); "
+                                      "akim_abupt / akim_abupt_q: makaledeki AB-UPT mimarisi (16k rastgele çapa RWG, "
+                                      "ViT-tiny, Lion, batch 1; _q: ayrıca 16k sorgu RWG'sinde kayıp)."})
     return out
 
 
@@ -560,8 +601,23 @@ def validate(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     d, h = out.get("model.dim"), out.get("model.n_heads")
     if isinstance(d, int) and isinstance(h, int) and h > 0 and d % h:
         errors.append(f"model.dim ({d}) model.n_heads ({h}) ile tam bölünmeli")
-    if out.get("model.decoder") == "query" and out.get("model.backbone", "galerkin") != "anchor":
+    arch = out.get("model.arch") or "rcs"
+    if arch == "abupt":
+        errors += _abupt_errors(out)
+    elif out.get("model.decoder") == "query" and out.get("model.backbone", "galerkin") != "anchor":
         errors.append("model.decoder query yalnız model.backbone anchor ile çalışır")
+    if arch != "abupt" and isinstance(out.get("train.ff_every"), int) and out["train.ff_every"] > 0:
+        errors.append("train.ff_every yalnız model.arch abupt ile kullanılır (diğer modeller her adımda uzak alanı hesaplar)")
+    gr = out.get("data.geo_radius")
+    if gr is not None and gr != "auto":
+        try:
+            g = float(str(gr).replace(",", ".")) if not isinstance(gr, bool) else -1.0
+        except ValueError:
+            g = -1.0
+        if not (g > 0 and g == g and g != float("inf")):
+            errors.append("data.geo_radius: 'auto' ya da pozitif bir sayı olmalı")
+        else:
+            out["data.geo_radius"] = g
     if str(out.get("train.monitor", "")).startswith("val/coef") and not out.get("train.val_coef"):
         errors.append("train.monitor val/coef_rel için train.val_coef açık olmalı")
     tfi = out.get("data.train_freq_indices")
@@ -574,6 +630,47 @@ def validate(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     return unflatten(out), errors
 
 
+ABUPT_ACT_LIMIT = 80 * 2 ** 30      # bytes: above this the anchor/query activations fit on no single GPU
+
+
+def abupt_activation_bytes(flat: dict[str, Any]) -> int:
+    """Rough activation memory of one AB-UPT training step (attention via SDPA: memory O(tokens), not O(tokens^2)):
+    batch x (anchors + queries) x dim x n_blocks x ~20 bytes (pre-norms, q/k/v, MLP hidden in bf16, kept for the
+    backward pass) + the excitation head rows (Kc excitations x tokens x head_dim x head_layers)."""
+    B = int(flat.get("data.batch_size") or 1)
+    A = int(flat.get("data.n_anchor") or 16384)
+    Q = int(flat.get("data.n_query") or 0)
+    dim, nb = int(flat.get("model.dim") or 192), int(flat.get("model.n_blocks") or 12)
+    hd, hl = int(flat.get("model.head_dim") or 128), int(flat.get("model.head_layers") or 2)
+    kc = int(flat.get("data.max_coef_exc") or 2)
+    S, K = int(flat.get("data.geo_supernodes") or 16384), int(flat.get("data.geo_max_degree") or 32)
+    trunk = (A + Q) * dim * nb * 20
+    head = kc * (A + Q) * hd * hl * 2 * 4
+    geo = S * K * dim * 2 * 3 + S * dim * 20
+    return int(B * (trunk + head + geo))
+
+
+def _abupt_errors(out: dict[str, Any]) -> list[str]:
+    """Cross-key rules of model.arch=abupt (keys that are absent, e.g. a model-only check, are not checked)."""
+    errs: list[str] = []
+    na = out.get("data.n_anchor")
+    if "data.n_anchor" in out and not (isinstance(na, int) and na >= 1):
+        errs.append("data.n_anchor: model.arch abupt için en az 1 çapa RWG gerekli")
+    gp, gs = out.get("data.geo_points"), out.get("data.geo_supernodes")
+    if isinstance(gp, int) and isinstance(gs, int) and gs > gp:
+        errs.append("data.geo_supernodes data.geo_points değerinden büyük olamaz (süper düğümler geometri noktalarından seçilir)")
+    if "data.n_anchor" in out and isinstance(na, int) and na >= 1:
+        try:
+            act = abupt_activation_bytes(out)
+        except (TypeError, ValueError):
+            act = 0
+        if act > ABUPT_ACT_LIMIT:
+            errs.append(f"model.arch abupt: data.batch_size × (data.n_anchor + data.n_query) çok büyük — adım başına "
+                        f"~{act / 2 ** 30:.0f} GiB ara bellek tahmini (sınır {ABUPT_ACT_LIMIT / 2 ** 30:.0f} GiB); "
+                        "batch, çapa ya da sorgu sayısını küçültün")
+    return errs
+
+
 def resolve_model(model_cfg: dict[str, Any]) -> dict[str, Any]:
     """model.* as RcsOperator takes them (torch.compile never in the size check)."""
     return dict(model_cfg or {}, compile=False)
@@ -584,9 +681,24 @@ _MS_LOCK = threading.Lock()
 _MS_CACHE: dict[str, dict[str, Any]] = {}
 
 
+def _build_model(model_cfg: dict[str, Any]) -> Any:
+    """rka_surrogate.model.build_model (model.arch rcs -> RcsOperator, abupt -> AbuptOperator); fallback for a model
+    package without it: RcsOperator without the arch key."""
+    import rka_surrogate.model as model_mod  # type: ignore[import-not-found]
+    fn = getattr(model_mod, "build_model", None)
+    if fn is not None:
+        return fn(dict(model_cfg))
+    kw = dict(model_cfg)
+    arch = kw.pop("arch", "rcs") or "rcs"
+    if arch != "rcs":
+        raise ValueError(f"model.arch={arch!r} bu sürümde yok (rka_surrogate.model.build_model eksik)")
+    return model_mod.RcsOperator(**kw)
+
+
 def model_size(model_cfg: dict[str, Any], decoder_fine: bool = False) -> dict[str, Any]:
-    """Parameter count of RcsOperator(**model_cfg) (built on the meta device: no memory, no GPU) + the memory of the
-    training state (fp32 weights, gradients, AdamW moments, EMA copy)."""
+    """Parameter count of the network of model_cfg (rka_surrogate.model.build_model; built on the meta device: no
+    memory, no GPU) + the memory of the training state (fp32 weights, gradients, AdamW moments, EMA copy; Lion keeps
+    one moment less, so this is an upper bound)."""
     key = json.dumps(model_cfg, sort_keys=True, default=str)
     with _MS_LOCK:
         if key in _MS_CACHE:
@@ -595,15 +707,14 @@ def model_size(model_cfg: dict[str, Any], decoder_fine: bool = False) -> dict[st
         if str(SURROGATE_DIR) not in sys.path:
             sys.path.append(str(SURROGATE_DIR))
         import torch
-        from rka_surrogate.model import RcsOperator  # type: ignore[import-not-found]
         kw = dict(model_cfg)
         kw["compile"] = False
         with _MS_LOCK:
             try:
                 with torch.device("meta"):
-                    m = RcsOperator(**kw)
+                    m = _build_model(kw)
             except Exception:  # noqa: BLE001 - an init that needs real tensors: build on the CPU
-                m = RcsOperator(**kw)
+                m = _build_model(kw)
         n = int(sum(p.numel() for p in m.parameters()))
         res = {"n_params": n, "weights_bytes": 4 * n, "train_state_bytes": 4 * n * 5, "error": None}
     except Exception as exc:  # noqa: BLE001 - invalid combination of model.* values

@@ -57,12 +57,30 @@ def load_config(path=None, overrides=None) -> ConfigDict:
     return ConfigDict(cfg)
 
 
+ARCHS = ("rcs", "abupt")
+
+
 def resolve_derived(cfg: dict) -> dict:
     """Settings implied by others (in place, returns cfg): model.decoder=xattn needs data.fine_features;
     model.decoder=query (AB-UPT query decoder, anchor backbone only) needs data.fine_features (evaluation decodes every
     RWG) and data.query (the training dataset ships random query RWGs, data.n_query per item);
-    data.anchors=auto -> model.n_anchors for the anchor backbone (else off)."""
+    data.anchors=auto -> model.n_anchors for the anchor backbone (else off).
+
+    model.arch=abupt (AbuptOperator, paper-faithful AB-UPT): data.abupt (the dataset ships random anchor / geometry
+    point / supernode indices and the labels at the anchors), data.fine_features (every RWG's features: anchors,
+    queries and the full decoding read them), data.query off (the RcsOperator query-decoder batch keys are not used;
+    AB-UPT queries come from data.n_query in the abupt batch) and data.anchors off (no FPS anchor precompute);
+    model.decoder / model.backbone are not used by that architecture."""
     m = cfg.get("model") or {}
+    arch = m.get("arch", "rcs") or "rcs"
+    if arch not in ARCHS:
+        raise ValueError(f"model.arch must be one of {ARCHS}, got {arch!r}")
+    if arch == "abupt":
+        d = cfg.setdefault("data", {})
+        d.update(abupt=True, fine_features=True, query=False, anchors=None)
+        return cfg
+    if (cfg.get("data") or {}).get("abupt"):          # derived key of an abupt config reused with another arch
+        cfg["data"]["abupt"] = False
     dec = m.get("decoder", "interp")
     if dec == "xattn":
         cfg.setdefault("data", {})["fine_features"] = True

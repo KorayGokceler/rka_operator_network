@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import inspect
 import json
 import math
 import os
@@ -24,8 +25,22 @@ from torch.utils.data import DataLoader
 from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
 from .losses import DEFAULT_LOSS, coef_rel_err, compute_loss
+from . import model as model_mod
 from .metrics import sigma_metrics
 from .model import RcsOperator
+
+
+def build_model(model_cfg: dict) -> torch.nn.Module:
+    """The network of a model config: rka_surrogate.model.build_model (model.arch rcs -> RcsOperator, abupt ->
+    AbuptOperator). Fallback for a model package without build_model: RcsOperator (an abupt config needs it)."""
+    fn = getattr(model_mod, "build_model", None)
+    if fn is not None:
+        return fn(dict(model_cfg))
+    c = dict(model_cfg)
+    arch = c.pop("arch", "rcs") or "rcs"
+    if arch != "rcs":
+        raise ValueError(f"model.arch={arch!r} needs rka_surrogate.model.build_model (not in this checkout)")
+    return RcsOperator(**c)
 
 
 # ------------------------------------------------------------------------------------------------ callbacks
@@ -127,6 +142,7 @@ class MetricsLog(pl.Callback):
     def __init__(self, path: str, every_n: int = 10, min_interval_s: float = 1.0):
         self.path, self.every_n, self.min_interval_s = path, max(1, int(every_n)), float(min_interval_s)
         self._sum: dict = {}
+        self._cnt: dict = {}                       # steps that carried each term (AB-UPT: sigma / F only on ff steps)
         self._n = 0
         self._last_t = 0.0
         self._last_step = -1
@@ -175,6 +191,7 @@ class MetricsLog(pl.Callback):
         if terms:
             for k, v in terms.items():
                 self._sum[k] = v if k not in self._sum else self._sum[k] + v
+                self._cnt[k] = self._cnt.get(k, 0) + 1
             self._n += 1
         step, now = int(trainer.global_step), time.time()
         if step - self._last_step < self.every_n or now - self._last_t < self.min_interval_s or not self._n:
@@ -182,11 +199,11 @@ class MetricsLog(pl.Callback):
         self._flush(trainer, step, now)
 
     def _flush(self, trainer, step: int, now: float) -> None:
-        m = self._finite({f"train/{k}": v / self._n for k, v in self._sum.items()})
+        m = self._finite({f"train/{k}": v / self._cnt.get(k, self._n) for k, v in self._sum.items()})
         gn = trainer.callback_metrics.get("train/grad_norm")
         if gn is not None:
             m.update(self._finite({"train/grad_norm": gn}))
-        self._sum, self._n = {}, 0
+        self._sum, self._cnt, self._n = {}, {}, 0
         self._last_t, self._last_step = now, step
         self._append({"split": "train", "t": now, "step": step, "epoch": int(trainer.current_epoch), "lr": self._lr(trainer),
                       "metrics": m})
@@ -268,28 +285,105 @@ class Ema:
             be.copy_(b)
 
 
+# ------------------------------------------------------------------------------------------------ optimisers
+class Lion(torch.optim.Optimizer):
+    """Lion (Chen et al. 2023, "Symbolic discovery of optimization algorithms"; the AB-UPT optimiser, App. C.3/C.5.1):
+
+        p <- p (1 - lr wd)                               (decoupled weight decay)
+        p <- p - lr sign(beta1 m + (1 - beta1) g)
+        m <- beta2 m + (1 - beta2) g
+
+    One moment per parameter (AdamW: two). Every update element has magnitude lr: typical learning rates are 3-10x
+    smaller and weight decays 3-10x larger than AdamW's (paper: lr 5e-5, wd 0.05)."""
+
+    def __init__(self, params, lr: float = 1e-4, betas=(0.9, 0.99), weight_decay: float = 0.0):
+        if lr <= 0.0:
+            raise ValueError(f"Lion: lr must be > 0, got {lr}")
+        if not all(0.0 <= b < 1.0 for b in betas):
+            raise ValueError(f"Lion: betas must be in [0, 1), got {betas}")
+        super().__init__(params, dict(lr=lr, betas=tuple(betas), weight_decay=weight_decay))
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        for group in self.param_groups:
+            lr, wd = group["lr"], group["weight_decay"]
+            b1, b2 = group["betas"]
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                g = p.grad
+                st = self.state[p]
+                if not st:
+                    st["exp_avg"] = torch.zeros_like(p, memory_format=torch.preserve_format)
+                m = st["exp_avg"]
+                if wd:
+                    p.mul_(1.0 - lr * wd)
+                p.add_(m.mul(b1).add_(g, alpha=1.0 - b1).sign_(), alpha=-lr)
+                m.mul_(b2).add_(g, alpha=1.0 - b2)
+        return loss
+
+
+OPTIMIZERS = ("adamw", "lion")
+
+
+def make_optimizer(params, tc: dict) -> torch.optim.Optimizer:
+    """train.optimizer: adamw (default) | lion, with train.lr / train.weight_decay (the peak values; the schedule
+    scales lr, and with it Lion's decoupled weight decay lr * wd)."""
+    name = str(tc.get("optimizer") or "adamw").lower()
+    if name == "adamw":
+        return torch.optim.AdamW(params, lr=tc["lr"], weight_decay=tc["weight_decay"])
+    if name == "lion":
+        return Lion(params, lr=float(tc["lr"]), weight_decay=float(tc["weight_decay"]))
+    raise ValueError(f"train.optimizer must be one of {OPTIMIZERS}, got {name!r}")
+
+
+def _bs(batch) -> int:
+    return int(batch["exc_theta"].shape[0])
+
+
 # ------------------------------------------------------------------------------------------------ module
 class RcsLightning(pl.LightningModule):
+    arch = "rcs"                         # model.arch (instance value set in __init__)
+    ff_every = 0                         # train.ff_every
+
     def __init__(self, cfg: dict):
         super().__init__()
         self.cfg = to_plain(cfg)
         self.save_hyperparameters({"cfg": self.cfg})
-        self.model = RcsOperator(**self.cfg["model"])
+        self.arch = str(self.cfg["model"].get("arch", "rcs") or "rcs")
+        self.model = build_model(self.cfg["model"])
         self._val: list = []
         self._val_raw: list = []
         self._val_loss: list = []        # (val loss of a batch, batch size): val/total at the end of the validation
         tc = self.cfg["train"]
         self.ema_decay = float(tc.get("ema_decay", 0.0) or 0.0)
         self.ema = Ema(self.model, self.ema_decay) if self.ema_decay > 0 else None   # not a submodule (own state handling)
+        # train.ff_every (model.arch=abupt): every k-th optimiser step decodes ALL RWGs and adds the far-field terms
+        self.ff_every = int(tc.get("ff_every", 0) or 0)
         self.coef_val_ds = None          # set by train_one when train.val_coef (relative RWG-coefficient error on val)
 
     def forward(self, batch):
         return self.model(batch)
 
+    def _ff_step(self) -> bool:
+        """AB-UPT: is this training step a full (all-RWG decoding + far field) step? Steps k-1, 2k-1, ... (the k-th,
+        2k-th, ... optimiser step) for train.ff_every = k > 0."""
+        k = self.ff_every
+        return self.arch == "abupt" and k > 0 and (int(self.global_step) + 1) % k == 0
+
+    def _run(self, model, batch, mode: str):
+        """RcsOperator: model(batch). AB-UPT: mode "train" (anchor / query latents only, pointwise current loss, no far
+        field) or "full" (all RWGs decoded as queries: far field + coefficients; evaluation and ff_every steps)."""
+        return model(batch, mode=mode) if self.arch == "abupt" else model(batch)
+
     def training_step(self, batch, batch_idx):
-        out = self.model(batch)
+        out = self._run(self.model, batch, "full" if self._ff_step() else "train")
         t = compute_loss(out, batch, self.cfg["loss"])
-        bs = batch["tok_feat"].shape[0]
+        bs = _bs(batch)
         self._last_train_terms = {k: v.detach() for k, v in t.items()}     # MetricsLog (no device sync here)
         for k, v in t.items():
             self.log(f"train/{k}", v, on_step=True, on_epoch=True, prog_bar=(k == "total"), batch_size=bs)
@@ -324,19 +418,20 @@ class RcsLightning(pl.LightningModule):
                     phi=batch["exc_phi"].cpu().numpy(), pol=batch["exc_pol"].cpu().numpy(), group=batch["freq_idx"].cpu().numpy())
 
     def validation_step(self, batch, batch_idx):
-        out = self._eval_model()(batch)
+        out = self._run(self._eval_model(), batch, "full")
         t = compute_loss(out, batch, self.cfg["loss"])
-        self.log("val/loss", t["total"], on_epoch=True, prog_bar=True, batch_size=batch["tok_feat"].shape[0])
-        self._val_loss.append((float(t["total"]), int(batch["tok_feat"].shape[0])))
+        bs = _bs(batch)
+        self.log("val/loss", t["total"], on_epoch=True, prog_bar=True, batch_size=bs)
+        self._val_loss.append((float(t["total"]), bs))
+        has_coef = ("coef_re" in batch and batch["coef_re"].shape[1] > 0) or "q_coef_re" in batch or "a_coef_re" in batch
         for k, v in t.items():          # per-term validation losses (the coefficient term only where val has coefficients)
-            has_coef = ("coef_re" in batch and batch["coef_re"].shape[1] > 0) or "q_coef_re" in batch
             if k == "total" or (k == "coef" and not has_coef) \
                     or (k == "rank" and not float(self.cfg["loss"].get("rank", 0.0) or 0.0) > 0):
                 continue
-            self.log(f"val/{k}", v, on_epoch=True, batch_size=batch["tok_feat"].shape[0])
+            self.log(f"val/{k}", v, on_epoch=True, batch_size=bs)
         self._val.append(self._record(out, batch))
         if self.ema is not None and self.cfg["train"].get("ema_val_raw", True):     # also the raw weights (comparison)
-            self._val_raw.append(self._record(self.model(batch), batch))
+            self._val_raw.append(self._record(self._run(self.model, batch, "full"), batch))
 
     def _sigma_metrics(self, recs):
         cat = lambda k: np.concatenate([v[k] for v in recs], axis=0)          # noqa: E731
@@ -351,7 +446,9 @@ class RcsLightning(pl.LightningModule):
     @torch.no_grad()
     def coef_metrics(self, model=None) -> dict:
         """Relative L2 error ||I_pred - I|| / ||I|| of the RWG coefficients on the stored-coefficient excitations of
-        coef_val_ds (the same excitations every call): mean, median and RMS over (design, frequency, excitation)."""
+        coef_val_ds (the same excitations every call): mean, median and RMS over (design, frequency, excitation).
+        AB-UPT: full decoding of all N RWGs (deterministic anchors / geometry points of the coefficient-validation set)
+        against the full labels: the full-N current error, comparable with every other model."""
         ds = self.coef_val_ds
         if ds is None:
             return {}
@@ -363,7 +460,7 @@ class RcsLightning(pl.LightningModule):
             b = {k: (v.to(self.device) if torch.is_tensor(v) else v) for k, v in b.items()}
             if b["coef_re"].shape[1] == 0:
                 continue
-            r = coef_rel_err(model(b), b)
+            r = coef_rel_err(self._run(model, b, "full"), b)
             if r is not None:
                 rel.append(r.float().cpu().numpy())
         if not rel:
@@ -424,7 +521,7 @@ class RcsLightning(pl.LightningModule):
 
     def configure_optimizers(self):
         tc = self.cfg["train"]
-        opt = torch.optim.AdamW(self.parameters(), lr=tc["lr"], weight_decay=tc["weight_decay"])
+        opt = make_optimizer(self.parameters(), tc)
         total = max(1, int(self.trainer.estimated_stepping_batches))
         warm = int(tc.get("warmup_steps", 0))
         kw = dict(schedule=tc.get("schedule", "cosine"), min_ratio=float(tc.get("min_lr_ratio", 0.01)),
@@ -454,11 +551,23 @@ def build_coef_val_dataset(cfg: dict, n_exc: int):
     """Val designs, first n_exc stored-coefficient excitations per item (fixed rng per call -> same excitations).
     n_query=0: never random query RWGs here (model.decoder=query) -- the items ship the full labels coef_re/coef_im
     (B,Kc,N) and every RWG's features, the model decodes all N RWGs and val/coef_rel is the full-N current error
-    (comparable with the interp / xattn runs)."""
+    (comparable with the interp / xattn runs).
+    model.arch=abupt: deterministic items (anchors / geometry points / supernodes seeded by
+    (data.eval_seed, design, frequency) instead of the training rng; RcsDataset(deterministic=True), harmless for the
+    other architectures) with the FULL coefficient rows coef_re / coef_im
+    (B,Kc,N); the model decodes all N RWGs -> the full-N current error."""
     dc = dict(to_plain(cfg["data"]), label_fraction=1.0, n_exc_per_item=int(n_exc), max_coef_exc=int(n_exc),
               mirror_augment=False, n_query=0)
+    if dc.get("abupt") or (cfg.get("model") or {}).get("arch") == "abupt":
+        dc.update(abupt=True, fine_features=True, query=False, anchors=None)
+    kw = {}
+    try:                             # RcsDataset(deterministic=...) exists from the AB-UPT data version on
+        if "deterministic" in inspect.signature(RcsDataset).parameters:
+            kw["deterministic"] = True
+    except (TypeError, ValueError):
+        pass
     try:
-        return RcsDataset(dc["shards"], dc, splits=dc["val_splits"], mode="train", with_coefficients=True, seed=0)
+        return RcsDataset(dc["shards"], dc, splits=dc["val_splits"], mode="train", with_coefficients=True, seed=0, **kw)
     except ValueError:
         return None
 
