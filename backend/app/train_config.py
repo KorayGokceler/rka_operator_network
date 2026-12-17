@@ -111,6 +111,9 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "train.optimizer": {"type": "str", "default": "adamw",
                         "help": "adamw | lion (AB-UPT paper: Lion lr 5e-5, weight decay 0.05; sign updates: ~10x "
                                 "smaller lr and ~10x larger weight decay than AdamW)"},
+    "train.init_from": {"type": "str", "nullable": True, "default": None,
+                        "help": "fine-tuning: start from the weights of this checkpoint or run folder (its best "
+                                "checkpoint); optimiser and learning-rate schedule start fresh"},
     "train.ff_every": {"type": "int", "default": 0,
                        "help": "model.arch=abupt: every k-th step decodes all RWGs and adds the far-field losses "
                                "(sigma / F / sector); 0 = pointwise current loss only (paper)"},

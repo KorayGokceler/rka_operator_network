@@ -624,6 +624,8 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     vl = DataLoader(val_ds, batch_size=vbs, shuffle=False, collate_fn=collate, num_workers=vnw,
                     persistent_workers=vnw > 0, pin_memory=loader_kw["pin_memory"]) if val_ds is not None else None
     module = RcsLightning(cfg)
+    if tc.get("init_from") and not resume:     # fine-tuning: weights of an earlier run, new optimiser / schedule
+        print(f"[train] init_from {warm_start(module, str(tc['init_from']))}", flush=True)
     if tc.get("val_coef") and val_ds is not None:
         module.coef_val_ds = build_coef_val_dataset(cfg, int(tc.get("val_coef_exc", 16)))
     os.makedirs(run_dir, exist_ok=True)
@@ -662,6 +664,20 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     trainer = pl.Trainer(**trainer_kw)
     trainer.fit(module, tl, vl, ckpt_path=resume)
     return ckpt.best_model_path or ckpt.last_model_path
+
+
+def warm_start(module, path: str) -> str:
+    """train.init_from: load the model weights of a checkpoint (a .ckpt or a run directory: its best checkpoint) into
+    module.model and its EMA copy. With EMA the checkpoint's "model.*" weights are the EMA weights (the validated
+    ones). Optimiser, learning-rate schedule, step counter and EMA count start fresh (unlike --resume), so a run can
+    be fine-tuned with other settings (e.g. train.ff_every, a lower peak lr). Same architecture required (strict)."""
+    ck_path = find_checkpoint(path)
+    ck = torch.load(ck_path, map_location="cpu", weights_only=False)
+    sd = {k[len("model."):]: v for k, v in ck["state_dict"].items() if k.startswith("model.")}
+    module.model.load_state_dict(sd)
+    if getattr(module, "ema", None) is not None:
+        module.ema.model.load_state_dict(sd)
+    return ck_path
 
 
 def find_checkpoint(path: str) -> str:

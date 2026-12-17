@@ -408,3 +408,27 @@ def test_abupt_training_end_to_end(tiny_shard, tmp_path):
     tr = [r["metrics"] for r in rows if r.get("split") == "train"]
     assert tr and all(math.isfinite(r["train/coef"]) and r["train/coef_rel"] > 0 for r in tr)
     assert any("train/sigma" in r for r in tr)               # the ff_every steps
+
+
+def test_init_from_loads_weights_into_model_and_ema(tmp_path):
+    """train.init_from (fine-tuning): the checkpoint's model.* weights (the EMA weights) go into the model and its EMA
+    copy; a run directory resolves to its best checkpoint."""
+    from rka_surrogate.config import load_config
+    from rka_surrogate.train import RcsLightning, warm_start
+    ov = {"model.arch": "abupt", "model.dim": 32, "model.n_heads": 2, "model.n_blocks": 2, "model.head_dim": 32,
+          "model.cond_dim": 16, "train.ema_decay": 0.99}
+    cfg = load_config(None, ov)
+    src, dst = RcsLightning(cfg), RcsLightning(cfg)
+    torch.manual_seed(5)
+    for p in src.model.parameters():
+        torch.nn.init.normal_(p, std=0.05)
+    run = tmp_path / "run"
+    run.mkdir()
+    torch.save({"state_dict": {f"model.{k}": v for k, v in src.model.state_dict().items()}},
+               run / "best-epoch=03-coef_rel=0.1590.ckpt")
+    torch.save({"state_dict": {}}, run / "last.ckpt")
+    path = warm_start(dst, str(run))
+    assert path.endswith("coef_rel=0.1590.ckpt")
+    for (k, a), b, e in zip(src.model.state_dict().items(), dst.model.state_dict().values(),
+                            dst.ema.model.state_dict().values()):
+        assert torch.equal(a, b) and torch.equal(a, e), k
