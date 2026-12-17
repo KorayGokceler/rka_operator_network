@@ -136,9 +136,213 @@ def tangent_frame(n: torch.Tensor):
     return t1, torch.cross(n, t1, dim=-1)
 
 
-class RcsOperator(nn.Module):
+class ExcitationHead:
+    """Excitation head shared by RcsOperator and abupt.AbuptOperator (mixin; the parameters stay attributes of the
+    model, so the RcsOperator parameter names are unchanged): per (point, excitation) FiLM by the excitation
+    (khat, e, pol, kL) on the point latent + local incidence features -> MLP -> tangential envelope correction,
+    PO residual (2 n x H_inc on the lit side), projection onto the RWG (nu_n) and phase extraction exp(-j k khat.c_n).
+    The last layer is zero-initialised: an untrained head returns the (collocation) PO coefficients.
+    Needs self.cfg with head_dim, head_layers, cond_dim, dropout, fused_head, phase_extraction, po_residual,
+    grad_checkpoint, dim (head_mix_layers / enrich_waves: RcsOperator only, default 0) and self._amp,
+    self._head_compiled."""
+
+    def _build_head(self, D: int, c: dict) -> None:
+        """exc_cond, exc_film, [head_in, head_mix], head, head_out (D = point latent and kL embedding width)."""
+        cd = c["cond_dim"]
+        self.exc_cond = nn.Sequential(nn.Linear(8 + D, cd), nn.GELU(), nn.Linear(cd, cd))
+        self.exc_film = FiLM(cd, D)
+        H = c["head_dim"]
+        layers, d = [], D + 11
+        if c.get("head_mix_layers", 0) > 0:            # z (+ incidence features) -> H, then global mixing per excitation
+            self.head_in = nn.Linear(d, H)
+            self.head_mix = nn.ModuleList([MixerBlock(H, SliceAttention(H, c["head_mix_heads"], c["head_mix_slices"], c["dropout"]),
+                                                      c["dropout"], ffn_mult=2) for _ in range(c.get("head_mix_layers", 0))])
+            d = H
+        for _ in range(c["head_layers"]):
+            layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
+            d = H
+        self.head = nn.Sequential(*layers)
+        self.head_out = nn.Linear(d, 4 + 6 * int(c.get("enrich_waves", 0)))
+        nn.init.zeros_(self.head_out.weight)
+        nn.init.zeros_(self.head_out.bias)
+
+    @staticmethod
+    def wavenumber(batch):
+        return 2.0 * math.pi * batch["freq_hz"].to(torch.float64) / C0           # (B,)
+
+    @staticmethod
+    def _incidence(n, xn, kh, ee):
+        """Local incidence features of points with unit normals n and positions xn/L (broadcast against kh, ee):
+        (lf (...,11), po = phase-free PO current * eta0/2 (...,3), t1, t2 tangent frame)."""
+        t1, t2 = tangent_frame(n)
+        ndk = (n * kh).sum(-1)
+        po = po_envelope(n, kh, ee) * (ETA0 / 2.0)                              # |.| = 1 on lit facets
+        dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
+        hh = torch.cross(kh, ee, dim=-1)
+        lf = torch.stack([ndk, dot(ee, t1), dot(ee, t2), dot(kh, t1), dot(kh, t2), dot(po, t1), dot(po, t2),
+                          (ndk < 0).to(ndk.dtype),
+                          dot(xn, kh), dot(xn, ee), dot(xn, hh)], dim=-1)       # incidence-frame coordinates
+        return lf, po, t1, t2
+
+    def _exc_cond(self, khat, e, pol, kL_emb):
+        """Excitation conditioning vector (B,E,cond_dim)."""
+        onehot = torch.nn.functional.one_hot(pol.long(), 2).to(khat.dtype)
+        return self.exc_cond(torch.cat([khat, e, onehot, kL_emb[:, None, :].expand(-1, khat.shape[1], -1)], dim=-1))
+
+    def _head_mlp_eager(self, y, skip_first: bool = False):
+        """head_out(head(y)); skip_first: y is already the output of head[0] (fused_head)."""
+        return self.head_out((self.head[1:] if skip_first else self.head)(y))
+
+    def _head_currents(self, h, n_pts, x_pts, khat, e, pol, kL_emb, add_po: bool, batch=None):
+        """The excitation head on arbitrary points: states h (B,P,D) with unit normals n_pts and positions x_pts/L
+        (B,P,3) -> (Jre, Jim) (B,E,P,3) [A/m, phase extracted] and G (enriched waves or None). `batch` (token
+        path only) is needed by head_mix_layers and by po_residual without phase_extraction."""
+        c = self.cfg
+        n = n_pts[:, None]                                                     # (B,1,P,3)
+        kh, ee = khat[:, :, None, :], e[:, :, None, :]
+        lf, po, t1, t2 = self._incidence(n, x_pts[:, None], kh, ee)
+        dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
+        cond = self._exc_cond(khat, e, pol, kL_emb)
+        g, b = self.exc_film(cond)                                              # (B,E,D)
+        first = self.head_in if c.get("head_mix_layers", 0) > 0 else (self.head[0] if len(self.head) else None)
+        fused = bool(c["fused_head"]) and first is not None
+        if fused:       # y = first(cat([FiLM(h), lf])) without the (B,E,T,D) intermediates
+            y = film_linear(first, h, g, b, lf)
+        else:
+            z = h[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
+            y = torch.cat([z, lf], dim=-1)
+        if c.get("head_mix_layers", 0) > 0:
+            B_, E_, T_ = y.shape[:3]
+            y = (y if fused else self.head_in(y)).reshape(B_ * E_, T_, -1)
+            m_ = batch["tok_mask"][:, None].expand(B_, E_, T_).reshape(B_ * E_, T_)
+            hctx = dict(w=mass_weights(batch["tok_w"], batch["tok_mask"])[:, None].expand(B_, E_, T_).reshape(B_ * E_, T_))
+            for blk in self.head_mix:
+                y = blk(y, m_, hctx)
+            y = y.reshape(B_, E_, T_, -1)
+            fused = False                                                       # head_in done; run the full head
+        out = (self._head_compiled or self._head_mlp_eager)(y, fused)          # (B,E,T,4)
+        a_re = out[..., 0:2]
+        a_im = out[..., 2:4]
+        if add_po:
+            po2 = 2.0 * torch.stack([dot(po, t1), dot(po, t2)], dim=-1)         # eta0 * J_PO in the local frame
+            if c["phase_extraction"]:
+                a_re = a_re + po2
+            else:   # envelope carries the full phase exp(-jk khat.x): add the PO current with its phase
+                k = self.wavenumber(batch).to(po2.dtype)[:, None, None]
+                xm = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).to(po2.dtype)
+                arg = -k * (kh * xm[:, None]).sum(-1)
+                a_re = a_re + po2 * torch.cos(arg)[..., None]
+                a_im = a_im + po2 * torch.sin(arg)[..., None]
+        Jre = (a_re[..., 0:1] * t1 + a_re[..., 1:2] * t2) / ETA0
+        Jim = (a_im[..., 0:1] * t1 + a_im[..., 1:2] * t2) / ETA0
+        G = None
+        M = int(c.get("enrich_waves", 0))
+        if M:                                                                   # extra waves: (re, im) x 2 + g (2)
+            ex = out[..., 4:].reshape(*out.shape[:-1], M, 6)                    # (B,E,T,M,6)
+            t1m, t2m = t1[..., None, :], t2[..., None, :]                       # (B,1,T,1,3)
+            Jmr = (ex[..., 0:1] * t1m + ex[..., 1:2] * t2m) / ETA0              # (B,E,T,M,3)
+            Jmi = (ex[..., 2:3] * t1m + ex[..., 3:4] * t2m) / ETA0
+            gq = c["enrich_max"] * torch.tanh(ex[..., 4:6])
+            G = (gq[..., 0:1] * t1m + gq[..., 1:2] * t2m, Jmr, Jmi)              # wave vectors (unit k), amplitudes
+        return Jre, Jim, G
+
+    def _query_coef(self, u, n, x, nu, mid, k, kh, ee, pl, kL_emb, mask):
+        """Query RWG coefficients (re, im) (B,E,c) fp32: I = nu . J~(q) exp(-j k khat . mid), J~ = head at the query's
+        own normal / position (+ PO). u (B,c,D), n/x/nu/mid (B,c,3), kh/ee (B,E,3), pl (B,E), mask (B,c)."""
+        amp, amp_dtype = self._amp            # the head may run in bf16/fp16 (re-entered inside the fp32 far field)
+        with torch.autocast(device_type=u.device.type, dtype=amp_dtype, enabled=amp):
+            Jre, Jim, _ = self._head_currents(u, n, x, kh, ee, pl, kL_emb, bool(self.cfg["po_residual"]))
+        with torch.autocast(device_type=u.device.type, enabled=False):         # phases k r ~ 1e2 rad: fp32 only
+            nu32, m = nu.float()[:, None], mask[:, None].float()
+            er, ei = (Jre.float() * nu32).sum(-1) * m, (Jim.float() * nu32).sum(-1) * m
+            arg = -k.float()[:, None, None] * torch.einsum("bcx,bex->bec", mid.float(), kh.float())
+            cs, sn = torch.cos(arg), torch.sin(arg)
+            return er * cs - ei * sn, er * sn + ei * cs
+
+    def _query_coef_fn(self, qctx, nu, mid, k, kh, ee, pl, kL_emb):
+        """coef_fn(a, b) for radiation_vector from the query states of all RWGs: (re, im) (B,E,b-a). The head runs
+        per RWG chunk, so memory stays bounded; grad_checkpoint recomputes it in backward."""
+        ckpt = self.cfg["grad_checkpoint"] and torch.is_grad_enabled()
+
+        def fn(a, b):
+            args = (qctx["u"][:, a:b], qctx["n"][:, a:b], qctx["x"][:, a:b], nu[:, a:b], mid[:, a:b], k, kh,
+                    ee, pl, kL_emb, qctx["mask"][:, a:b])
+            return checkpoint(self._query_coef, *args, use_reentrant=False) if ckpt else self._query_coef(*args)
+        return fn
+
+    def _query_chunk_len(self, B, E) -> int:
+        per = 2 * (int(self.cfg["dim"]) + int(self.cfg["head_dim"]))           # head activations per RWG & excitation
+        return max(256, DEFAULT_ELEMENTS // max(1, B * E * per))
+
+    def _query_coeff_all(self, qctx, quad, k, kh, ee, pl, kL_emb) -> torch.Tensor:
+        """Query coefficients of all RWGs, complex (B,E,N)."""
+        fn = self._query_coef_fn(qctx, quad.nu, quad.mid, k, kh, ee, pl, kL_emb)
+        N = qctx["u"].shape[1]
+        step = self._query_chunk_len(kh.shape[0], kh.shape[1])
+        parts = [fn(a, min(N, a + step)) for a in range(0, N, step)]
+        return torch.complex(torch.cat([p[0] for p in parts], -1), torch.cat([p[1] for p in parts], -1))
+
+    def _points_farfield(self, qctx, quad, k, theta, phi, khat_all, e_all, pol, kL_emb, kc: int, dtype):
+        """Exact far field of the head coefficients of ALL RWGs (point latents qctx = dict(u, x, n, mask) (B,N,.)),
+        chunked over excitations (model.exc_chunk) and RWGs (the head runs per chunk inside the fp32 radiation
+        integral, as RcsOperator's decoder=query + query_farfield path). Returns (F complex (B,K,2), coeff complex
+        (B,kc,N) of the first kc excitations or None)."""
+        c = self.cfg
+        B, K = theta.shape
+        Q = quad.pts.shape[2]
+        Fs, coeff = [], None
+        ech = max(int(c["exc_chunk"]), kc)
+        for s0 in range(0, K, ech):
+            sl = slice(s0, min(K, s0 + ech))
+            kh, ee, pl = khat_all[:, sl], e_all[:, sl], pol[:, sl]
+            fn = self._query_coef_fn(qctx, quad.nu, quad.mid, k, kh, ee, pl, kL_emb)
+            store = []
+            if s0 == 0 and kc > 0:
+                def cfn(a, b, _fn=fn, _store=store):
+                    r = _fn(a, b)
+                    _store.append((r[0][:, :kc], r[1][:, :kc]))
+                    return r
+            else:
+                cfn = fn
+            per = max(Q, 2 * (int(c["dim"]) + int(c["head_dim"])))
+            chunk = c.get("fine_chunk") or max(64, DEFAULT_ELEMENTS // max(1, B * kh.shape[1] * per))
+            rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
+            with torch.autocast(device_type=theta.device.type, enabled=False):
+                nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"],
+                                        getattr(self, "_ff_kernel", None))
+                Fs.append(far_field_from_radiation(nvec, quad, k, theta[:, sl], phi[:, sl]))
+            if store:
+                coeff = torch.complex(torch.cat([a for a, _ in store], dim=-1), torch.cat([b for _, b in store], dim=-1))
+        return torch.cat(Fs, dim=1), coeff
+
+    @staticmethod
+    def _sigma_outputs(F, k, dtype) -> dict:
+        """dict(F, sigma = 4 pi |F|^2, sigma_norm = sigma / lambda^2) with RcsOperator's dtype conventions."""
+        Fc = F.to(torch.complex64) if dtype == torch.float32 else F
+        sigma = 4.0 * math.pi * (Fc.real ** 2 + Fc.imag ** 2)
+        lam2 = (2.0 * math.pi / k).to(sigma.dtype) ** 2
+        return {"F": Fc, "sigma": sigma, "sigma_norm": sigma / lam2[:, None, None]}
+
+
+def build_model(model_cfg: dict) -> nn.Module:
+    """The network selected by model.arch: "abupt" -> abupt.AbuptOperator, anything else ("rcs", default) ->
+    RcsOperator. Keys that only the AB-UPT operator knows are dropped for RcsOperator (one schema for both)."""
+    cfg = dict(model_cfg or {})
+    arch = str(cfg.pop("arch", None) or "rcs").lower()
+    if arch == "abupt":
+        from .abupt import AbuptOperator
+        return AbuptOperator(**cfg)
+    if arch != "rcs":
+        raise ValueError(f"unknown model.arch {arch!r} (choices: rcs, abupt)")
+    from .abupt import DEFAULT_ABUPT
+    return RcsOperator(**{k: v for k, v in cfg.items() if k in DEFAULT_MODEL or k not in DEFAULT_ABUPT})
+
+
+class RcsOperator(ExcitationHead, nn.Module):
     def __init__(self, **cfg):
         super().__init__()
+        if str(cfg.pop("arch", "rcs") or "rcs").lower() != "rcs":
+            raise ValueError("RcsOperator is model.arch=rcs; use model.build_model for other architectures")
         c = deepcopy(DEFAULT_MODEL)
         unknown = set(cfg) - set(c)
         if unknown:
@@ -169,23 +373,7 @@ class RcsOperator(nn.Module):
         self.films = nn.ModuleList([nn.ModuleList([FiLM(D, D) for _ in range(3)]) for _ in range(c["n_blocks"])])
         self.norm = nn.LayerNorm(D)
         # excitation head
-        cd = c["cond_dim"]
-        self.exc_cond = nn.Sequential(nn.Linear(8 + D, cd), nn.GELU(), nn.Linear(cd, cd))
-        self.exc_film = FiLM(cd, D)
-        H = c["head_dim"]
-        layers, d = [], D + 11
-        if c["head_mix_layers"] > 0:            # z (+ incidence features) -> H, then global mixing per excitation
-            self.head_in = nn.Linear(d, H)
-            self.head_mix = nn.ModuleList([MixerBlock(H, SliceAttention(H, c["head_mix_heads"], c["head_mix_slices"], c["dropout"]),
-                                                      c["dropout"], ffn_mult=2) for _ in range(c["head_mix_layers"])])
-            d = H
-        for _ in range(c["head_layers"]):
-            layers += [nn.Linear(d, H), nn.GELU(), nn.Dropout(c["dropout"])]
-            d = H
-        self.head = nn.Sequential(*layers)
-        self.head_out = nn.Linear(d, 4 + 6 * int(c["enrich_waves"]))
-        nn.init.zeros_(self.head_out.weight)
-        nn.init.zeros_(self.head_out.bias)
+        self._build_head(D, c)
         if c["decoder"] not in ("interp", "xattn", "query"):
             raise ValueError(f"unknown decoder {c['decoder']!r} (choices: interp, xattn, query)")
         if c["decoder"] == "query":
@@ -200,7 +388,7 @@ class RcsOperator(nn.Module):
                 raise ValueError("decoder=xattn needs phase_extraction=true")
             du, Hf = int(c["dec_dim"]), int(c["dec_head_dim"])
             self.dec_xattn = LocalCrossAttention(D, du, int(c["dec_heads"]), 5, c["dropout"])
-            self.fine_film = FiLM(cd, du)
+            self.fine_film = FiLM(c["cond_dim"], du)
             self.fine_head = nn.Sequential(nn.Linear(du + 11, Hf), nn.GELU(), nn.Linear(Hf, Hf), nn.GELU())
             self.fine_out = nn.Linear(Hf, 4)
             nn.init.zeros_(self.fine_out.weight)
@@ -228,10 +416,6 @@ class RcsOperator(nn.Module):
         for m in self.modules():
             if isinstance(m, nn.Dropout):
                 m.train(enabled)
-
-    @staticmethod
-    def wavenumber(batch):
-        return 2.0 * math.pi * batch["freq_hz"].to(torch.float64) / C0           # (B,)
 
     # ------------------------------------------------------------------------------------------ trunk
     def _embed(self, feat, x, logm, kL):
@@ -297,25 +481,6 @@ class RcsOperator(nn.Module):
         return out
 
     # ------------------------------------------------------------------------------------------ head
-    @staticmethod
-    def _incidence(n, xn, kh, ee):
-        """Local incidence features of points with unit normals n and positions xn/L (broadcast against kh, ee):
-        (lf (...,11), po = phase-free PO current * eta0/2 (...,3), t1, t2 tangent frame)."""
-        t1, t2 = tangent_frame(n)
-        ndk = (n * kh).sum(-1)
-        po = po_envelope(n, kh, ee) * (ETA0 / 2.0)                              # |.| = 1 on lit facets
-        dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
-        hh = torch.cross(kh, ee, dim=-1)
-        lf = torch.stack([ndk, dot(ee, t1), dot(ee, t2), dot(kh, t1), dot(kh, t2), dot(po, t1), dot(po, t2),
-                          (ndk < 0).to(ndk.dtype),
-                          dot(xn, kh), dot(xn, ee), dot(xn, hh)], dim=-1)       # incidence-frame coordinates
-        return lf, po, t1, t2
-
-    def _exc_cond(self, khat, e, pol, kL_emb):
-        """Excitation conditioning vector (B,E,cond_dim)."""
-        onehot = torch.nn.functional.one_hot(pol.long(), 2).to(khat.dtype)
-        return self.exc_cond(torch.cat([khat, e, onehot, kL_emb[:, None, :].expand(-1, khat.shape[1], -1)], dim=-1))
-
     # ------------------------------------------------------------------------------------------ learned decoder
     def _fine_context(self, batch, h):
         """decoder=xattn: per-RWG embedding u (B,N,dec_dim) by local cross-attention to the trunk tokens, plus the
@@ -369,10 +534,6 @@ class RcsOperator(nn.Module):
         ci = (a_im[..., 0] * tn1 + a_im[..., 1] * tn2) / ETA0
         return cr, ci
 
-    def _head_mlp_eager(self, y, skip_first: bool = False):
-        """head_out(head(y)); skip_first: y is already the output of head[0] (fused_head)."""
-        return self.head_out((self.head[1:] if skip_first else self.head)(y))
-
     def _token_currents(self, h, batch, khat, e, pol, kL_emb):
         """Token current envelope for E excitations: returns (Jre, Jim) (B, E, T, 3) in A/m (phase extracted).
         khat, e (B, E, 3); pol (B, E)."""
@@ -380,59 +541,6 @@ class RcsOperator(nn.Module):
         # xattn evaluates PO at every RWG instead
         add_po = bool(self.cfg["po_residual"]) and self.cfg["decoder"] != "xattn"
         return self._head_currents(h, batch["tok_n"], batch["tok_x"], khat, e, pol, kL_emb, add_po, batch)
-
-    def _head_currents(self, h, n_pts, x_pts, khat, e, pol, kL_emb, add_po: bool, batch=None):
-        """The excitation head on arbitrary points: states h (B,P,D) with unit normals n_pts and positions x_pts/L
-        (B,P,3) -> (Jre, Jim) (B,E,P,3) [A/m, phase extracted] and G (enriched waves or None). `batch` (token
-        path only) is needed by head_mix_layers and by po_residual without phase_extraction."""
-        c = self.cfg
-        n = n_pts[:, None]                                                     # (B,1,P,3)
-        kh, ee = khat[:, :, None, :], e[:, :, None, :]
-        lf, po, t1, t2 = self._incidence(n, x_pts[:, None], kh, ee)
-        dot = lambda a, b: (a * b).sum(-1)                                      # noqa: E731
-        cond = self._exc_cond(khat, e, pol, kL_emb)
-        g, b = self.exc_film(cond)                                              # (B,E,D)
-        first = self.head_in if c["head_mix_layers"] > 0 else (self.head[0] if len(self.head) else None)
-        fused = bool(c["fused_head"]) and first is not None
-        if fused:       # y = first(cat([FiLM(h), lf])) without the (B,E,T,D) intermediates
-            y = film_linear(first, h, g, b, lf)
-        else:
-            z = h[:, None] * (1.0 + g[:, :, None, :]) + b[:, :, None, :]
-            y = torch.cat([z, lf], dim=-1)
-        if c["head_mix_layers"] > 0:
-            B_, E_, T_ = y.shape[:3]
-            y = (y if fused else self.head_in(y)).reshape(B_ * E_, T_, -1)
-            m_ = batch["tok_mask"][:, None].expand(B_, E_, T_).reshape(B_ * E_, T_)
-            hctx = dict(w=mass_weights(batch["tok_w"], batch["tok_mask"])[:, None].expand(B_, E_, T_).reshape(B_ * E_, T_))
-            for blk in self.head_mix:
-                y = blk(y, m_, hctx)
-            y = y.reshape(B_, E_, T_, -1)
-            fused = False                                                       # head_in done; run the full head
-        out = (self._head_compiled or self._head_mlp_eager)(y, fused)          # (B,E,T,4)
-        a_re = out[..., 0:2]
-        a_im = out[..., 2:4]
-        if add_po:
-            po2 = 2.0 * torch.stack([dot(po, t1), dot(po, t2)], dim=-1)         # eta0 * J_PO in the local frame
-            if c["phase_extraction"]:
-                a_re = a_re + po2
-            else:   # envelope carries the full phase exp(-jk khat.x): add the PO current with its phase
-                k = self.wavenumber(batch).to(po2.dtype)[:, None, None]
-                xm = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).to(po2.dtype)
-                arg = -k * (kh * xm[:, None]).sum(-1)
-                a_re = a_re + po2 * torch.cos(arg)[..., None]
-                a_im = a_im + po2 * torch.sin(arg)[..., None]
-        Jre = (a_re[..., 0:1] * t1 + a_re[..., 1:2] * t2) / ETA0
-        Jim = (a_im[..., 0:1] * t1 + a_im[..., 1:2] * t2) / ETA0
-        G = None
-        M = int(c["enrich_waves"])
-        if M:                                                                   # extra waves: (re, im) x 2 + g (2)
-            ex = out[..., 4:].reshape(*out.shape[:-1], M, 6)                    # (B,E,T,M,6)
-            t1m, t2m = t1[..., None, :], t2[..., None, :]                       # (B,1,T,1,3)
-            Jmr = (ex[..., 0:1] * t1m + ex[..., 1:2] * t2m) / ETA0              # (B,E,T,M,3)
-            Jmi = (ex[..., 2:3] * t1m + ex[..., 3:4] * t2m) / ETA0
-            gq = c["enrich_max"] * torch.tanh(ex[..., 4:6])
-            G = (gq[..., 0:1] * t1m + gq[..., 1:2] * t2m, Jmr, Jmi)              # wave vectors (unit k), amplitudes
-        return Jre, Jim, G
 
     # ------------------------------------------------------------------------------------------ fine coefficients
     def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat, G=None, fine=None):
@@ -564,42 +672,6 @@ class RcsOperator(nn.Module):
             u, x, n = self.query_states(st, feat[:, sl], nbr[:, sl], mask[:, sl], mean_sup, preps)
             us.append(u), xs.append(x), ns.append(n)
         return dict(u=torch.cat(us, 1), x=torch.cat(xs, 1), n=torch.cat(ns, 1), mask=mask)
-
-    def _query_coef(self, u, n, x, nu, mid, k, kh, ee, pl, kL_emb, mask):
-        """Query RWG coefficients (re, im) (B,E,c) fp32: I = nu . J~(q) exp(-j k khat . mid), J~ = head at the query's
-        own normal / position (+ PO). u (B,c,D), n/x/nu/mid (B,c,3), kh/ee (B,E,3), pl (B,E), mask (B,c)."""
-        amp, amp_dtype = self._amp            # the head may run in bf16/fp16 (re-entered inside the fp32 far field)
-        with torch.autocast(device_type=u.device.type, dtype=amp_dtype, enabled=amp):
-            Jre, Jim, _ = self._head_currents(u, n, x, kh, ee, pl, kL_emb, bool(self.cfg["po_residual"]))
-        with torch.autocast(device_type=u.device.type, enabled=False):         # phases k r ~ 1e2 rad: fp32 only
-            nu32, m = nu.float()[:, None], mask[:, None].float()
-            er, ei = (Jre.float() * nu32).sum(-1) * m, (Jim.float() * nu32).sum(-1) * m
-            arg = -k.float()[:, None, None] * torch.einsum("bcx,bex->bec", mid.float(), kh.float())
-            cs, sn = torch.cos(arg), torch.sin(arg)
-            return er * cs - ei * sn, er * sn + ei * cs
-
-    def _query_coef_fn(self, qctx, nu, mid, k, kh, ee, pl, kL_emb):
-        """coef_fn(a, b) for radiation_vector from the query states of all RWGs: (re, im) (B,E,b-a). The head runs
-        per RWG chunk, so memory stays bounded; grad_checkpoint recomputes it in backward."""
-        ckpt = self.cfg["grad_checkpoint"] and torch.is_grad_enabled()
-
-        def fn(a, b):
-            args = (qctx["u"][:, a:b], qctx["n"][:, a:b], qctx["x"][:, a:b], nu[:, a:b], mid[:, a:b], k, kh,
-                    ee, pl, kL_emb, qctx["mask"][:, a:b])
-            return checkpoint(self._query_coef, *args, use_reentrant=False) if ckpt else self._query_coef(*args)
-        return fn
-
-    def _query_chunk_len(self, B, E) -> int:
-        per = 2 * (int(self.cfg["dim"]) + int(self.cfg["head_dim"]))           # head activations per RWG & excitation
-        return max(256, DEFAULT_ELEMENTS // max(1, B * E * per))
-
-    def _query_coeff_all(self, qctx, quad, k, kh, ee, pl, kL_emb) -> torch.Tensor:
-        """Query coefficients of all RWGs, complex (B,E,N)."""
-        fn = self._query_coef_fn(qctx, quad.nu, quad.mid, k, kh, ee, pl, kL_emb)
-        N = qctx["u"].shape[1]
-        step = self._query_chunk_len(kh.shape[0], kh.shape[1])
-        parts = [fn(a, min(N, a + step)) for a in range(0, N, step)]
-        return torch.complex(torch.cat([p[0] for p in parts], -1), torch.cat([p[1] for p in parts], -1))
 
     def _query_coeff_train(self, batch, st, quad, k, khat, e, pol, kL_emb) -> torch.Tensor:
         """Training batch with q_idx: query coefficients complex (B,E,Q) of the excitations khat/e/pol (B,E,.)."""
