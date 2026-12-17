@@ -417,7 +417,7 @@ class DesignPlan:
         self.rwg = {k: v.astype(np.int32) for k, v in fam.rwg.items()}
         self.sharp = float(dcfg.get("sharp_deg", 30.0))
         self.knn = int(dcfg.get("knn", 8))
-        self.fine = bool(dcfg.get("fine_features"))
+        self.fine = bool(dcfg.get("fine_features"))     # rwg_feat of all RWGs (xattn / query: inference_data_cfg)
         _, g = rwg_features(fam.v0, self.tri, self.rwg, self.sharp)
         n = g["mid"].shape[0]
         budget = int(dcfg.get("token_budget") or n)
@@ -458,8 +458,9 @@ class DesignPlan:
         out = dict(verts=v.astype(np.float32), tris=self.tri, L=L, center=center.astype(np.float32),
                    tok_feat=feat[ids], tok_x=((g["mid"][ids] - center) / L).astype(np.float32),
                    tok_n=g["n_avg"][ids].astype(np.float32), tok_w=(mass / max(mass.sum(), 1e-30)).astype(np.float32),
-                   tok_spacing=float(spacing / L), edge_index=edge, interp_idx=idx.astype(np.int32),
-                   interp_w=w.astype(np.float32), **{f"rwg_{k}": self.rwg[k] for k in RWG_KEYS})
+                   tok_rwg=ids.astype(np.int64), tok_spacing=float(spacing / L), edge_index=edge,
+                   interp_idx=idx.astype(np.int32), interp_w=w.astype(np.float32),
+                   **{f"rwg_{k}": self.rwg[k] for k in RWG_KEYS})
         if self.fine:
             out["rwg_feat"] = feat
         if self.anchor_idx is not None:
@@ -500,7 +501,7 @@ class Predictor:
         _surrogate_path()
         try:
             import torch
-            from rka_surrogate.inference import load_model, member_dirs
+            from rka_surrogate.inference import inference_data_cfg, load_model, member_dirs
         except ImportError as exc:
             raise DemoError(f"surrogate paketi / PyTorch yüklü değil: {exc}") from exc
         if device.startswith("cuda") and not torch.cuda.is_available():
@@ -514,8 +515,11 @@ class Predictor:
             raise DemoError(f"model yüklenemedi ({Path(run).name}): {exc}") from exc
         self.load_seconds = time.perf_counter() - t0
         self.run = run
-        self.dcfg = dict(self.cfg.get("data") or {})
+        # decoder xattn / query: rwg_feat of all RWGs; no training queries (decoder=query decodes every RWG here and
+        # takes the far field from those query currents when model.query_farfield)
+        self.dcfg = inference_data_cfg(self.cfg)
         mc = self.cfg.get("model") or {}
+        self.decoder = str(mc.get("decoder") or "interp")
         self.n_anchors = int(mc.get("n_anchors", 0)) if mc.get("backbone") == "anchor" else None
         self.lock = threading.Lock()
         self.plans: dict[str, DesignPlan] = {}
@@ -700,7 +704,8 @@ class DemoService:
                 d = cfg.get("data") or {}
                 mc = cfg.get("model") or {}
                 out.append({"path": r["path"], "name": r["name"], "match": how, "token_budget": d.get("token_budget"),
-                            "backbone": mc.get("backbone"), "val_loss": best_val_loss(r["path"]),
+                            "backbone": mc.get("backbone"), "decoder": mc.get("decoder") or "interp",
+                            "val_loss": best_val_loss(r["path"]),
                             "loaded": r["path"] in self._predictors})
         rank = {"exact": 0, "family": 1, "pattern": 2}
         # best validated first (the page preselects the first one); runs without a best checkpoint last
@@ -796,7 +801,7 @@ class DemoService:
             arrays.append(("current", q))
             meta["current"] = {"max": mx, "min": mn, "unit": "A/m", "theta_deg": theta, "phi_deg": phi, "pol": pol}
             meta["model"] = {"path": pred.run, "name": Path(pred.run).name if Path(pred.run).name not in ("s0", "s1", "s2", "s3")
-                             else "/".join(Path(pred.run).parts[-2:]), "device": pred.device}
+                             else "/".join(Path(pred.run).parts[-2:]), "device": pred.device, "decoder": pred.decoder}
             if want_rcs:
                 s = out["sigma"][1:]
                 meta["rcs"] = {"phi_deg": finite_list(cut_phi, 4), "theta_deg": finite_list(cut_theta, 4),

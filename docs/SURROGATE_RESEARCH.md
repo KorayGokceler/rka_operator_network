@@ -180,6 +180,75 @@ I~_n  = ν_n · [ J~_PO(n_n)  +  Σ_j w_nj dJ~_tok,j  +  dJ~_n ]
   (aynı T, sabit decoder), `anchor_T8192` / `anchor_Tall` (daha çok token). Sorulan soru: doğruluk için token sayısını mı
   artırmalı, yoksa decoder'ı mı öğrenmeli; hangisi daha ucuz?
 
+### 4e. AB-UPT sorgu decoder'ı (`model.decoder: query`) (dal: `surrogate/abupt`)
+
+**Neden.** İki mevcut decoder'ın ikisi de akım hedefinde takılıyor:
+* `interp` (varsayılan): ağ yalnız T token'da akım tahmin ediyor, tüm RWG'lere sabit ters-mesafe enterpolasyonuyla
+  (en yakın 4 token) dağıtıyor. §4c oracle'ı bunun tabanını veriyor: T = 2048'de **%24 akım rel-L2**, mükemmel token
+  değerleriyle bile. λ/2 ölçeğindeki girişim saçakları token aralığından ince olduğu için temsil edilemiyor.
+* `xattn` (§4d) tabanı kaldırıyor ama pahalı: per-RWG MLP her adımda **tüm 66.5k RWG'de ve 32 uyarımın hepsinde**
+  çalışıyor. A100'de adım süresi ~9 kat uzuyor (3.0 s'ye karşı 0.33 s). Bu, sunum bütçesinde (40k adım) kullanılamaz.
+
+**AB-UPT ne yapıyor** (Alkin vd. 2025; resmî kod Emmi-AI/anchored-branched-universal-physics-transformers):
+* Eğitimde her adımda 8M yüzey noktasından **rastgele 16k "anchor"** seçiliyor. Kayıp noktasal, yalnız bu noktalarda.
+* Çıkarımda **tüm noktalar sorgu (query)**. Her sorgu anchor token'larla **aynı ağırlıklarla** her bloktan geçiyor,
+  ama yalnız anchor'lara dikkat ediyor, birbirine hiç etmiyor. Bu yüzden sorgular parça parça (chunk) işlenebiliyor;
+  parça boyu sonucu değiştirmiyor.
+* Sonuç: eğitim maliyeti çıktı çözünürlüğünden bağımsız, çıkarımda ise her nokta kendi değerini alıyor (enterpolasyon yok).
+
+**Bizdeki uyarlama** (kontrat: `abupt_contract.md`):
+```
+trunk (T token = AB-UPT anchor'ları, önbellekli FPS alt kümesi; değişmedi)          tasarım×frekans başına bir kez
+sorgu q = bir RWG (kendi statik özellikleri, rwg_feat; token'larla aynı giriş kodlayıcısı)
+her trunk bloğunda, token'larla AYNI parametrelerle:
+    dikkat : q → o bloğun anchor token'ları (AnchorAttention; aynı RoPE, aynı anchor log-kütle ön-bilgisi)
+    FFN    : aynı FFN + aynı FiLM(kL)
+    yerel MP (model.local_mp): RWG q'nun en yakın interp_k TOKEN'ından q'ya mesaj, aynı LocalMessagePassing ağırlıkları
+son norm → token'larla AYNI uyarım başlığı, q'nun kendi normali ve konumunda (geliş özellikleri + PO)
+I_q = ν_q · J~_q · exp(−j k k̂·c_q)          (po_residual: q'da PO eklenir; enterpolasyon yok)
+```
+* Eğitim: öğe başına `data.n_query` (varsayılan 4096) rastgele RWG, her `__getitem__`'de yeniden çekiliyor
+  (`q_idx`, `q_feat`, `q_coef_re/im`). Akım kaybı bu sorgularda noktasal, ölçeği bugünkü `coef` terimiyle aynı.
+  İsteğe bağlı `loss.coef_tok`: aynı kayıp token RWG'lerinde de (token'lar da RWG).
+* Değerlendirme / çıkarım: `q_idx` yok → **tüm N RWG sorgu**, `model.query_chunk` (varsayılan 8192) parçalarıyla.
+  `val/coef_rel` tam N RWG üzerinden ölçülüyor; interp varyantlarıyla doğrudan karşılaştırılabilir.
+* Yalnız `model.backbone: anchor` ile çalışıyor (başka backbone'da ValueError).
+* `decoder: query` seçilince `data.fine_features` kendiliğinden açılıyor (çıkarım tüm RWG özelliklerini taşır, xattn
+  gibi). Çıkarım tarafı (`inference.needs_fine_features` / `inference_data_cfg`): `evaluate`, `export_guess`, Demo
+  sekmesi ve `gpu_profile` eski bir config'te bu alan kapalı olsa bile açıyor ve hiçbir zaman `q_*` anahtarı
+  göndermiyor.
+
+**Eğitim ile çıkarım arasındaki uzak-alan farkı (risk).**
+* Eğitimde σ / F / sektör kayıpları uzak alanı **token akımlarının enterpolasyonundan** hesaplıyor (bugünkü kod yolu).
+  Sorgu yolu yalnız noktasal akım kaybıyla denetleniyor.
+* Çıkarımda `model.query_farfield: true` (varsayılan) ise uzak alan **tüm RWG'lerdeki sorgu akımlarından** hesaplanıyor.
+* Yani σ'yı veren yol eğitimde hiç doğrudan σ kaybı görmüyor. Sorgu akımları iyiyse σ da iyi olmalı (σ akımın
+  doğrusal integrali), ama küçük ve sistematik akım hataları uzak alanda toplanabilir. Ayrıca token yolu ile sorgu yolu
+  arasında kayma olabilir.
+* Bu ölçülmeden karar verilmemeli: aynı checkpoint `model.query_farfield: false` (enterpolasyon yolu) ile de
+  değerlendirilip val RMS dB'leri karşılaştırılacak. Sorgu yolu kötüyse çıkarımda uzak alan enterpolasyondan alınır,
+  akım ise sorgulardan.
+
+**Ölçülenler / henüz ölçülmeyenler.**
+* Şimdilik yalnız CPU birim testleri var, doğruluk ölçümü yok. Testler: çıkarım batch'lerinde `rwg_feat` var, `q_*`
+  yok; eğitimsiz küçük bir sorgu modeliyle `export_guess` ve Demo sekmesi sonlu akım ve σ veriyor (`test_infer_query.py`,
+  `test_demo_query.py`). Sorgu parça boyunun sonucu değiştirmemesi model testlerinde.
+* **GPU sonucu henüz yok.** Adım süresi (hedef: interp'e yakın, xattn'ın çok altında), tepe bellek, `val/coef_rel`
+  (hedef: %24 oracle tabanının altı), σ RMS dB ve yukarıdaki uzak-alan farkı **ölçülecek**. Bunlar gelince §6'ya yazılacak.
+* Adım süresi tek GPU'da şöyle ölçülür:
+  `python -m rka_surrogate.tools.gpu_profile --N 66000 --T 4096 --E 32 --decoder query --n-query 4096`
+  (aynı komut `--decoder interp` ve `--decoder xattn` ile karşılaştırma için).
+
+**Kullanım.**
+* UI: "Model eğitimi" sekmesi → **Sunum** preset'i → `akim_query` varyantı (`model.decoder: query`,
+  `data.token_budget: 4096`, `data.n_query: 4096`; diğer ayarlar `akim_T4096` ile aynı). TRUBA'da
+  `SWEEP=surrogate/configs/sweeps/prime_akim.yaml ONLY=akim_query bash cluster/truba/submit_sweep.sh`.
+* Ayarlar: `data.n_query` (eğitimde öğe başına sorgu RWG'si; büyük = daha çok denetim, daha yavaş adım),
+  `model.query_chunk` (çıkarımda parça boyu; yalnız bellek, sonuç değişmez), `model.query_farfield` (çıkarım uzak
+  alanı sorgu akımlarından mı, token enterpolasyonundan mı), `loss.coef_tok` (token RWG'lerinde ek akım kaybı, varsayılan 0).
+* Demo sekmesi, `export_guess` (Krylov başlangıç tahmini) ve `evaluate` sorgu modelini ek ayar olmadan kullanıyor.
+  Akımlar tüm RWG'lerde doğrudan sorgu yolundan geliyor.
+
 ## 5. Test protokolü (TRUBA veya Colab; GPU)
 
 **Aşama 0, kurulum (bir kez).**
