@@ -329,7 +329,8 @@ class RcsLightning(pl.LightningModule):
         self.log("val/loss", t["total"], on_epoch=True, prog_bar=True, batch_size=batch["tok_feat"].shape[0])
         self._val_loss.append((float(t["total"]), int(batch["tok_feat"].shape[0])))
         for k, v in t.items():          # per-term validation losses (the coefficient term only where val has coefficients)
-            if k == "total" or (k == "coef" and not ("coef_re" in batch and batch["coef_re"].shape[1] > 0)) \
+            has_coef = ("coef_re" in batch and batch["coef_re"].shape[1] > 0) or "q_coef_re" in batch
+            if k == "total" or (k == "coef" and not has_coef) \
                     or (k == "rank" and not float(self.cfg["loss"].get("rank", 0.0) or 0.0) > 0):
                 continue
             self.log(f"val/{k}", v, on_epoch=True, batch_size=batch["tok_feat"].shape[0])
@@ -389,7 +390,8 @@ class RcsLightning(pl.LightningModule):
             cm = self.coef_metrics()
             for k, v in cm.items():
                 self.log(f"val/{k}", v)
-            # val/total: the train/total formula (val/loss has no current term: the val loader carries no coefficients)
+            # val/total: the train/total formula (val/loss has no current term: the val loader carries no coefficients;
+            # the optional token-RWG term loss.coef_tok is a training-only auxiliary and not part of it)
             if "coef" in cm and self._val_loss:
                 n = sum(b for _, b in self._val_loss)
                 vl = sum(x * b for x, b in self._val_loss) / max(n, 1)
@@ -449,9 +451,12 @@ def build_datasets(cfg: dict, seed: int = 0):
 
 
 def build_coef_val_dataset(cfg: dict, n_exc: int):
-    """Val designs, first n_exc stored-coefficient excitations per item (fixed rng per call -> same excitations)."""
+    """Val designs, first n_exc stored-coefficient excitations per item (fixed rng per call -> same excitations).
+    n_query=0: never random query RWGs here (model.decoder=query) -- the items ship the full labels coef_re/coef_im
+    (B,Kc,N) and every RWG's features, the model decodes all N RWGs and val/coef_rel is the full-N current error
+    (comparable with the interp / xattn runs)."""
     dc = dict(to_plain(cfg["data"]), label_fraction=1.0, n_exc_per_item=int(n_exc), max_coef_exc=int(n_exc),
-              mirror_augment=False)
+              mirror_augment=False, n_query=0)
     try:
         return RcsDataset(dc["shards"], dc, splits=dc["val_splits"], mode="train", with_coefficients=True, seed=0)
     except ValueError:
