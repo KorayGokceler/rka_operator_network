@@ -42,7 +42,100 @@ DEFAULT_DATA = dict(
                              # 0: no queries (full coef_re / coef_im and rwg_feat, e.g. the coefficient-validation set)
     query=False,             # ship queries (q_idx, q_feat, q_coef_*, tok_coef_*) in train mode; set by
                              # config.resolve_derived for model.decoder=query
+    # model.arch=abupt (AB-UPT, Alkin et al. 2025): every item ships uniform random anchor RWGs, geometry points,
+    # supernodes and their radius graph (see abupt_sample); set by config.resolve_derived
+    abupt=False,
+    n_anchor=16384,          # anchor RWGs per item (A = min(n_anchor, N)); also n_query queries from the non-anchors
+    geo_points=65536,        # geometry points (RWG midpoints) of the geometry branch (G = min(geo_points, N))
+    geo_supernodes=16384,    # supernodes, a subset of the geometry points (S = min(geo_supernodes, G))
+    geo_radius="auto",       # supernode pooling radius in normalised units ((x - centre)/L); "auto": 2.5 *
+                             # sqrt(total support area / G), i.e. ~20 geometry points per supernode on average
+    geo_max_degree=32,       # at most this many neighbours per supernode (nearest first, the supernode itself included)
+    eval_seed=0,             # eval / coef-val / inference anchors and geometry: rng seeded by (eval_seed, design, freq)
 )
+
+# column of sqrt(support area)/L in rwg_feat (features.FEATURE_NAMES)
+_SQRT_SUPPORT = -1
+
+
+def _design_hash(design_id: str) -> int:
+    """Stable (process / run independent) integer of a design id (Python's hash() is salted per process)."""
+    return int(hashlib.sha1(str(design_id).encode()).hexdigest()[:12], 16)
+
+
+def abupt_eval_rngs(eval_seed: int, design_id: str, freq_idx: int):
+    """(anchor rng, geometry rng) of the deterministic (eval / coef-val / inference) draws of one (design, frequency):
+    the same in every epoch, process and dataset instance; two independent streams. Different eval_seed values give
+    independent draws (anchor-draw averaging at inference)."""
+    base = [int(eval_seed) & 0xFFFFFFFFFFFFFFFF, _design_hash(design_id), int(freq_idx)]
+    return np.random.default_rng(base + [0]), np.random.default_rng(base + [1])
+
+
+def supernode_radius(rwg_feat: np.ndarray, n_geo: int, radius="auto") -> float:
+    """Radius of the supernode pooling graph in normalised units. "auto" (or None): 2.5 * sqrt(A / G) with A the total
+    support area of the RWGs in normalised units (sum of sqrtSupport^2 ~ surface area / L^2), i.e. 2.5 times the mean
+    geometry-point spacing (~ pi * 2.5^2 ~ 20 points inside the radius on a smooth surface)."""
+    if radius is None or (isinstance(radius, str) and radius.lower() == "auto"):
+        area = float(np.square(np.asarray(rwg_feat[:, _SQRT_SUPPORT], dtype=np.float64)).sum())
+        return 2.5 * float(np.sqrt(area / max(int(n_geo), 1)))
+    r = float(radius)
+    if not r > 0:
+        raise ValueError(f"data.geo_radius must be > 0 or 'auto', got {radius!r}")
+    return r
+
+
+def radius_neighbours(pos: np.ndarray, centres: np.ndarray, radius: float, k: int) -> tuple[np.ndarray, np.ndarray]:
+    """Radius graph of the supernode pooling: for every centre (positions into `pos`) at most k points of `pos` within
+    `radius` (Euclidean, <=), nearest first, the centre itself always in column 0 (so every row has >= 1 neighbour).
+    Returns (nbr (S, k) int64 positions into pos, 0 where padded; mask (S, k) bool)."""
+    pos = np.asarray(pos, dtype=np.float64)
+    centres = np.asarray(centres, dtype=np.int64)
+    S, k = centres.size, max(1, int(k))
+    if S == 0:
+        return np.zeros((0, k), np.int64), np.zeros((0, k), bool)
+    tree = cKDTree(pos, balanced_tree=False, compact_nodes=False)     # faster build; queries cost about the same
+    # cKDTree.query: sorted by distance, inf / len(pos) where fewer than k points lie within the bound
+    dist, nbr = tree.query(pos[centres], k=k, distance_upper_bound=float(radius) * (1.0 + 1e-9))
+    dist, nbr = np.asarray(dist).reshape(S, k), np.asarray(nbr, dtype=np.int64).reshape(S, k)
+    mask = np.isfinite(dist)
+    nbr[~mask] = 0
+    # the centre is at distance 0; it is not in column 0 only for duplicate positions (ties at 0) -> move it there
+    bad = np.flatnonzero(~((nbr[:, 0] == centres) & mask[:, 0]))
+    for s in bad:
+        hit = np.flatnonzero((nbr[s] == centres[s]) & mask[s])
+        if hit.size:
+            j = int(hit[0])
+            nbr[s, [0, j]] = nbr[s, [j, 0]]
+        else:
+            nbr[s, 1:], mask[s, 1:] = nbr[s, :-1].copy(), mask[s, :-1].copy()
+            nbr[s, 0], mask[s, 0] = centres[s], True
+    return nbr, mask
+
+
+def abupt_sample(rwg_feat: np.ndarray, rng_anchor: np.random.Generator, rng_geo: np.random.Generator,
+                 n_anchor: int = 16384, n_query: int = 0, geo_points: int = 65536, geo_supernodes: int = 16384,
+                 geo_radius="auto", geo_max_degree: int = 32) -> dict:
+    """AB-UPT index sets of one (design, frequency) item (official AnchorPointSamplingPreprocessor with keep_queries:
+    one uniform permutation of the N RWGs, the first A are the anchors, the next Q the queries; geometry branch: G
+    uniform geometry points, S uniform supernodes among them, radius graph of the supernodes over the geometry points).
+    All index arrays are sorted (memory locality; the model is permutation invariant). Returns a_idx (A,), q_idx (Q,)
+    (only if n_query > 0 and N > A), geo_idx (G,) RWG indices; sn_idx (S,) and sn_nbr (S, K) positions into geo_idx;
+    sn_nbr_mask (S, K); geo_radius (float, normalised units)."""
+    n = int(rwg_feat.shape[0])
+    A = min(int(n_anchor), n)
+    perm = rng_anchor.permutation(n)
+    out = dict(a_idx=np.sort(perm[:A]).astype(np.int64))
+    Q = min(int(n_query or 0), n - A)
+    if Q > 0:                       # every RWG is an anchor (N <= n_anchor): no queries
+        out["q_idx"] = np.sort(perm[A:A + Q]).astype(np.int64)
+    G = min(int(geo_points), n)
+    geo = np.sort(rng_geo.permutation(n)[:G]).astype(np.int64)
+    S = min(int(geo_supernodes), G)
+    sn = np.sort(rng_geo.permutation(G)[:S]).astype(np.int64)
+    r = supernode_radius(rwg_feat, G, geo_radius)
+    nbr, mask = radius_neighbours(rwg_feat[geo, :3], sn, r, int(geo_max_degree))
+    out.update(geo_idx=geo, sn_idx=sn, sn_nbr=nbr, sn_nbr_mask=mask, geo_radius=r)
+    return out
 
 
 def _str(x):
@@ -212,14 +305,23 @@ class RcsDataset(torch.utils.data.Dataset):
     """Items (design, frequency) of the selected splits.
 
     mode "train": K = n_exc_per_item random labelled excitations per item (the stored-coefficient excitations are put
-    first); mode "eval": all excitations (labels masked) -- use batch_size 1 for the full 362-excitation sweeps."""
+    first); mode "eval": all excitations (labels masked) -- use batch_size 1 for the full 362-excitation sweeps.
+
+    data.abupt: anchors / geometry points / supernodes (abupt_sample) are drawn from self.rng on every call in train
+    mode, from abupt_eval_rngs(eval_seed, design, freq) otherwise or with deterministic=True (coefficient-validation
+    set: train-mode excitation selection, fixed anchors, full coef_re / coef_im rows)."""
 
     def __init__(self, shards, cfg: Optional[dict] = None, splits: Optional[Sequence[str]] = None, mode: str = "train",
-                 with_coefficients: Optional[bool] = None, seed: int = 0, allow_unlabeled: bool = False):
+                 with_coefficients: Optional[bool] = None, seed: int = 0, allow_unlabeled: bool = False,
+                 deterministic: bool = False):
         c = dict(DEFAULT_DATA)
         c.update(cfg or {})
         self.cfg = c
         self.mode = mode
+        self.abupt = bool(c.get("abupt"))
+        self.deterministic = bool(deterministic)
+        self._seed = int(seed)
+        self._rng_worker = None
         self.splits = list(splits if splits is not None else c["splits"])
         self.with_coeff = (mode == "train") if with_coefficients is None else with_coefficients
         self.rng = np.random.default_rng(seed)
@@ -449,9 +551,26 @@ class RcsDataset(torch.utils.data.Dataset):
         return spent, full
 
     # ------------------------------------------------------------------ item
+    def _abupt_rngs(self, des: dict, f: int):
+        """(anchor rng, geometry rng): self.rng (fresh draws every call) in train mode, else the eval-seeded ones."""
+        if self.mode == "train" and not self.deterministic:
+            return self.rng, self.rng
+        return abupt_eval_rngs(int(self.cfg.get("eval_seed") or 0), des["id"], f)
+
+    def _worker_rng(self) -> None:
+        """abupt train mode in a DataLoader worker: every worker holds a copy of self.rng in the same state, so all
+        workers would draw the same anchor sets. Reseed once per worker from torch's per-worker seed (distinct per
+        worker, reproducible under a seeded main process)."""
+        wi = torch.utils.data.get_worker_info()
+        if wi is not None and self._rng_worker != (wi.id, wi.seed):
+            self.rng = np.random.default_rng([self._seed & 0xFFFFFFFF, int(wi.seed)])
+            self._rng_worker = (wi.id, wi.seed)
+
     def __getitem__(self, i: int) -> dict:
         d, f = self.items[i]
         des, dc = self.designs[d], self.cache(d)
+        if self.abupt and self.mode == "train" and not self.deterministic:
+            self._worker_rng()
         info = des["info"]
         E = des["mask"].shape[1]
         valid = np.flatnonzero(des["mask"][f])
@@ -487,8 +606,23 @@ class RcsDataset(torch.utils.data.Dataset):
             F_im=F[sel].imag.astype(np.float32), **{f"rwg_{k}": dc.rwg[k] for k in RWG_KEYS})
         out["tok_rwg"] = np.asarray(dc.tok_ids, dtype=np.int64)
         n = dc.rwg["tri_plus"].size
-        q_idx = None
-        if self.mode == "train" and self.cfg.get("query") and int(self.cfg.get("n_query") or 0) > 0:
+        q_idx = a_idx = None
+        if self.abupt:
+            # AB-UPT: anchors (+ queries in train mode) and the geometry branch's points / supernodes / radius graph;
+            # the full per-RWG features always ship (full decoding, far field)
+            if dc.rwg_feat is None:
+                raise ValueError("data.abupt needs the per-RWG features in the design cache (data.fine_features=true)")
+            ra, rg = self._abupt_rngs(des, f)
+            c = self.cfg
+            s = abupt_sample(dc.rwg_feat, ra, rg, n_anchor=c["n_anchor"],
+                             n_query=int(c.get("n_query") or 0) if (self.mode == "train" and not self.deterministic) else 0,
+                             geo_points=c["geo_points"], geo_supernodes=c["geo_supernodes"],
+                             geo_radius=c["geo_radius"], geo_max_degree=c["geo_max_degree"])
+            a_idx, q_idx = s["a_idx"], s.get("q_idx")
+            out.update(rwg_feat=dc.rwg_feat, **{k: s[k] for k in ("a_idx", "geo_idx", "sn_idx", "sn_nbr", "sn_nbr_mask")})
+            if q_idx is not None:
+                out["q_idx"] = q_idx
+        elif self.mode == "train" and self.cfg.get("query") and int(self.cfg.get("n_query") or 0) > 0:
             # AB-UPT style training: Q random RWGs as decoder queries (resampled every call); their static features
             # replace the full rwg_feat (bandwidth), their labels replace the full coefficient rows
             if dc.rwg_feat is None:
@@ -517,7 +651,12 @@ class RcsDataset(torch.utils.data.Dataset):
             cre[~ok] = 0.0
             cim[~ok] = 0.0
             ok &= (np.square(cre, dtype=np.float64).sum(1) + np.square(cim, dtype=np.float64).sum(1)) > 0.0
-            if q_idx is None:
+            if a_idx is not None and not self.deterministic:   # abupt training: labels at the anchors / queries only
+                out.update(a_coef_re=np.ascontiguousarray(cre[:, a_idx]), a_coef_im=np.ascontiguousarray(cim[:, a_idx]))
+                if q_idx is not None:
+                    out.update(q_coef_re=np.ascontiguousarray(cre[:, q_idx]),
+                               q_coef_im=np.ascontiguousarray(cim[:, q_idx]))
+            elif q_idx is None or a_idx is not None:   # full rows (also the deterministic abupt coef-val set)
                 out.update(coef_re=cre, coef_im=cim)
             else:           # labels at the queries and at the token RWGs only
                 tok = out["tok_rwg"]
@@ -591,9 +730,12 @@ def collate(items: list[dict]) -> dict:
         cm = np.zeros((B, Kc), bool)
         for i, it in enumerate(items):
             kc, n = it["coef_re"].shape
-            cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["coef_re"], it["coef_im"], True
+            # the item's finite / non-zero row mask (hand-built items without one: every row is a label)
+            cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["coef_re"], it["coef_im"], it.get("coef_mask", True)
         batch.update(coef_re=torch.from_numpy(cre), coef_im=torch.from_numpy(cim), coef_mask=torch.from_numpy(cm))
-    if "q_idx" in items[0]:
+    if "a_idx" in items[0]:
+        batch.update(_collate_abupt(items))
+    elif "q_idx" in items[0]:
         Q = max(it["q_idx"].shape[0] for it in items)
         qi = np.zeros((B, Q), np.int64)
         qm = np.zeros((B, Q), bool)
@@ -615,6 +757,50 @@ def collate(items: list[dict]) -> dict:
             batch.update({k: torch.from_numpy(a) for k, a in arr.items()})
             batch["coef_mask"] = torch.from_numpy(cm)
     return batch
+
+
+def _collate_abupt(items: list[dict]) -> dict:
+    """AB-UPT index sets and labels of a batch, padded with index 0 and mask False: a_idx / a_mask (B, A), q_idx /
+    q_mask (B, Q) (if any item has queries), geo_idx / geo_mask (B, G), sn_idx / sn_mask (B, S), sn_nbr / sn_nbr_mask
+    (B, S, K) and the labels a_coef_* (B, Kc, A), q_coef_* (B, Kc, Q) with coef_mask (B, Kc)."""
+    B = len(items)
+    out: dict[str, torch.Tensor] = {}
+
+    def idx(key, mkey):
+        m = max(it[key].shape[0] if key in it else 0 for it in items)
+        a, msk = np.zeros((B, m), np.int64), np.zeros((B, m), bool)
+        for i, it in enumerate(items):
+            if key in it:
+                k = it[key].shape[0]
+                a[i, :k], msk[i, :k] = it[key], True
+        out[key], out[mkey] = torch.from_numpy(a), torch.from_numpy(msk)
+        return m
+
+    A = idx("a_idx", "a_mask")
+    Q = idx("q_idx", "q_mask") if any("q_idx" in it for it in items) else None
+    idx("geo_idx", "geo_mask")
+    idx("sn_idx", "sn_mask")
+    S = out["sn_idx"].shape[1]
+    K = max(it["sn_nbr"].shape[1] for it in items)
+    nb, nm = np.zeros((B, S, K), np.int64), np.zeros((B, S, K), bool)
+    for i, it in enumerate(items):
+        s, k = it["sn_nbr"].shape
+        nb[i, :s, :k], nm[i, :s, :k] = it["sn_nbr"], it["sn_nbr_mask"]
+    out.update(sn_nbr=torch.from_numpy(nb), sn_nbr_mask=torch.from_numpy(nm))
+    if "a_coef_re" in items[0]:
+        Kc = max(it["a_coef_re"].shape[0] for it in items)
+        keys = [("a_coef_re", A), ("a_coef_im", A)] + ([("q_coef_re", Q), ("q_coef_im", Q)] if Q is not None else [])
+        arr = {k: np.zeros((B, Kc, w), np.float32) for k, w in keys}
+        cm = np.zeros((B, Kc), bool)
+        for i, it in enumerate(items):
+            for k, a in arr.items():
+                if k in it:
+                    kc, m = it[k].shape
+                    a[i, :kc, :m] = it[k]
+            cm[i, :it["coef_mask"].shape[0]] = it["coef_mask"]
+        out.update({k: torch.from_numpy(a) for k, a in arr.items()})
+        out["coef_mask"] = torch.from_numpy(cm)
+    return out
 
 
 def to_device(batch: dict, device) -> dict:
