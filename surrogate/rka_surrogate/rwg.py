@@ -120,6 +120,20 @@ class RwgQuadrature:
         return self.pts.shape[1]
 
 
+def rwg_frame(vertices, rwg):
+    """Edge geometry for currents, without allocating any quadrature points."""
+    v = vertices.double()
+    ar = torch.arange(v.shape[0], device=v.device)[:, None]
+    p0, p1 = v[ar, rwg["edge_v0"]], v[ar, rwg["edge_v1"]]
+    length = (p1 - p0).norm(dim=-1)
+    mid = 0.5 * (p0 + p1)
+    tdir = (p1 - p0) / length.clamp(min=1e-300)[..., None]
+    d = mid - v[ar, rwg["vert_plus"]]
+    d = d - (d * tdir).sum(-1, keepdim=True) * tdir
+    nu = d / d.norm(dim=-1, keepdim=True).clamp(min=1e-300)
+    return mid, nu, length
+
+
 def rwg_quadrature(vertices: torch.Tensor, triangles: torch.Tensor, rwg: dict[str, torch.Tensor],
                    mask: torch.Tensor | None = None, npoints: int = 6, center: torch.Tensor | None = None,
                    dtype: torch.dtype | None = None) -> RwgQuadrature:
@@ -137,9 +151,7 @@ def rwg_quadrature(vertices: torch.Tensor, triangles: torch.Tensor, rwg: dict[st
     ar = torch.arange(B, device=v.device)[:, None]
     if center is None:
         center = 0.5 * (v.amin(dim=1) + v.amax(dim=1))[:, None, None, :]        # (B,1,1,3)
-    p0, p1 = v[ar, rwg["edge_v0"]], v[ar, rwg["edge_v1"]]
-    length = (p1 - p0).norm(dim=-1)
-    mid = 0.5 * (p0 + p1)
+    mid, nu, length = rwg_frame(v, rwg)
     pts_l, wf_l = [], []
     for tri_key, vert_key, sgn in (("tri_plus", "vert_plus", 1.0), ("tri_minus", "vert_minus", -1.0)):
         tv = triangles[ar, rwg[tri_key]]                                          # (B,N,3) vertex ids
@@ -148,10 +160,6 @@ def rwg_quadrature(vertices: torch.Tensor, triangles: torch.Tensor, rwg: dict[st
         p = v[ar, rwg[vert_key]]                                                  # (B,N,3)
         wf_l.append(sgn * 0.5 * w[None, None, :, None] * length[:, :, None, None] * (r - p[:, :, None, :]))
         pts_l.append(r)
-    tdir = (p1 - p0) / length.clamp(min=1e-300)[..., None]
-    d = mid - v[ar, rwg["vert_plus"]]
-    d = d - (d * tdir).sum(-1, keepdim=True) * tdir
-    nu = d / d.norm(dim=-1, keepdim=True).clamp(min=1e-300)
     pts = torch.cat(pts_l, dim=2) - center
     wf = torch.cat(wf_l, dim=2)
     if mask is not None:

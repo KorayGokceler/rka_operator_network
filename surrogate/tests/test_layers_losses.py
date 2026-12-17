@@ -58,7 +58,7 @@ def test_local_message_passing_is_local():
     x, n, sp, m = torch.rand(1, 6, 3), torch.nn.functional.normalize(torch.randn(1, 6, 3), dim=-1), torch.ones(1), torch.ones(1, 6, dtype=torch.bool)
     out = mp(h, x, n, sp, ei, m)
     h2 = h.clone()
-    h2[0, 0] += 1.0                                   # perturb a token of component A
+    h2[0, 0, 0] += 1.0                                # LayerNorm cancels a shift of every channel
     out2 = mp(h2, x, n, sp, ei, m)
     assert (out2[0, 3:] - out[0, 3:]).abs().max() == 0          # component B untouched
     assert (out2[0, 1] - out[0, 1]).abs().max() > 0             # neighbour changes

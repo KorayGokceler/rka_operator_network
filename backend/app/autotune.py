@@ -370,6 +370,11 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
         if B is None:
             B, gc, chunk = 1, True, min(chunk, 8)
             notes.append("Tahmine göre bellek çok dar: batch 1, akım parçası 8. 'Otomatik ayarla' ile ölçün.")
+        # The analytic estimate omits the global RWG readout and its activations.
+        # Keep the comparison preset's batch cap until a full-field probe measures it.
+        if B > B0 and (cfg_flat.get("model.decoder") == "anchored" or cfg_flat.get("train.full_field_every", 1) > 1):
+            B = B0
+            notes.append("Tam alan bellek ölçümü yapılana kadar ön ayardaki batch sınırı korunur.")
         peak = estimate_step_bytes(flat_p, B, E, chunk, gc, N, True, n_params)
         est["peak_bytes"] = peak
         why["data.batch_size"] = (f"batch {B}: tahmini {peak / GIB:.1f} GiB, boş belleğin %"

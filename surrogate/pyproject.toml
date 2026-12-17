@@ -7,7 +7,7 @@ name = "rka_surrogate"
 version = "0.1.0"
 description = "Neural-operator surrogate for PEC RCS: predicts RWG surface-current coefficients, RCS via the far-field integral"
 requires-python = ">=3.10"
-dependencies = ["torch>=2.1", "numpy", "scipy", "h5py", "pyyaml", "pytorch-lightning>=2.0"]
+dependencies = ["torch>=2.1", "numpy", "scipy", "h5py", "pyyaml", "pytorch-lightning>=2.0", "tensorboard"]
 
 [project.optional-dependencies]
 plots = ["matplotlib"]

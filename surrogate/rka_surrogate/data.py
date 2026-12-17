@@ -290,6 +290,7 @@ class RcsDataset(torch.utils.data.Dataset):
                     path=path, id=did, split=split, sigma=np.nan_to_num(sig),
                     F=np.nan_to_num(F), mask=mask, cost=cost, coef_idx=coef_idx, freq_idx=fidx, info=info, freqs=freqs,
                     params=np.asarray(g.attrs["params"], dtype=np.float64) if "params" in g.attrs else None,
+                    coef_freqs=g.attrs.get("coeff_freqs_exported"),
                     n_unknowns=int(g.attrs.get("n_unknowns", 0))))
 
     def _thin_labels(self, mask: np.ndarray, d: int) -> np.ndarray:
@@ -464,6 +465,8 @@ class RcsDataset(torch.utils.data.Dataset):
             # current-labelled excitations first (also those without a field label: datagen subset --field), then
             # field-labelled ones; exc_mask marks the field labels (sigma / F losses), coef_mask the currents
             have = np.asarray(des["coef_idx"], dtype=np.int64) if (self.with_coeff and not mirrored) else np.zeros(0, np.int64)
+            if have.size and des["coef_freqs"] is not None and f not in des["coef_freqs"]:
+                have = np.zeros(0, np.int64)
             if have.size:
                 have = self.rng.permutation(have)[: int(self.cfg["max_coef_exc"])]
             rest = np.setdiff1d(valid, have)
@@ -496,7 +499,12 @@ class RcsDataset(torch.utils.data.Dataset):
                 for j, s in enumerate(slots):
                     cre[j] = g["coeff_re"][f, int(s)]
                     cim[j] = g["coeff_im"][f, int(s)]
-            out.update(coef_re=cre, coef_im=cim, coef_mask=np.ones(coef_pos.size, bool))
+            # Partially solved / exported shards can contain NaN chunks. Zero before
+            # arithmetic: multiplying a NaN by a false mask still yields a NaN.
+            ok = np.isfinite(cre).all(1) & np.isfinite(cim).all(1)
+            cre[~ok] = 0
+            cim[~ok] = 0
+            out.update(coef_re=cre, coef_im=cim, coef_mask=ok)
         return out
 
 
@@ -560,7 +568,7 @@ def collate(items: list[dict]) -> dict:
         cm = np.zeros((B, Kc), bool)
         for i, it in enumerate(items):
             kc, n = it["coef_re"].shape
-            cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["coef_re"], it["coef_im"], True
+            cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["coef_re"], it["coef_im"], it.get("coef_mask", True)
         batch.update(coef_re=torch.from_numpy(cre), coef_im=torch.from_numpy(cim), coef_mask=torch.from_numpy(cm))
     return batch
 

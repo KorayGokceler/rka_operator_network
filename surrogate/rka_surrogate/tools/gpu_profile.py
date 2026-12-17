@@ -170,11 +170,11 @@ def main(argv=None):
     for N in a.N:
         rows = []
         if a.mode in ("train", "both"):
-            batch, cache = synthetic_batch(N, a.T, a.E, a.B, a.Kc, a.freq_hz, anchors=a.anchors, fine_features=a.decoder == "xattn")
+            batch, cache = synthetic_batch(N, a.T, a.E, a.B, a.Kc, a.freq_hz, anchors=a.anchors, fine_features=a.decoder in ("xattn", "anchored"))
             rows.append(bench_train(a, dev, prec, to_device(batch, dev)))
             del batch
         if a.mode in ("infer", "both"):
-            batch, cache = synthetic_batch(N, a.T, a.E_infer, 1, 0, a.freq_hz, anchors=a.anchors, fine_features=a.decoder == "xattn")
+            batch, cache = synthetic_batch(N, a.T, a.E_infer, 1, 0, a.freq_hz, anchors=a.anchors, fine_features=a.decoder in ("xattn", "anchored"))
             rows.append(bench_infer(a, dev, prec, to_device(batch, dev)))
             del batch
         for r in rows:

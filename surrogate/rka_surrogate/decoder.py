@@ -1,4 +1,4 @@
-"""Learned token -> RWG decoder (model.decoder = "xattn"; GNOT / AB-UPT style encoder-processor-decoder).
+"""Learned token -> RWG decoder (model.decoder = "xattn" or "anchored"; GNOT / AB-UPT style encoder-processor-decoder).
 
 The fixed decoder of the default model is a sparse inverse-distance interpolation of the token currents
 (I~_n = nu_n . sum_j w_nj J~_j).  Its accuracy floor is the token "oracle" (tools/token_study.py): the best a model
@@ -10,10 +10,11 @@ with T tokens can do.  The learned decoder removes that floor:
                                       dJ~_n = MLP( FiLM(u_n; excitation) (+) incidence features at RWG n )
                                       I~_n  = nu_n . [ J~_PO(n_n) + sum_j w_nj dJ~_tok,j + dJ~_n ]
 
-Every RWG queries only its K nearest tokens (the interpolation stencil, data.interp_k), so the cost is O(N K) and the
-per-excitation work is a small MLP per RWG (chunked, recomputed in backward with model.grad_checkpoint).  The PO
+XAttn queries the K nearest tokens at each RWG. Anchored also pools area-weighted messages from the complete
+mesh and reads A global anchors. For S queries the attention costs are O(S K) and O(S (K + A)) respectively.
+The per-excitation work is a small MLP per RWG (chunked, recomputed in backward with model.grad_checkpoint).  The PO
 current is evaluated at every RWG (not interpolated) and the output layer is zero-initialised, so an untrained
-xattn model equals collocation PO on the full solver mesh.
+learned decoder equals collocation PO on the full solver mesh.
 """
 from __future__ import annotations
 
@@ -66,3 +67,71 @@ def relative_geometry(x_q, n_q, x_t, n_t, idx, spacing):
     d = (x_q[:, :, None, :] - x_t[ar, idx]) / spacing.clamp(min=1e-6)[:, None, None, None]
     nd = (n_q[:, :, None, :] * n_t[ar, idx]).sum(-1, keepdim=True)
     return torch.cat([d, d.norm(dim=-1, keepdim=True), nd], dim=-1)
+
+
+class GeometryPool(nn.Module):
+    """Area-weighted messages from the solver mesh to its nearest geometry tokens.
+
+    The geometry bank is independent of the decoder query set. Keep the wide
+    edge activations local to one chunk, including during checkpoint replay.
+    """
+
+    def __init__(self, features, dim):
+        super().__init__()
+        self.message = nn.Sequential(nn.Linear(features + 3, 32), nn.GELU(), nn.Linear(32, 32))
+        self.out = nn.Linear(32, dim, bias=False)
+
+    def forward(self, batch, support_col, chunk, checkpointed):
+        from torch.utils.checkpoint import checkpoint
+
+        feat = batch["rwg_feat"]
+        x = batch["tok_x"]
+        B, T = x.shape[:2]
+        owner = batch["interp_idx"][..., 0].long() + torch.arange(B, device=x.device)[:, None] * T
+        weight = feat[..., support_col].float().square() * batch["rwg_mask"]
+        mass = weight.new_zeros(B * T).index_add_(0, owner.flatten(), weight.flatten())
+        spacing = batch["tok_spacing"].clamp_min(1e-6)[:, None, None]
+
+        def messages(f, ids, area):
+            delta = (f[..., :3] - x.reshape(-1, 3)[ids]) / spacing
+            raw = self.message(torch.cat((f, delta), -1))
+            return (raw.float() * area[..., None]).reshape(-1, 32)
+
+        pooled = weight.new_zeros(B * T, 32)
+        for a in range(0, feat.shape[1], chunk):
+            sl = slice(a, a + chunk)
+            args = feat[:, sl], owner[:, sl], weight[:, sl]
+            values = checkpoint(messages, *args, use_reentrant=False) if checkpointed else messages(*args)
+            pooled.index_add_(0, owner[:, sl].reshape(-1), values)
+        return self.out((pooled / mass[:, None].clamp_min(1e-12)).view(B, T, 32))
+
+
+class AnchorReadout(nn.Module):
+    """Add global, position-aware context to a local RWG query, never writing back to the bank."""
+
+    def __init__(self, dim, width, heads, rope):
+        super().__init__()
+        from .backbones import Rope3d
+
+        self.heads, self.dh = heads, width // heads
+        self.rope = Rope3d(self.dh) if rope else None
+        self.kv = nn.Linear(dim, 2 * width)
+        self.q = nn.Linear(width, width)
+        self.proj = nn.Linear(width, width)
+        self.norm = nn.LayerNorm(width)
+
+    def bank(self, h, ctx):
+        B = h.shape[0]
+        anchors = h[torch.arange(B, device=h.device)[:, None], ctx["anchor_idx"]]
+        k, v = self.kv(anchors).view(B, -1, 2, self.heads, self.dh).permute(2, 0, 3, 1, 4)
+        if self.rope is not None:
+            k = self.rope(k, ctx["anchor_x"])
+        return k, v, ctx["anchor_logw"][:, None, None, :].to(k.dtype)
+
+    def forward(self, local, pos, bank):
+        k, v, bias = bank
+        q = self.q(local).view(*local.shape[:2], self.heads, self.dh).transpose(1, 2)
+        if self.rope is not None:
+            q = self.rope(q, pos)
+        y = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=bias)
+        return self.norm(local + self.proj(y.transpose(1, 2).reshape_as(local)))

@@ -211,6 +211,8 @@ def test_autotune_gpu_analytic_uses_memory_and_bf16(tmp_path):
     assert a["values"]["data.batch_size"] >= b["values"]["data.batch_size"]
     assert a["values"]["data.num_workers"] >= 1 and b["values"]["data.num_workers"] == 0      # 2 cores: none spare
     assert a["estimate"]["peak_bytes"] <= 0.6 * 23 * at.GIB
+    anchored = tcfg.flatten(tcfg.preset_config("anchored", "gpu"))
+    assert at.tune(anchored, big, facts, "gpu", s)["values"]["data.batch_size"] == 1
 
 
 def test_staging_plan_copies_only_changed(tmp_path, monkeypatch):
@@ -378,3 +380,52 @@ def test_resumed_run_hides_the_previous_error(tmp_path):
     m._alive = lambda run, job: False                         # a dead worker: the last error is shown
     (run / "status.json").write_text(json.dumps({"status": "failed"}))
     assert m.status_of(run)["error"] == "SIGTERMException: "
+
+
+def test_anchored_training_from_ui(tclient, shard_dir):
+    """The UI preset trains both paths, reloads the checkpoint and evaluates unseen designs."""
+    configs = {}
+    for variant in ("Anchored", "XAttn", "Interp"):
+        q = {"preset": "anchored", "variant": variant, "device": "cpu"}
+        resp = tclient.get("/api/training/config", params=q)
+        assert resp.status_code == 200, resp.text
+        cfg = resp.json()["config"]
+        assert cfg["model"]["decoder"] == variant.lower()
+        configs[variant] = cfg
+    assert configs["Anchored"]["data"] == configs["XAttn"]["data"] == configs["Interp"]["data"]
+    cfg = configs["Anchored"]
+    cfg["data"].update(token_budget=32, val_fraction=0, prepare_workers=0)
+    cfg["model"].update(n_anchors=16, dec_chunk=40)
+    cfg["train"].update(max_steps=5, warmup_steps=1, rwg_queries=30, full_field_every=2,
+                        log_every_n_steps=1, trainer_kwargs={"val_check_interval": 5, "check_val_every_n_epoch": None})
+    r = tclient.post("/api/training/runs", json={"name": "anchored-test", "preset": "anchored", "variant": "Anchored",
+                      "device": "cpu", "shards": [str(shard_dir / "tiny.h5")], "config": cfg, "eval_max_exc": 2})
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+    row = wait_status(tclient, rid, ("finished", "failed", "stopped"))
+    assert row["status"] == "finished", tclient.get(f"/api/training/runs/{rid}/log").json()["lines"][-35:]
+    assert row["best"] and row["has_checkpoint"]
+    assert np.isfinite(row["eval"]["splits"]["test"]["coef_rel_l2"])
+    assert np.isfinite(row["eval"]["splits"]["test"]["rms_db"])
+    series = tclient.get(f"/api/training/runs/{rid}/metrics").json()["train"]["series"]
+    assert max(series["query_step"]) > 0
+    assert "query_rel" in series and "coef_rel" in series
+
+
+def test_partial_current_labels(tmp_path):
+    import h5py
+    from rka_surrogate.data import RcsDataset, collate
+
+    path = make_shard(tmp_path / "partial.h5", splits=("train",))
+    with h5py.File(path, "r+") as f:
+        g = f["designs/d000000"]
+        g.attrs["coeff_freqs_exported"] = [0]
+        g["coeff_re"][0, 0, 0] = np.nan
+    ds = RcsDataset(str(path), dict(token_budget=32, max_coef_exc=8, n_exc_per_item=10),
+                    splits=["train"], mode="train", with_coefficients=True)
+    samples = {ds[i]["freq_idx"]: ds[i] for i in range(len(ds))}
+    assert samples[1]["coef_mask"].size == 0
+    assert (~samples[0]["coef_mask"]).sum() == 1
+    b = collate([samples[0], samples[1]])
+    assert b["coef_mask"].sum() == samples[0]["coef_mask"].sum() > 0
+    assert torch.isfinite(b["coef_re"]).all()

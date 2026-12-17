@@ -118,3 +118,50 @@ def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
     terms["rank"] = rank / nrank.clamp(min=1.0)
     terms["total"] = sum(c[k] * terms[k] for k in ("sigma", "F", "coef", "sector", "rank"))
     return terms
+
+
+def sample_rwgs(batch, count: int, edge_fraction: float, generator=None):
+    """Draw query indices and inverse-probability weights for a sum over all valid RWGs.
+
+    Uniform draws without replacement for unpadded designs. The mixture includes
+    a uniform floor so even non-edge regions remain represented in expectation.
+    """
+    mask = batch["rwg_mask"]
+    B, N = mask.shape
+    if count <= 0 or count >= N:
+        return None, mask.float()
+    if not 0 <= edge_fraction < 1:
+        raise ValueError("edge_fraction must be in [0, 1)")
+    sizes = mask.sum(1, keepdim=True)
+    if edge_fraction == 0 and B == 1:
+        ids = torch.randperm(N, device=mask.device, generator=generator)[:count][None]
+        return ids, mask.gather(1, ids).float() * (N / count)
+    probs = mask.float() / sizes.clamp_min(1)
+    if edge_fraction:
+        from .features import FEATURE_NAMES
+        sharp = batch["rwg_feat"][..., FEATURE_NAMES.index("is_sharp")] * mask
+        n = sharp.sum(1, keepdim=True)
+        edge = torch.where(n > 0, sharp / n.clamp_min(1), probs)
+        probs = (1 - edge_fraction) * probs + edge_fraction * edge
+    ids = torch.multinomial(probs, count, replacement=True, generator=generator)
+    return ids, (count * probs.gather(1, ids)).reciprocal()
+
+
+def current_query_loss(model, batch, cfg, query_count, edge_fraction, generator=None):
+    """Estimate the numerator only. The denominator is the exact stored current energy."""
+    ids, weights = sample_rwgs(batch, query_count, edge_fraction, generator)
+    kc = batch["coef_re"].shape[1]
+    current_batch = dict(batch)
+    for key in ("exc_theta", "exc_phi", "exc_pol"):
+        current_batch[key] = batch[key][:, :kc]
+    pred = model.current_coefficients(current_batch, ids)
+    re, im = batch["coef_re"], batch["coef_im"]
+    den = (re.square() + im.square()).sum(-1).clamp_min(1e-30)
+    if ids is not None:
+        i = ids[:, None].expand(-1, kc, -1)
+        re, im = re.gather(2, i), im.gather(2, i)
+    err = (pred.real - re).square() + (pred.imag - im).square()
+    rel_sq = (err * weights[:, None]).sum(-1) / den
+    valid = batch["coef_mask"].bool()
+    coef = rel_sq[valid].mean()
+    return {"coef": coef, "total": cfg.get("coef", 1.0) * coef}, rel_sq[valid].detach().sqrt()

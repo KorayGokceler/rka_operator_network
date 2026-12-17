@@ -43,8 +43,10 @@ def current_errors(models, ds, device: str = "cpu", max_exc_per_item: Optional[i
         cidx = np.asarray(des["coef_idx"], np.int64)
         if cidx.size == 0:
             continue
-        valid = np.asarray(des["mask"][f], bool)
-        slots = np.flatnonzero(valid[cidx])
+        # Field-label thinning does not remove the stored currents.
+        if des.get("coef_freqs") is not None and f not in des["coef_freqs"]:
+            continue
+        slots = np.arange(cidx.size)
         if max_exc_per_item is not None:
             slots = slots[np.linspace(0, slots.size - 1, min(slots.size, max_exc_per_item)).round().astype(int)] \
                 if slots.size else slots

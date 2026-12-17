@@ -404,6 +404,26 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
                 </Field>
               </div>
             )}
+            {pc.data && preset === 'anchored' && (
+              <div className="tr-basic-grid">
+                <Field label={t.queries} hint={t.queryHint}>
+                  <NumInput value={num('train.rwg_queries')} min={0} step={128}
+                    onChange={(v) => setValue('train.rwg_queries', Math.max(0, Math.round(v)))} />
+                </Field>
+                <Field label={t.fieldInterval} hint={t.intervalHint}>
+                  <NumInput value={num('train.full_field_every')} min={1}
+                    onChange={(v) => setValue('train.full_field_every', Math.max(1, Math.round(v)))} />
+                </Field>
+                <Field label={t.currentSteps}>
+                  <NumInput value={num('train.current_only_steps')} min={0}
+                    onChange={(v) => setValue('train.current_only_steps', Math.max(0, Math.round(v)))} />
+                </Field>
+                <Field label={t.sharpShare} hint={t.edgeHint}>
+                  <NumInput value={num('train.edge_fraction')} min={0} max={0.95} step={0.05}
+                    onChange={(v) => setValue('train.edge_fraction', v)} />
+                </Field>
+              </div>
+            )}
             {freqs.length > 1 && (
               <Field label={t.heldOut} hint={t.heldOutHint} group>
                 <div className="chips">

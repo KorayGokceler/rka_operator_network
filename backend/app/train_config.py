@@ -28,7 +28,7 @@ DICT_KEYS = {"train.trainer_kwargs"}                          # edited as one YA
 
 CHOICES: dict[str, list[Any]] = {
     "model.backbone": ["galerkin", "transolver", "anchor"],
-    "model.decoder": ["interp", "xattn"],
+    "model.decoder": ["interp", "xattn", "anchored"],
     "train.schedule": ["cosine", "wsd", "onecycle", "constant"],
     "train.monitor": ["val/loss", "val/coef_rel"],
     "train.precision": ["auto", "32-true", "16-mixed", "bf16-mixed"],
@@ -59,6 +59,14 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "model.fused_head": {"type": "bool", "default": False, "help": "GPU efficiency: fused FiLM + head matmul (exact algebra)"},
     "model.fused_mp": {"type": "bool", "default": False, "help": "GPU efficiency: fused local message passing (exact algebra)"},
     "model.compile": {"type": "bool", "default": False, "help": "torch.compile hot parts (~1-3 min compile; try once, keep if faster)"},
+    "train.rwg_queries": {"type": "int", "default": 0,
+                          "help": "Akım adımında tasarım başına örneklenen RWG sayısı. 0 tüm ağı kullanır."},
+    "train.full_field_every": {"type": "int", "default": 1,
+                               "help": "Her kaç adımda tam uzak alan hesaplanır? 1 her adımda hesaplar."},
+    "train.edge_fraction": {"type": "float", "default": 0.0,
+                            "help": "Keskin kenarlardan örnekleme payı. Kayıp seçim olasılığına göre düzeltilir."},
+    "train.current_only_steps": {"type": "int", "default": 0,
+                                 "help": "Başlangıçta yalnızca akım katsayılarıyla eğitilecek adım sayısı."},
     "train.schedule": {"type": "str", "default": "cosine"},
     "train.min_lr_ratio": {"type": "float", "default": 0.01},
     "train.decay_frac": {"type": "float", "default": 0.2},
@@ -124,6 +132,8 @@ RANGES: dict[str, tuple[Optional[float], Optional[float]]] = {
     "train.val_coef_exc": (1, 100000), "train.gradient_clip_val": (0, None), "train.log_every_n_steps": (1, None),
     "train.check_val_every_n_epoch": (1, None), "train.patience": (0, None), "train.ensemble": (1, 1),
     "train.ckpt_every_min": (0, None),
+    "train.rwg_queries": (0, None), "train.edge_fraction": (0.0, 0.95),
+    "train.current_only_steps": (0, None), "train.full_field_every": (1, None),
 }
 
 
@@ -271,8 +281,15 @@ def sunum_sweep() -> Optional[dict[str, Any]]:
     return sw
 
 
+def anchored_sweep():
+    return load_yaml(CONFIG_DIR / "sweeps" / "anchored_rwg.yaml")
+
+
 def presets() -> list[dict[str, Any]]:
     out = [
+        {"id": "anchored", "label": "RWG · Codex", "variants": list(anchored_sweep()["variants"]),
+         "description": "Anchored, yerel geometriyi ve global anchor bilgisini birleştirir. "
+                        "XAttn ve Interp aynı token bütçesiyle karşılaştırılabilir. Akım etiketi yoksa tam alan kullanılır."},
         {"id": "hizli", "label": "Hızlı (demo)", "variants": [],
          "description": "Küçük model, birkaç dakika: eğrilerin nasıl aktığını göstermek için."},
         {"id": "standart", "label": "Standart (akım odaklı)", "variants": [],
@@ -309,6 +326,20 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
     }
     if gpu:
         common.update({"data.prefetch_factor": 4, "data.anchors": "auto", "train.matmul_precision": "high"})
+    if preset == "anchored":
+        sw = anchored_sweep()
+        choice = variant or "Anchored"
+        if choice not in sw["variants"]:
+            raise ValueError(f"Bilinmeyen RWG modeli: {choice}")
+        o = {**common, **sw["common"], **sw["variants"][choice]}
+        if not gpu:
+            o.update({"data.token_budget": 256, "data.n_exc_per_item": 8, "data.max_coef_exc": 4,
+                      "model.n_anchors": 64, "model.dim": 64, "model.head_dim": 64, "model.n_blocks": 2,
+                      "model.grad_checkpoint": False, "model.rff_dim": 32, "model.dec_dim": 32,
+                      "model.dec_head_dim": 32, "train.rwg_queries": 512, "train.val_coef_exc": 4,
+                      "train.max_steps": 300, "train.warmup_steps": 15, "train.log_every_n_steps": 5})
+        o["train.trainer_kwargs"] = {"val_check_interval": 1000 if gpu else 100, "check_val_every_n_epoch": None}
+        return Path(sw["base"]).name, o
     if preset == "sunum":
         sw = sunum_sweep()
         if sw is None:
@@ -547,6 +578,17 @@ def validate(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         errors.append(f"model.dim ({d}) model.n_heads ({h}) ile tam bölünmeli")
     if str(out.get("train.monitor", "")).startswith("val/coef") and not out.get("train.val_coef"):
         errors.append("train.monitor val/coef_rel için train.val_coef açık olmalı")
+    if out.get("model.decoder") in ("anchored", "xattn"):
+        if out.get("model.phase_extraction") is False:
+            errors.append("Öğrenilen çözücü için model.phase_extraction açık olmalı")
+        du, heads = out.get("model.dec_dim"), out.get("model.dec_heads")
+        if isinstance(du, int) and isinstance(heads, int) and heads > 0:
+            if du % heads:
+                errors.append("model.dec_dim, model.dec_heads ile tam bölünmeli")
+            elif out["model.decoder"] == "anchored" and out.get("model.rope", True) and du // heads < 6:
+                errors.append("Anchored ve RoPE için çözücüde baş başına en az 6 kanal gerekir")
+        if out["model.decoder"] == "anchored" and out.get("model.backbone") != "anchor":
+            errors.append("Anchored çözücü için model.backbone = anchor seçin")
     tfi = out.get("data.train_freq_indices")
     if isinstance(tfi, list) and (not tfi or not all(isinstance(i, int) and i >= 0 for i in tfi)):
         errors.append("data.train_freq_indices: negatif olmayan tam sayılardan oluşan boş olmayan bir liste olmalı")

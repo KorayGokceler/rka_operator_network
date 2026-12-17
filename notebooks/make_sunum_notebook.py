@@ -23,11 +23,14 @@ dosyalar okunur. Eğitilmiş modeller `MyDrive/rka/models` (ve `rka` altında `c
 altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
 `MyDrive/rka/models` altına yazılır. GPU'lu bir çalışma zamanı (L4/A100/T4) seçerseniz model tahmini GPU'da yapılır.
 
+Yeni modeli eğitmek için **Model eğitimi → RWG · Codex → Anchored** seçin.
+Aynı deney ayarlarında XAttn ve Interp seçenekleri de bulunur.
+
 Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
 """
 
 CELL = r'''#@title ▶ RKA arayüzünü başlat { display-mode: "form" }
-BRANCH = "demo/sunum"  #@param {type:"string"}
+BRANCH = "codex/anchored-rwg"  #@param {type:"string"}
 DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
@@ -147,7 +150,8 @@ model_dirs = ":".join(dict.fromkeys(d for d in (DRIVE_MODELS.strip(), DRIVE_DATA
 env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{ROOT}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
            RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"), RKA_FRONTEND_DIST=DIST,
            RKA_DATASET_DIRS=data_dirs, RKA_MODEL_DIRS=model_dirs, RKA_SURROGATE_DEVICE=DEVICE,
-           RKA_CATALOG_CACHE=os.path.join(CACHE, "dataset_catalog.json"))
+           RKA_CATALOG_CACHE=os.path.join(CACHE, "dataset_catalog.json"),
+           RKA_EXPORT_DIR=os.path.join(DRIVE_DATA if DRIVE_OK else WORK, "exports"))   # Demo "PNG → Drive"
 LOG = os.path.join(WORK, "backend.log")
 BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
                             "--port", str(PORT)], cwd=ROOT, env=env, stdout=open(LOG, "w"),

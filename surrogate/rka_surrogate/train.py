@@ -23,7 +23,7 @@ from torch.utils.data import DataLoader
 
 from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
-from .losses import DEFAULT_LOSS, coef_rel_err, compute_loss
+from .losses import DEFAULT_LOSS, coef_rel_err, compute_loss, current_query_loss
 from .metrics import sigma_metrics
 from .model import RcsOperator
 
@@ -127,6 +127,7 @@ class MetricsLog(pl.Callback):
     def __init__(self, path: str, every_n: int = 10, min_interval_s: float = 1.0):
         self.path, self.every_n, self.min_interval_s = path, max(1, int(every_n)), float(min_interval_s)
         self._sum: dict = {}
+        self._counts = {}
         self._n = 0
         self._last_t = 0.0
         self._last_step = -1
@@ -174,6 +175,7 @@ class MetricsLog(pl.Callback):
         terms = getattr(pl_module, "_last_train_terms", None)
         if terms:
             for k, v in terms.items():
+                self._counts[k] = self._counts.get(k, 0) + 1
                 self._sum[k] = v if k not in self._sum else self._sum[k] + v
             self._n += 1
         step, now = int(trainer.global_step), time.time()
@@ -182,11 +184,11 @@ class MetricsLog(pl.Callback):
         self._flush(trainer, step, now)
 
     def _flush(self, trainer, step: int, now: float) -> None:
-        m = self._finite({f"train/{k}": v / self._n for k, v in self._sum.items()})
+        m = self._finite({f"train/{k}": v / self._counts[k] for k, v in self._sum.items()})
         gn = trainer.callback_metrics.get("train/grad_norm")
         if gn is not None:
             m.update(self._finite({"train/grad_norm": gn}))
-        self._sum, self._n = {}, 0
+        self._sum, self._counts, self._n = {}, {}, 0
         self._last_t, self._last_step = now, step
         self._append({"split": "train", "t": now, "step": step, "epoch": int(trainer.current_epoch), "lr": self._lr(trainer),
                       "metrics": m})
@@ -274,6 +276,7 @@ class RcsLightning(pl.LightningModule):
         super().__init__()
         self.cfg = to_plain(cfg)
         self.save_hyperparameters({"cfg": self.cfg})
+        self.query_seed = int(self.cfg.get("seed", 0))
         self.model = RcsOperator(**self.cfg["model"])
         self._val: list = []
         self._val_raw: list = []
@@ -287,16 +290,33 @@ class RcsLightning(pl.LightningModule):
         return self.model(batch)
 
     def training_step(self, batch, batch_idx):
-        out = self.model(batch)
-        t = compute_loss(out, batch, self.cfg["loss"])
+        tc = self.cfg["train"]
+        interval = int(tc.get("full_field_every", 1))
+        warm = int(tc.get("current_only_steps", 0))
+        step = self.global_step
+        query_step = step < warm or (step - warm) % interval != 0
+        # Never discard a field-only design, including partial exports.
+        query_step = (query_step and self.cfg["loss"].get("coef", 1) > 0 and "coef_mask" in batch
+                      and bool(batch["coef_mask"].any(dim=1).all()))
+        if query_step:
+            # Keep query draws independent of the number of model parameters.
+            rng = torch.Generator(device=batch["rwg_mask"].device)
+            rng.manual_seed(self.query_seed + step + self.global_rank * 1_000_003)
+            t, r = current_query_loss(self.model, batch, self.cfg["loss"],
+                                      int(tc.get("rwg_queries", 0)), float(tc.get("edge_fraction", 0)), rng)
+        else:
+            out = self.model(batch)
+            t = compute_loss(out, batch, self.cfg["loss"])
+            with torch.no_grad():
+                r = coef_rel_err(out, batch)
         bs = batch["tok_feat"].shape[0]
-        self._last_train_terms = {k: v.detach() for k, v in t.items()}     # MetricsLog (no device sync here)
+        self._last_train_terms = {k: v.detach() for k, v in t.items()}
+        if warm or interval > 1:
+            self._last_train_terms["query_step"] = t["total"].new_tensor(float(query_step))
         for k, v in t.items():
             self.log(f"train/{k}", v, on_step=True, on_epoch=True, prog_bar=(k == "total"), batch_size=bs)
-        with torch.no_grad():            # the current error on the training batch: same metric as val/coef_rel
-            r = coef_rel_err(out, batch)
-            if r is not None and r.numel():
-                self._last_train_terms["coef_rel"] = r.float().mean()
+        if r is not None and r.numel():
+            self._last_train_terms["query_rel" if query_step else "coef_rel"] = r.float().mean()
         return t["total"]
 
     def on_before_optimizer_step(self, optimizer):
@@ -362,8 +382,8 @@ class RcsLightning(pl.LightningModule):
             b = {k: (v.to(self.device) if torch.is_tensor(v) else v) for k, v in b.items()}
             if b["coef_re"].shape[1] == 0:
                 continue
-            r = coef_rel_err(model(b), b)
-            if r is not None:
+            r = coef_rel_err({"coeff": model.current_coefficients(b)}, b)
+            if r is not None and r.numel():
                 rel.append(r.float().cpu().numpy())
         if not rel:
             return {}
@@ -453,7 +473,12 @@ def build_coef_val_dataset(cfg: dict, n_exc: int):
     dc = dict(to_plain(cfg["data"]), label_fraction=1.0, n_exc_per_item=int(n_exc), max_coef_exc=int(n_exc),
               mirror_augment=False)
     try:
-        return RcsDataset(dc["shards"], dc, splits=dc["val_splits"], mode="train", with_coefficients=True, seed=0)
+        ds = RcsDataset(dc["shards"], dc, splits=dc["val_splits"], mode="train", with_coefficients=True, seed=0)
+        # Use the same deterministic sample as coef_metrics when selecting the monitor.
+        if not any(len(d["coef_idx"]) for d in ds.designs):
+            return None
+        ds.rng = np.random.default_rng(0)
+        return ds if any(ds[i]["coef_mask"].any() for i in range(len(ds))) else None
     except ValueError:
         return None
 
@@ -493,6 +518,9 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     loader_kw = dict(collate_fn=collate, num_workers=nw, persistent_workers=nw > 0, pin_memory=bool(dc.get("pin_memory", False)))
     if nw > 0 and dc.get("prefetch_factor"):
         loader_kw["prefetch_factor"] = int(dc["prefetch_factor"])
+    if tc.get("full_field_every", 1) > 1 or tc.get("current_only_steps", 0):
+        # Isolate shuffling from decoder initialization and query sampling.
+        loader_kw["generator"] = torch.Generator().manual_seed(seed)
     train_ds, val_ds = build_datasets(cfg, seed)
     if dc.get("group_by_freq"):          # every batch = designs at ONE frequency (ranking loss compares them)
         tl = DataLoader(train_ds, batch_sampler=FreqGroupedBatchSampler([f for _, f in train_ds.items], dc["batch_size"], seed),
@@ -502,6 +530,7 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0,
                     pin_memory=loader_kw["pin_memory"]) if val_ds is not None else None
     module = RcsLightning(cfg)
+    module.query_seed = seed
     if tc.get("val_coef") and val_ds is not None:
         module.coef_val_ds = build_coef_val_dataset(cfg, int(tc.get("val_coef_exc", 16)))
     os.makedirs(run_dir, exist_ok=True)
@@ -539,7 +568,11 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     trainer_kw.update({k: v for k, v in (tc.get("trainer_kwargs") or {}).items() if k not in ("callbacks", "logger")})
     trainer = pl.Trainer(**trainer_kw)
     trainer.fit(module, tl, vl, ckpt_path=resume)
-    return ckpt.best_model_path or ckpt.last_model_path
+    # A short UI run may end before its first validation / timed checkpoint.
+    last = os.path.join(run_dir, "last.ckpt")
+    if not ckpt.best_model_path and not ckpt.last_model_path:
+        trainer.save_checkpoint(last)
+    return ckpt.best_model_path or ckpt.last_model_path or last
 
 
 def find_checkpoint(path: str) -> str:

@@ -185,7 +185,7 @@ def predict_seconds(trace: Trace, gpu: str, tf32: bool = False, eff: dict | None
 
 # --------------------------------------------------------------------------------------------------- synthetic data
 def synthetic_batch(N: int, T: int, E: int, B: int = 1, Kc: int = 2, freq_hz: float = 15e9, radius: float = 0.2,
-                    anchors: int | None = None, fine_features: bool = False, token_method: str = "auto", seed: int = 0):
+                    anchors: int | None = None, fine_features: bool = False, token_method: str = "auto", seed: int = 0, interp_k: int = 4):
     """Batch of B copies of a UV sphere with ~N RWG unknowns (scaling.py's synthetic design), T tokens, E monostatic
     excitations (theta 90, phi sweep, both pols), Kc coefficient-labelled excitations with random labels."""
     from .data import RWG_KEYS, build_design_cache, collate
@@ -194,7 +194,7 @@ def synthetic_batch(N: int, T: int, E: int, B: int = 1, Kc: int = 2, freq_hz: fl
     v, t = uv_sphere(N, radius=radius)
     rwg = build_rwg_topology(t)
     n = rwg["tri_plus"].size
-    cache = build_design_cache(v, t, rwg, dict(token_budget=T, token_method=token_method, knn=8, interp_k=4,
+    cache = build_design_cache(v, t, rwg, dict(token_budget=T, token_method=token_method, knn=8, interp_k=interp_k,
                                                fine_features=fine_features, anchors=anchors))
     rng = np.random.default_rng(seed)
     items = []
@@ -293,7 +293,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     torch.set_num_threads(a.threads)
     batch, _ = synthetic_batch(a.N, a.T, a.E, a.B, a.Kc if a.train else 0, a.freq_hz,
-                               anchors=a.anchors if a.precompute_anchors else None, fine_features=a.decoder == "xattn")
+                               anchors=a.anchors if a.precompute_anchors else None, fine_features=a.decoder in ("xattn", "anchored"))
     torch.manual_seed(0)
     m = RcsOperator(backbone="anchor", n_anchors=a.anchors, dim=a.dim, head_dim=a.dim, fused_head=a.fused_head,
                     grad_checkpoint=a.grad_checkpoint, exc_chunk=a.exc_chunk, decoder=a.decoder)

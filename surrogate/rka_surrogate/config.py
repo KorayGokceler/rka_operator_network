@@ -58,9 +58,14 @@ def load_config(path=None, overrides=None) -> ConfigDict:
 
 
 def resolve_derived(cfg: dict) -> dict:
-    """Settings implied by others (in place, returns cfg): model.decoder=xattn needs data.fine_features;
+    """Settings implied by others (in place, returns cfg): learned decoders need data.fine_features;
     data.anchors=auto -> model.n_anchors for the anchor backbone (else off)."""
-    if (cfg.get("model") or {}).get("decoder", "interp") == "xattn":
+    if (cfg.get("model") or {}).get("decoder", "interp") in ("xattn", "anchored"):
+        cfg.setdefault("data", {})["fine_features"] = True
+    train = cfg.get("train") or {}
+    if int(train.get("full_field_every", 1)) < 1:
+        raise ValueError("train.full_field_every must be >= 1")
+    if float(train.get("edge_fraction", 0)) > 0:
         cfg.setdefault("data", {})["fine_features"] = True
     d = cfg.get("data") or {}
     if d.get("anchors") == "auto":      # precompute exactly the anchors the model uses (anchor backbone only)
