@@ -35,7 +35,7 @@ every current; test + ood first. Total ~415 GB on scratch (`make_large2.py --n-n
 designs). The large2 run replaces the unfinished large_v1
 tasks (cancel them if you like: `scancel -n rka_large`).
 
-`run` sends the tasks to a **pool of CPU partitions** (`GEN_PARTITIONS`, default `orfoz:56,hamsi:28,barbun:20`,
+`run` sends the tasks to a **pool of CPU partitions** (`GEN_PARTITIONS`, default `orfoz:56,hamsi:56,barbun:20`,
 partition:cores per worker): one worker array per partition, each worker claims the next free task
 (`shards/claims/`), so the tasks run wherever cores are free and none twice. One process per design (4 per task,
 cores / 4 threads each), so a task's shard parts are the same on every partition. The concurrent-core limit

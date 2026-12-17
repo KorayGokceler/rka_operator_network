@@ -92,7 +92,8 @@ submit() {
 }
 
 submit_pool() {   # one worker array per partition of GEN_PARTITIONS; the workers claim tasks (gen_shard.sbatch)
-  local n_all n_tasks missing=() t spec p c m n idle JID procs any=0
+  local n_all n_tasks missing=() t spec p c m n size idle JID procs any=0 errf
+  errf=$(mktemp)
   n_all=$(n_designs "$MANIFEST_SRC")
   n_tasks=$(( (n_all + DESIGNS_PER_TASK - 1) / DESIGNS_PER_TASK ))
   for ((t = 0; t < n_tasks; t++)); do
@@ -113,16 +114,30 @@ submit_pool() {   # one worker array per partition of GEN_PARTITIONS; the worker
       if [ -z "$(sinfo -h -p "$p" -o %P 2> /dev/null)" ]; then echo "  $p: no such partition, skipped"; continue; fi
       idle=$(sinfo -h -p "$p" -o %C 2> /dev/null | head -1 | cut -d/ -f2)
     fi
-    m=$(( CORE_LIMIT / c )); [ "$m" -ge 1 ] || m=1; [ "$m" -le "$n" ] || m=$n
-    if JID=$($SBATCH_CMD --parsable $(sbatch_common "$p") -c "$c" --mem="$MEM" -t "$TIME" --array="0-$(( n - 1 ))%$m" \
-          --job-name="rka_${PROFILE}" -o "$LOG_DIR/gen_${p}_%a_%A.out" \
-          --export="ALL,POOL=1,PROCS_PER_TASK=$procs" "$TRUBA_DIR/gen_shard.sbatch"); then
-      echo "  $p: workers of $c cores, <= $m at a time (idle cores in $p now: $idle) → job $JID"
-      any=1
-    else
-      echo "  $p: sbatch refused the job, skipped" >&2
-    fi
+    # Every array element counts against the per-user submit limit (QOSMaxSubmitJobPerUserLimit): when SLURM
+    # refuses for that reason, submit fewer workers (halving). Any worker may run any task (claims), so a smaller
+    # array in a helper partition only means fewer helpers there.
+    size=$n
+    while :; do
+      m=$(( CORE_LIMIT / c )); [ "$m" -ge 1 ] || m=1; [ "$m" -le "$size" ] || m=$size
+      if JID=$($SBATCH_CMD --parsable $(sbatch_common "$p") -c "$c" --mem="$MEM" -t "$TIME" --array="0-$(( size - 1 ))%$m" \
+            --job-name="rka_${PROFILE}" -o "$LOG_DIR/gen_${p}_%a_%A.out" \
+            --export="ALL,POOL=1,PROCS_PER_TASK=$procs" "$TRUBA_DIR/gen_shard.sbatch" 2> "$errf"); then
+        cat "$errf" >&2
+        echo "  $p: $size workers of $c cores, <= $m at a time (idle cores in $p now: $idle) → job $JID"
+        any=1
+        break
+      elif grep -qi 'MaxSubmit' "$errf" && [ "$size" -gt 1 ]; then
+        size=$(( size / 2 ))
+        echo "  $p: per-user submit limit reached, retrying with $size workers"
+      else
+        cat "$errf" >&2
+        echo "  $p: sbatch refused the job, skipped" >&2
+        break
+      fi
+    done
   done
+  rm -f "$errf"
   [ "$any" = 1 ] || { echo "no partition accepted the workers" >&2; exit 1; }
   echo "  SLURM's core limit holds across the partitions (more workers just wait: AssocGrpCpuLimit)"
 }

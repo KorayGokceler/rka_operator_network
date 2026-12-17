@@ -374,10 +374,21 @@ def test_truba_dry_run_prints_sane_sbatch_commands():
     assert r.returncode == 0, r.stderr
     cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
     assert [c.split(" -p ")[1].split()[0] for c in cmd] == ["orfoz", "hamsi", "barbun"]
-    for c, cores, par in zip(cmd, (56, 28, 20), (4, 8, 11)):
+    for c, cores, par in zip(cmd, (56, 56, 20), (4, 4, 11)):
         assert f"-c {cores} " in c and f"--array=0-59%{par}" in c and "POOL=1,PROCS_PER_TASK=4" in c
         assert "--chdir=/arf/scratch/" in c and "gen_shard.sbatch" in c and "--mem=24G" in c and "-t 1-00:00:00" in c
     assert "core limit 224 (set by hand)" in r.stdout
+    # per-user submit limit (100 queued jobs): orfoz takes 60, hamsi is retried with 30, barbun ends at 7
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True,
+                           env=dict(base, PROFILE="large", CORE_LIMIT="224", DRY_SUBMIT_LIMIT="100",
+                                    DRY_COUNTER=os.path.join(td, "n")))
+    assert r.returncode == 0, r.stderr
+    cmd = [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
+    assert [c.split("--array=")[1].split()[0] for c in cmd] == ["0-59%4", "0-29%4", "0-6%7"]
+    assert "hamsi: per-user submit limit reached, retrying with 30 workers" in r.stdout
+    assert "barbun: 7 workers of 20 cores" in r.stdout
     one = dict(base, PROFILE="large", CORE_LIMIT="160", PARTITION="barbun")   # the old single-partition array job
     r = subprocess.run(["bash", str(REPO / "cluster/truba/dry_sbatch.sh")], capture_output=True, text=True, env=one)
     assert r.returncode == 0, r.stderr

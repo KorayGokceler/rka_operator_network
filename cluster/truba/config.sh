@@ -32,7 +32,7 @@ fi
 # Concurrent-core limit (CORE_LIMIT): read from SLURM (association GrpTRES cpu=, else the QOS MaxTRESPerUser cpu=),
 # 224 (4 x 56, half orfoz nodes) if neither says; set CORE_LIMIT=... to override.  MAX_PARALLEL defaults to
 # CORE_LIMIT / CPUS.  barbun: 40 cores / 384 GB per node, jobs of >= 20 cores, 8.5 GB per core.  orfoz: 112-core
-# nodes, jobs of >= 56 cores.  hamsi: multiples of 28.
+# nodes, jobs of >= 56 cores.  hamsi: 56 cores per node per job (TRUBA refuses other sizes).
 #
 # `submit_datagen.sh run` uses a POOL over the CPU partitions GEN_PARTITIONS (partition:cores per worker): one worker
 # array per partition; whichever partition has room starts workers, each worker claims the next unclaimed task
@@ -54,7 +54,7 @@ detect_core_limit() {   # prints the concurrent-core limit SLURM reports for $US
 }
 _USER_PARTITION=${PARTITION:-}
 PARTITION=${PARTITION:-$_P}            # single-partition jobs (pilot, select, PARTITION=... runs, dataset jobs)
-GEN_PARTITIONS=${GEN_PARTITIONS-orfoz:56,hamsi:28,barbun:20}   # pool of `run` (see above); empty: single partition
+GEN_PARTITIONS=${GEN_PARTITIONS-orfoz:56,hamsi:56,barbun:20}   # pool of `run` (see above); empty: single partition
 CPUS=${CPUS:-$_C}                      # cores per task = OpenMP threads of rka_solve (OMP_NUM_THREADS = CPUS)
 if [ -n "${CORE_LIMIT:-}" ]; then CORE_LIMIT_SRC=${CORE_LIMIT_SRC:-set by hand}
 elif [ -z "${SLURM_JOB_ID:-}" ]; then
