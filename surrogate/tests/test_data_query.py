@@ -130,3 +130,42 @@ def test_old_cache_without_tok_ids_is_rebuilt(tiny_shard, tmp_path):
                 with np.load(p) as z:
                     old = {k: z[k] for k in z.files if k != "tok_ids"}
                 np.savez(p, **old)
+
+
+@pytest.mark.parametrize("query", [False, True])
+def test_bad_coefficient_rows_are_masked(tiny_shard, tmp_path, query):
+    """An unfinished / failed solve can leave NaN or all-zero current rows in a shard: they must not be labels
+    (coef_mask False, zeroed) and the coef loss must stay finite."""
+    import shutil
+    import torch
+    from rka_surrogate.losses import compute_loss
+    shard = tmp_path / "bad.h5"
+    shutil.copy(tiny_shard, shard)
+    with h5py.File(shard, "r+") as f:
+        for g in f["designs"].values():
+            g["coeff_re"][:, 0] = np.nan          # slot 0: NaN (every frequency)
+            g["coeff_re"][:, 1] = 0.0             # slot 1: all zero
+            g["coeff_im"][:, 1] = 0.0
+    ds = RcsDataset(shard, dict(BASE, max_coef_exc=100, query=query, n_query=100), splits=["train"], seed=0)
+    seen_bad = seen_good = 0
+    for i in range(len(ds)):
+        it = ds[i]
+        des = ds.designs[it["design"]]
+        kc = it["coef_mask"].shape[0]
+        slots = np.array([int(np.flatnonzero(des["coef_idx"] == e)[0]) for e in it["exc_id"][:kc]])
+        np.testing.assert_array_equal(it["coef_mask"], slots >= 2)
+        lab = [it[k] for k in (("q_coef_re", "q_coef_im") if query else ("coef_re", "coef_im"))]
+        assert all(np.isfinite(x).all() for x in lab)
+        assert all((x[~it["coef_mask"]] == 0).all() for x in lab)
+        seen_bad += int((~it["coef_mask"]).sum())
+        seen_good += int(it["coef_mask"].sum())
+    assert seen_bad > 0 and seen_good > 0
+    b = {k: (torch.as_tensor(v) if isinstance(v, np.ndarray) else v) for k, v in collate([ds[0], ds[1]]).items()}
+    shape = b["q_coef_re"].shape if query else b["coef_re"].shape
+    pred = torch.complex(torch.randn(shape), torch.randn(shape)) * 1e-3
+    B, E = b["exc_theta"].shape
+    out = {"sigma_norm": torch.rand(b["sigma"].shape), "sigma": torch.rand(b["sigma"].shape),
+           "F": torch.complex(b["F_re"], b["F_im"]),
+           ("coeff_q" if query else "coeff"): pred}
+    loss = compute_loss(out, b, {"sigma": 0.0, "F": 0.0, "sector": 0.0, "coef": 1.0})
+    assert torch.isfinite(loss["coef"]) and torch.isfinite(loss["total"])

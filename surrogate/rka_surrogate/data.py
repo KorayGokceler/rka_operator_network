@@ -510,13 +510,20 @@ class RcsDataset(torch.utils.data.Dataset):
                 for j, s in enumerate(slots):
                     cre[j] = g["coeff_re"][f, int(s)]
                     cim[j] = g["coeff_im"][f, int(s)]
+            # a current row is a label only if it is finite and non-zero: an unfinished or failed solve (e.g. a
+            # frequency-level resume of datagen) can leave NaN or all-zero rows, which would turn the coef loss into
+            # NaN or |pred|^2/eps. Such rows are masked out and zeroed (NaN * 0 would still be NaN in the masked mean).
+            ok = np.isfinite(cre).all(1) & np.isfinite(cim).all(1)
+            cre[~ok] = 0.0
+            cim[~ok] = 0.0
+            ok &= (np.square(cre, dtype=np.float64).sum(1) + np.square(cim, dtype=np.float64).sum(1)) > 0.0
             if q_idx is None:
                 out.update(coef_re=cre, coef_im=cim)
             else:           # labels at the queries and at the token RWGs only
                 tok = out["tok_rwg"]
                 out.update(q_coef_re=np.ascontiguousarray(cre[:, q_idx]), q_coef_im=np.ascontiguousarray(cim[:, q_idx]),
                            tok_coef_re=np.ascontiguousarray(cre[:, tok]), tok_coef_im=np.ascontiguousarray(cim[:, tok]))
-            out["coef_mask"] = np.ones(coef_pos.size, bool)
+            out["coef_mask"] = ok
         return out
 
 

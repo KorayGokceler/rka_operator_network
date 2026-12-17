@@ -30,6 +30,8 @@ common:
   data.n_exc_per_item: 32
   loss.coef: 3.0                   # current-oriented (trainfast study: coef 3 + 8 coef exc: 39 % vs 55 % at 1.5k steps)
   model.freq_terms: 3              # smoother frequency embedding (less degradation between the training frequencies)
+  data.token_method: fps           # same token sampler for every budget: auto would switch to voxel above N*T = 3e8
+                                   # (66.5k RWGs: T8192 -> voxel, ~8.1k tokens) and confound the T4096 / T8192 comparison
 variants:
   akim_T4096: {data.token_budget: 4096}
   akim_T8192: {data.token_budget: 8192}
