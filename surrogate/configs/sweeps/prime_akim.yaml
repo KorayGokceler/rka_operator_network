@@ -1,5 +1,6 @@
 # Presentation model: the large PRIME profile (N ~ 66.5k RWG, 9 freq 10-15 GHz, 362 exc/freq), surface-current oriented
-# (the ~200 TRUBA shards). Two token budgets side by side and the AB-UPT query decoder (one GPU each); the checkpoint
+# (the ~200 TRUBA shards). Two token budgets side by side, the AB-UPT query decoder and the paper-faithful AB-UPT
+# architecture (akim_abupt / akim_abupt_q; model.arch abupt) (one GPU each); the checkpoint
 # with the lowest validation surface-current error (val/coef_rel) is kept, and the sweep evaluates val/test/ood incl.
 # the current rel-L2 at the end (query decoder: val/coef_rel over all N RWGs, comparable with the interp variants).
 #
@@ -38,3 +39,19 @@ variants:
   # AB-UPT query decoder: pointwise current loss on data.n_query random RWGs per item (no interpolation floor);
   # far field from the token interpolation in training, from the all-RWG query currents at inference
   akim_query: {model.decoder: query, data.token_budget: 4096, data.n_query: 4096}
+  # Paper-faithful AB-UPT (model.arch: abupt, AbuptOperator; Alkin et al. 2025): ViT-tiny anchor/query branch (dim 192,
+  # 3 heads, 12 blocks = 1 geometry cross-attention + 11 anchor self-attention), geometry branch with supernode pooling,
+  # 16k uniform random anchors per item (resampled every step), pointwise current loss on the anchors (paper App. A.3 (i));
+  # no far field in training (train.ff_every: k > 0 adds a full all-RWG step with the sigma / F terms every k steps).
+  # Optimisation as in App. C.3 / C.5.1: Lion lr 5e-5, wd 0.05, 5 % warm-up, cosine to 1e-6 (min_lr_ratio 0.02),
+  # gradient clip 1, EMA 0.9999, batch size 1. Validation decodes all N RWGs (deterministic anchors).
+  # data.token_budget is not used by AB-UPT (only the shared design cache builds tokens: a small budget keeps it cheap).
+  akim_abupt: {model.arch: abupt, model.dim: 192, model.n_heads: 3, model.n_blocks: 12, model.grad_checkpoint: false,
+               data.n_anchor: 16384, data.n_query: 0, data.batch_size: 1, data.token_budget: 4096,
+               train.optimizer: lion, train.lr: 5.0e-5, train.weight_decay: 0.05, train.warmup_steps: 5000,
+               train.min_lr_ratio: 0.02, train.gradient_clip_val: 1.0, train.ema_decay: 0.9999, train.max_steps: 100000}
+  # the same + a separate pointwise loss on 16k query RWGs (the non-anchors; paper App. A.3 (iii): best, ~1.7x step time)
+  akim_abupt_q: {model.arch: abupt, model.dim: 192, model.n_heads: 3, model.n_blocks: 12, model.grad_checkpoint: false,
+                 data.n_anchor: 16384, data.n_query: 16384, data.batch_size: 1, data.token_budget: 4096,
+                 train.optimizer: lion, train.lr: 5.0e-5, train.weight_decay: 0.05, train.warmup_steps: 5000,
+                 train.min_lr_ratio: 0.02, train.gradient_clip_val: 1.0, train.ema_decay: 0.9999, train.max_steps: 100000}

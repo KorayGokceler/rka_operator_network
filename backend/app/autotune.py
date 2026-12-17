@@ -286,7 +286,9 @@ def _bytes_act(precision: str, gpu: bool) -> int:
 def estimate_step_bytes(cfg_flat: dict[str, Any], B: int, E: int, chunk: int, gc: bool, N: int, gpu: bool,
                         n_params: Optional[int] = None) -> int:
     """Rough peak memory of one training step (+-2x; calibrated against the gpu24.yaml note: B=2, E=32, T=8192,
-    N=66k, checkpointing -> ~0.6-0.9 GB)."""
+    N=66k, checkpointing -> ~0.6-0.9 GB). model.arch=abupt: see _abupt_step_bytes."""
+    if is_abupt(cfg_flat):
+        return _abupt_step_bytes(cfg_flat, B, chunk, gc, N, gpu, n_params)
     T = cfg_flat.get("data.token_budget") or N
     T = min(int(T), int(N))
     dim, nb = int(cfg_flat.get("model.dim", 128)), int(cfg_flat.get("model.n_blocks", 3))
@@ -297,6 +299,33 @@ def estimate_step_bytes(cfg_flat: dict[str, Any], B: int, E: int, chunk: int, gc
     rwg = N * E * 16
     act = (head + trunk + rwg) * _bytes_act(str(cfg_flat.get("train.precision", "32-true")), gpu) * 2
     state = 20 * (n_params or 1_500_000)
+    return int(B * act + state + 256 * 2 ** 20)
+
+
+def is_abupt(cfg_flat: dict[str, Any]) -> bool:
+    return (cfg_flat.get("model.arch") or "rcs") == "abupt"
+
+
+def _abupt_step_bytes(cfg_flat: dict[str, Any], B: int, chunk: int, gc: bool, N: int, gpu: bool,
+                      n_params: Optional[int]) -> int:
+    """AB-UPT training step: the anchor (+ query) tokens through every block (SDPA attention: memory linear in the
+    tokens), the head on the Kc coefficient excitations, the geometry branch (train_config.abupt_activation_bytes,
+    bf16); with train.ff_every > 0 the full step also decodes all N RWGs (queries through every block, the head for
+    exc_chunk excitations at a time). Per-block checkpointing keeps ~1 block of activations + the block inputs."""
+    from .train_config import abupt_activation_bytes
+    one = dict(cfg_flat, **{"data.batch_size": 1})
+    act = abupt_activation_bytes(one)
+    if int(cfg_flat.get("train.ff_every", 0) or 0) > 0:
+        dim, nb = int(cfg_flat.get("model.dim") or 192), int(cfg_flat.get("model.n_blocks") or 12)
+        hd, hl = int(cfg_flat.get("model.head_dim") or 128), int(cfg_flat.get("model.head_layers") or 2)
+        A = min(int(cfg_flat.get("data.n_anchor") or 16384), int(N))
+        act = max(act, abupt_activation_bytes(dict(one, **{"data.n_query": max(0, int(N) - A)}))
+                  + chunk * int(N) * hd * hl * 2 * 4)
+    if gc:
+        nb = max(1, int(cfg_flat.get("model.n_blocks") or 12))
+        act = act * 2 // nb + act // 8
+    act = act * (1 if _bytes_act(str(cfg_flat.get("train.precision", "32-true")), gpu) == 2 else 2)
+    state = 20 * (n_params or 6_000_000)
     return int(B * act + state + 256 * 2 ** 20)
 
 
@@ -319,6 +348,8 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
     chunk0 = int(cfg_flat.get("model.exc_chunk", 16))
     gc0 = bool(cfg_flat.get("model.grad_checkpoint", False))
     g = (hw.get("gpus") or [None])[0] if gpu else None
+    # AB-UPT: batch size 1 is an accuracy choice of the paper (with EMA), not a memory limit: never above the preset
+    batches = tuple(b for b in BATCHES if b <= max(1, B0)) if is_abupt(cfg_flat) else BATCHES
     cpus = int(hw.get("cpu_count") or 1)
     ram_avail = hw.get("ram_available_bytes") or 0
     est: dict[str, Any] = {}
@@ -358,13 +389,13 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
         budget = ANALYTIC_BUDGET * g["memory_free_bytes"]
         B, E, chunk, gc = None, E0, chunk0, gc0
         for gc_try in ([gc0] if gc0 else [False, True]):
-            fit = [b for b in BATCHES if estimate_step_bytes(flat_p, b, E, chunk, gc_try, N, True, n_params) <= budget]
-            if fit and (fit[-1] >= 2 or gc_try):
+            fit = [b for b in batches if estimate_step_bytes(flat_p, b, E, chunk, gc_try, N, True, n_params) <= budget]
+            if fit and (fit[-1] >= min(2, batches[-1]) or gc_try):
                 B, gc = fit[-1], gc_try
                 break
         while B is None and E > 8:
             E //= 2
-            fit = [b for b in BATCHES if estimate_step_bytes(flat_p, b, E, chunk, True, N, True, n_params) <= budget]
+            fit = [b for b in batches if estimate_step_bytes(flat_p, b, E, chunk, True, N, True, n_params) <= budget]
             if fit:
                 B, gc = fit[-1], True
         if B is None:

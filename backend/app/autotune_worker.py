@@ -3,7 +3,9 @@
 Reads <dir>/request.json ({config, device, threads, max_designs}), builds the training dataset of a few train
 designs (features land in the shared feature cache, so the real run reuses them), then
 
-* GPU: real forward + backward + AdamW steps at batch 1, 2, 4, 8 until the reserved memory exceeds 75 % of the free
+* GPU: real forward + backward + optimiser (train.optimizer) steps at batch 1, 2, 4, 8 (model.arch=abupt: at most the
+  preset batch, the paper's batch 1 is an accuracy choice; with train.ff_every > 0 the first step is a full all-RWG
+  step, the memory peak of that architecture) until the reserved memory exceeds 75 % of the free
   memory or CUDA runs out of memory (then backs off; with grad_checkpoint, fewer excitations per item, smaller
   exc_chunk when even batch 1 does not fit) -- the approach of the "Bellek denemesi" cell of the PRIME notebook;
 * CPU: the preset batch;
@@ -45,7 +47,7 @@ class Probe:
         from rka_surrogate.config import resolve_derived, to_plain
         from rka_surrogate.data import RcsDataset, collate, to_device
         from rka_surrogate.losses import compute_loss
-        from rka_surrogate.model import RcsOperator
+        from rka_surrogate.train import build_model, make_optimizer
 
         cfg = resolve_derived(to_plain(self.req["config"]))
         want_gpu = self.req.get("device") == "gpu"
@@ -84,7 +86,12 @@ class Probe:
         mc = dict(cfg["model"])
         mc["compile"] = False
         lc = cfg["loss"]
-        n_params = int(sum(p.numel() for p in RcsOperator(**mc).parameters()))
+        tc = dict(cfg.get("train") or {})
+        tc.setdefault("lr", 1e-4)
+        tc.setdefault("weight_decay", 0.0)
+        abupt = (mc.get("arch") or "rcs") == "abupt"
+        ff_every = int(tc.get("ff_every", 0) or 0) if abupt else 0
+        n_params = int(sum(p.numel() for p in build_model(mc).parameters()))
         res["n_params"] = n_params
 
         def batch_of(B: int, E: int) -> dict:
@@ -100,8 +107,8 @@ class Probe:
                     gc.collect()
                     torch.cuda.empty_cache()
                     torch.cuda.reset_peak_memory_stats()
-                model = RcsOperator(**dict(mc, exc_chunk=chunk, grad_checkpoint=gck)).to(dev)
-                opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
+                model = build_model(dict(mc, exc_chunk=chunk, grad_checkpoint=gck)).to(dev)
+                opt = make_optimizer(model.parameters(), tc)
                 batch = batch_of(B, E)
                 times = []
                 for i in range(n + timed):
@@ -110,7 +117,11 @@ class Probe:
                     ts = time.perf_counter()
                     opt.zero_grad(set_to_none=True)
                     with torch.autocast("cuda", dtype=amp) if gpu else _null():
-                        loss = compute_loss(model(batch), batch, lc)["total"]
+                        if abupt:            # the first step is a full one when train.ff_every > 0 (memory peak)
+                            out_ = model(batch, mode="full" if (ff_every > 0 and i == 0) else "train")
+                        else:
+                            out_ = model(batch)
+                        loss = compute_loss(out_, batch, lc)["total"]
                     loss.backward()
                     opt.step()
                     if gpu:
@@ -149,9 +160,10 @@ class Probe:
             E, chunk, gck = E0, chunk0, gc0
             best = None
             attempts = 0
+            batches = tuple(b for b in BATCHES if b <= max(1, B0)) if abupt else BATCHES
             while best is None and attempts < 6:
                 attempts += 1
-                for k, B in enumerate(BATCHES):
+                for k, B in enumerate(batches):
                     self.progress(f"batch {B} deneniyor (uyarım/öğe {E}, parça {chunk}, "
                                   f"checkpoint {'açık' if gck else 'kapalı'})", 0.2 + 0.1 * len(self.trials) / 2)
                     t = steps(B, E, chunk, gck, 2)
