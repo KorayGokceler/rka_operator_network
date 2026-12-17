@@ -72,6 +72,15 @@ def test_ema_wsd_val_coef_training_and_resume(tiny_shard, tmp_path):
     for k in ("val/rms_db", "val_raw/rms_db", "val/coef_rel", "val/coef_rel_median", "val/coef_rel_rms", "train/grad_norm"):
         assert k in h and math.isfinite(h[k]), k
     assert 0.0 < h["val/coef_rel"] < 5.0
+    # val/total = val/loss (no current term: the val loader has no coefficients) + coef weight * val/coef, the
+    # train/total formula; val/coef = mean squared relative error (the loss term), train/coef_rel = val/coef_rel's metric
+    assert h["val/coef"] == pytest.approx(h["val/coef_rel_rms"] ** 2, rel=1e-5)
+    assert h["val/total"] == pytest.approx(h["val/loss"] + 1.0 * h["val/coef"], rel=1e-5)
+    rows = [json.loads(x) for x in open(os.path.join(run, "metrics.jsonl"))]
+    tr = [r["metrics"] for r in rows if r.get("split") == "train"]
+    va = [r["metrics"] for r in rows if r.get("split") == "val"]
+    assert tr and all(0.0 < r["train/coef_rel"] < 5.0 for r in tr)
+    assert va and all({"val/total", "val/coef", "val/coef_rel"} <= set(r) for r in va)
     ck = torch.load(os.path.join(run, "last.ckpt"), map_location="cpu", weights_only=False)
     raw = ck["raw_model_state"]
     assert any(not torch.equal(raw[k], ck["state_dict"][k]) for k in raw if raw[k].is_floating_point())

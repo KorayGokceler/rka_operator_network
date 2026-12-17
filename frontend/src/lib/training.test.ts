@@ -54,8 +54,8 @@ describe('training config helpers', () => {
 
 describe('training curves', () => {
   it('lists informative loss components, known terms first', () => {
-    const train = { step: [1, 2], t: [0, 1], series: { total: [2, 1], sigma: [1, 0.5], coef: [0, 0], F: [0.3, 0.2], grad_norm: [5, 4] } };
-    const val = { step: [2], t: [1], series: { loss: [1.1], sigma: [0.6], coef: [0.4], coef_rel: [0.2], raw_sigma: [0.7], zz: [1] } };
+    const train = { step: [1, 2], t: [0, 1], series: { total: [2, 1], sigma: [1, 0.5], coef: [0, 0], F: [0.3, 0.2], grad_norm: [5, 4], coef_rel: [0.5, 0.4] } };
+    const val = { step: [2], t: [1], series: { loss: [1.1], total: [1.5], sigma: [0.6], coef: [0.4], coef_rel: [0.2], raw_sigma: [0.7], zz: [1] } };
     expect(lossComponents(train, val)).toEqual(['sigma', 'F', 'coef', 'zz']);
   });
 

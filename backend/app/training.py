@@ -579,7 +579,8 @@ class TrainingManager:
         monitor = (c.start or {}).get("monitor") or tc.get("monitor") or "val/loss"
         best = self._best(run, c, monitor)
         last_train = c.train[-1]["metrics"].get("total") if c.train else None
-        last_val = c.val[-1]["metrics"].get("loss") if c.val else None
+        # val/total = the train/total formula (with the current term); val/loss of older runs lacks that term
+        last_val = (c.val[-1]["metrics"].get("total", c.val[-1]["metrics"].get("loss"))) if c.val else None
         rate, eta, elapsed = self._rate(c, step, total, st["status"])
         ev = read_json(run / "eval.json")
         root = root or next((r for r in self.roots if self._inside(run, r)), None)

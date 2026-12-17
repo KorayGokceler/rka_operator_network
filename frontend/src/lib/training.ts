@@ -113,7 +113,8 @@ function informative(v: (number | null)[] | undefined): boolean {
 /** Loss components present (and not identically zero) in train or val, known terms first. */
 export function lossComponents(train: CurveColumns, val: CurveColumns): string[] {
   const names = new Set<string>();
-  for (const [k, v] of Object.entries(train.series)) if (!NOT_COMPONENTS.has(k) && informative(v)) names.add(k);
+  for (const [k, v] of Object.entries(train.series))
+    if (!NOT_COMPONENTS.has(k) && !VAL_METRICS.has(k) && informative(v)) names.add(k);
   for (const [k, v] of Object.entries(val.series))
     if (!NOT_COMPONENTS.has(k) && !VAL_METRICS.has(k) && !k.startsWith('raw_') && informative(v)) names.add(k);
   const known = LOSS_TERMS.filter((k) => names.has(k));

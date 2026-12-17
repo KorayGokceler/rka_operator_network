@@ -22,7 +22,7 @@ from torch.utils.data import DataLoader
 
 from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
-from .losses import compute_loss
+from .losses import DEFAULT_LOSS, coef_rel_err, compute_loss
 from .metrics import sigma_metrics
 from .model import RcsOperator
 
@@ -276,6 +276,7 @@ class RcsLightning(pl.LightningModule):
         self.model = RcsOperator(**self.cfg["model"])
         self._val: list = []
         self._val_raw: list = []
+        self._val_loss: list = []        # (val loss of a batch, batch size): val/total at the end of the validation
         tc = self.cfg["train"]
         self.ema_decay = float(tc.get("ema_decay", 0.0) or 0.0)
         self.ema = Ema(self.model, self.ema_decay) if self.ema_decay > 0 else None   # not a submodule (own state handling)
@@ -285,11 +286,16 @@ class RcsLightning(pl.LightningModule):
         return self.model(batch)
 
     def training_step(self, batch, batch_idx):
-        t = compute_loss(self.model(batch), batch, self.cfg["loss"])
+        out = self.model(batch)
+        t = compute_loss(out, batch, self.cfg["loss"])
         bs = batch["tok_feat"].shape[0]
         self._last_train_terms = {k: v.detach() for k, v in t.items()}     # MetricsLog (no device sync here)
         for k, v in t.items():
             self.log(f"train/{k}", v, on_step=True, on_epoch=True, prog_bar=(k == "total"), batch_size=bs)
+        with torch.no_grad():            # the current error on the training batch: same metric as val/coef_rel
+            r = coef_rel_err(out, batch)
+            if r is not None and r.numel():
+                self._last_train_terms["coef_rel"] = r.float().mean()
         return t["total"]
 
     def on_before_optimizer_step(self, optimizer):
@@ -320,6 +326,7 @@ class RcsLightning(pl.LightningModule):
         out = self._eval_model()(batch)
         t = compute_loss(out, batch, self.cfg["loss"])
         self.log("val/loss", t["total"], on_epoch=True, prog_bar=True, batch_size=batch["tok_feat"].shape[0])
+        self._val_loss.append((float(t["total"]), int(batch["tok_feat"].shape[0])))
         for k, v in t.items():          # per-term validation losses (the coefficient term only where val has coefficients)
             if k == "total" or (k == "coef" and not ("coef_re" in batch and batch["coef_re"].shape[1] > 0)) \
                     or (k == "rank" and not float(self.cfg["loss"].get("rank", 0.0) or 0.0) > 0):
@@ -354,16 +361,15 @@ class RcsLightning(pl.LightningModule):
             b = {k: (v.to(self.device) if torch.is_tensor(v) else v) for k, v in b.items()}
             if b["coef_re"].shape[1] == 0:
                 continue
-            out = model(b)
-            kc = b["coef_re"].shape[1]
-            Il = torch.complex(b["coef_re"], b["coef_im"])
-            d = out["coeff"][:, :kc] - Il
-            r = ((d.abs() ** 2).sum(-1) / (Il.abs() ** 2).sum(-1).clamp(min=1e-30)).sqrt()
-            rel.append(r[b["coef_mask"]].float().cpu().numpy())
+            r = coef_rel_err(model(b), b)
+            if r is not None:
+                rel.append(r.float().cpu().numpy())
         if not rel:
             return {}
         r = np.concatenate(rel)
-        return {"coef_rel": float(r.mean()), "coef_rel_median": float(np.median(r)), "coef_rel_rms": float(np.sqrt((r ** 2).mean()))}
+        # coef: the loss term (mean squared relative error), on the same scale as train/coef
+        return {"coef_rel": float(r.mean()), "coef_rel_median": float(np.median(r)), "coef_rel_rms": float(np.sqrt((r ** 2).mean())),
+                "coef": float((r ** 2).mean())}
 
     def on_validation_epoch_end(self):
         if not self._val:
@@ -379,11 +385,19 @@ class RcsLightning(pl.LightningModule):
                     self.log(f"val_raw/{k}", float(mr[k]))
         if self.coef_val_ds is not None and not self.trainer.sanity_checking:
             was = self.model.training
-            for k, v in self.coef_metrics().items():
+            cm = self.coef_metrics()
+            for k, v in cm.items():
                 self.log(f"val/{k}", v)
+            # val/total: the train/total formula (val/loss has no current term: the val loader carries no coefficients)
+            if "coef" in cm and self._val_loss:
+                n = sum(b for _, b in self._val_loss)
+                vl = sum(x * b for x, b in self._val_loss) / max(n, 1)
+                w = float(self.cfg["loss"].get("coef", DEFAULT_LOSS["coef"]))
+                self.log("val/total", vl + w * cm["coef"])
             self.model.train(was)
         self._val.clear()
         self._val_raw.clear()
+        self._val_loss.clear()
 
     # EMA: the checkpoint's "model.*" weights are the EMA weights (evaluate / inference / export use them unchanged);
     # the raw weights travel in "raw_model_state" so that --resume continues the optimisation exactly.

@@ -42,6 +42,19 @@ def sector_mask(batch, cfg) -> torch.Tensor:
     return cosd >= math.cos(math.radians(cfg["sector_deg"]))
 
 
+def coef_rel_err(out: dict, batch: dict):
+    """Relative L2 error ||I_pred - I|| / ||I|| of every stored-coefficient excitation (coef_mask entries, 1-D), or None
+    when the batch has no coefficients. The mean is the reported current error (val/coef_rel, train/coef_rel); the
+    loss term `coef` is the mean of its SQUARE."""
+    if "coeff" not in out or "coef_re" not in batch or batch["coef_re"].shape[1] == 0:
+        return None
+    kc = batch["coef_re"].shape[1]
+    Il = torch.complex(batch["coef_re"], batch["coef_im"])
+    d = out["coeff"][:, :kc] - Il
+    r = ((d.real ** 2 + d.imag ** 2).sum(-1) / (Il.real ** 2 + Il.imag ** 2).sum(-1).clamp(min=1e-30)).sqrt()
+    return r[batch["coef_mask"].bool()]
+
+
 def compute_loss(out: dict, batch: dict, cfg: dict) -> dict:
     c = dict(DEFAULT_LOSS)
     c.update(cfg or {})

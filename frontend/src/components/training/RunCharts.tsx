@@ -44,7 +44,11 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
 
   const loss = useMemo<Data[]>(() => {
     const tr_ = points(m.train.step, m.train.series.total ?? m.train.series.loss);
-    const va = points(m.val.step, m.val.series.loss ?? m.val.series.total);
+    // val/total = the train/total formula (current term included). val/loss lacks the current term (the val loader
+    // has no coefficients): drawn apart, only for the validations without val/total (runs / rows before it existed).
+    const vt = m.val.series.total;
+    const va = points(m.val.step, vt);
+    const old = points(m.val.step, (m.val.series.loss ?? []).map((v, i) => (vt?.[i] != null ? null : v)));
     const out: Data[] = [];
     if (tr_.x.length)
       out.push({ ...tr_, name: t.train, type: 'scatter', mode: 'lines', line: { color: colors[0], width: 1.6 } });
@@ -56,6 +60,14 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
         mode: 'lines+markers',
         line: { color: colors[1], width: 2 },
         marker: { size: 6 },
+      });
+    if (old.x.length)
+      out.push({
+        ...old,
+        name: va.x.length || m.val.series.coef_rel ? t.valNoCoef : t.val,
+        type: 'scatter',
+        mode: 'markers',
+        marker: { size: 6, color: colors[1], symbol: 'circle-open' },
       });
     return out;
   }, [m, colors]);
@@ -84,19 +96,32 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
     return out;
   }, [comps, m, colors]);
 
+  const cr = useMemo(() => points(m.val.step, m.val.series.coef_rel), [m]);
+  const ct = useMemo(() => points(m.train.step, m.train.series.coef_rel), [m]);
+  const rd = useMemo(() => points(m.val.step, m.val.series.rms_db), [m]);
   const valData = useMemo<Data[]>(() => {
     const out: Data[] = [];
-    const cr = points(m.val.step, m.val.series.coef_rel);
     if (cr.x.length)
       out.push({
         x: cr.x,
         y: cr.y.map((v) => 100 * v),
-        name: t.metric.coef_rel,
+        name: `${t.metric.coef_rel} · ${t.val}`,
+        legendgroup: 'coef_rel',
         type: 'scatter',
         mode: 'lines+markers',
         line: { color: colors[2], width: 2 },
       });
-    const rd = points(m.val.step, m.val.series.rms_db);
+    if (cr.x.length && ct.x.length)     // the same error on the training batches (raw weights, augmented)
+      out.push({
+        x: ct.x,
+        y: ct.y.map((v) => 100 * v),
+        name: `${t.metric.coef_rel} · ${t.train}`,
+        legendgroup: 'coef_rel',
+        type: 'scatter',
+        mode: 'lines',
+        line: { color: colors[2], width: 1.2, dash: 'dot' },
+        opacity: 0.75,
+      });
     if (rd.x.length)
       out.push({
         ...rd,
@@ -107,13 +132,14 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
         line: { color: colors[3], width: 2 },
       });
     return out;
-  }, [m, colors]);
+  }, [cr, ct, rd, colors]);
   const valLayout = useMemo<Partial<Layout>>(() => {
-    const hasBoth = valData.length > 1;
-    const base = lay(valData[0]?.name ?? '', false);
+    const hasBoth = cr.x.length > 0 && rd.x.length > 0;
+    const title = cr.x.length ? t.metric.coef_rel : t.metric.rms_db;
+    const base = lay(title, false);
     return {
       ...base,
-      yaxis: { ...base.yaxis, title: { text: String(valData[0]?.name ?? '') } },
+      yaxis: { ...base.yaxis, title: { text: title } },
       ...(hasBoth
         ? {
             yaxis2: { title: { text: t.metric.rms_db }, overlaying: 'y', side: 'right', showgrid: false, color: colors[3] },
@@ -121,7 +147,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
           }
         : {}),
     } as Partial<Layout>;
-  }, [lay, valData, colors]);
+  }, [lay, cr, rd, colors]);
 
   const lrData = useMemo<Data[]>(
     () =>
@@ -139,7 +165,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
   return (
     <div className="tr-charts">
       <Chart title={t.lossChart} data={loss} layout={lossLayout} testId="chart-loss" />
-      {valData.length > 0 && <Chart title={t.valChart} data={valData} layout={valLayout} testId="chart-val" />}
+      {valData.length > 0 && <Chart title={t.valChart} hint={cr.x.length && ct.x.length ? t.valHint : undefined} data={valData} layout={valLayout} testId="chart-val" />}
       {compData.length > 0 && (
         <Chart title={t.compChart} hint={t.compHint} data={compData} layout={compLayout} height={320} testId="chart-comp" />
       )}
