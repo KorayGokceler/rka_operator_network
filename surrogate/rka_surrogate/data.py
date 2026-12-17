@@ -38,6 +38,10 @@ DEFAULT_DATA = dict(
                              # (needs cache_dir); None: CPU count - 1, 0 / 1: in this process, one design after another
     val_fraction=0.0,        # move this fraction of the "train" designs to "val" (deterministic hash of the design id);
                              # for shards generated without a val split (TRUBA large_v1: train / test / ood only)
+    n_query=4096,            # random query RWGs per training item, resampled every __getitem__ (model.decoder=query);
+                             # 0: no queries (full coef_re / coef_im and rwg_feat, e.g. the coefficient-validation set)
+    query=False,             # ship queries (q_idx, q_feat, q_coef_*, tok_coef_*) in train mode; set by
+                             # config.resolve_derived for model.decoder=query
 )
 
 
@@ -131,6 +135,7 @@ class DesignCache:
     interp_w: np.ndarray        # (N,k) f32
     symmetric: bool
     n_tokens: int
+    tok_ids: Optional[np.ndarray] = None     # (T,) i32 RWG index of every token (select_tokens)
     rwg_feat: Optional[np.ndarray] = None    # (N,F) f32 features of all RWGs (data.fine_features)
     anchor_idx: Optional[np.ndarray] = None  # (A,) i64 farthest-point anchors of the tokens (data.anchors)
     anchor_valid: Optional[np.ndarray] = None
@@ -164,12 +169,12 @@ def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
         center=g["center"].astype(np.float32), tok_feat=feat[ids], tok_x=((g["mid"][ids] - g["center"]) / L).astype(np.float32),
         tok_n=g["n_avg"][ids].astype(np.float32), tok_w=(mass / mass.sum()).astype(np.float32), tok_spacing=float(spacing / L),
         edge_index=edge, interp_idx=idx, interp_w=w, symmetric=mirror_symmetric(v64), n_tokens=int(ids.size),
-        rwg_feat=feat if cfg.get("fine_features") else None)
+        tok_ids=np.asarray(ids, dtype=np.int32), rwg_feat=feat if cfg.get("fine_features") else None)
     return _attach_anchors(dc, cfg.get("anchors"))
 
 
 _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok_n", "tok_w", "tok_spacing", "edge_index",
-               "interp_idx", "interp_w", "symmetric", "n_tokens")
+               "interp_idx", "interp_w", "symmetric", "n_tokens", "tok_ids")
 
 
 def _read_design_mesh(f: h5py.File, did: str):
@@ -335,7 +340,8 @@ class RcsDataset(torch.utils.data.Dataset):
             fine = bool(self.cfg.get("fine_features"))
             if os.path.isfile(p):
                 z = np.load(p, allow_pickle=False)
-                if not fine or "rwg_feat" in z.files:          # a cache without rwg_feat is rebuilt when they are needed
+                # a cache without tok_ids (older format) is rebuilt; one without rwg_feat when they are needed
+                if "tok_ids" in z.files and (not fine or "rwg_feat" in z.files):
                     dc = DesignCache(rwg=rwg, rwg_feat=z["rwg_feat"] if fine else None,
                                      **{k: (z[k].item() if z[k].ndim == 0 else z[k]) for k in _CACHE_KEYS})
                     dc = _attach_anchors(dc, self.cfg.get("anchors"))    # cheap (tokens only); not stored
@@ -370,10 +376,8 @@ class RcsDataset(torch.utils.data.Dataset):
                     continue
                 p = self._cache_file(d)
                 if os.path.isfile(p):
-                    if not fine:
-                        continue
-                    with np.load(p, allow_pickle=False) as z:
-                        if "rwg_feat" in z.files:
+                    with np.load(p, allow_pickle=False) as z:     # same rebuild rule as cache()
+                        if "tok_ids" in z.files and (not fine or "rwg_feat" in z.files):
                             continue
                 todo.append((self.designs[d]["path"], self.designs[d]["id"], dict(self.cfg), p))
             if len(todo) > 1:
@@ -481,12 +485,22 @@ class RcsDataset(torch.utils.data.Dataset):
             exc_theta=theta[sel].astype(np.float32), exc_phi=phi[sel].astype(np.float32), exc_pol=pol[sel].astype(np.int64),
             exc_mask=emask, exc_id=sel, sigma=sigma[sel].astype(np.float32), F_re=F[sel].real.astype(np.float32),
             F_im=F[sel].imag.astype(np.float32), **{f"rwg_{k}": dc.rwg[k] for k in RWG_KEYS})
-        if dc.rwg_feat is not None:
+        out["tok_rwg"] = np.asarray(dc.tok_ids, dtype=np.int64)
+        n = dc.rwg["tri_plus"].size
+        q_idx = None
+        if self.mode == "train" and self.cfg.get("query") and int(self.cfg.get("n_query") or 0) > 0:
+            # AB-UPT style training: Q random RWGs as decoder queries (resampled every call); their static features
+            # replace the full rwg_feat (bandwidth), their labels replace the full coefficient rows
+            if dc.rwg_feat is None:
+                raise ValueError("data.query needs the per-RWG features in the design cache (data.fine_features=true)")
+            q = min(int(self.cfg["n_query"]), n)
+            q_idx = np.sort(self.rng.choice(n, size=q, replace=False)).astype(np.int64)
+            out.update(q_idx=q_idx, q_feat=np.ascontiguousarray(dc.rwg_feat[q_idx], dtype=np.float32))
+        elif dc.rwg_feat is not None:
             out["rwg_feat"] = dc.rwg_feat
         if dc.anchor_idx is not None:
             out.update(anchor_idx=dc.anchor_idx, anchor_valid=dc.anchor_valid, anchor_mass=dc.anchor_mass)
         if self.with_coeff and self.mode == "train":
-            n = dc.rwg["tri_plus"].size
             cre = np.zeros((coef_pos.size, n), np.float32)
             cim = np.zeros_like(cre)
             if coef_src.size:
@@ -496,7 +510,13 @@ class RcsDataset(torch.utils.data.Dataset):
                 for j, s in enumerate(slots):
                     cre[j] = g["coeff_re"][f, int(s)]
                     cim[j] = g["coeff_im"][f, int(s)]
-            out.update(coef_re=cre, coef_im=cim, coef_mask=np.ones(coef_pos.size, bool))
+            if q_idx is None:
+                out.update(coef_re=cre, coef_im=cim)
+            else:           # labels at the queries and at the token RWGs only
+                tok = out["tok_rwg"]
+                out.update(q_coef_re=np.ascontiguousarray(cre[:, q_idx]), q_coef_im=np.ascontiguousarray(cim[:, q_idx]),
+                           tok_coef_re=np.ascontiguousarray(cre[:, tok]), tok_coef_im=np.ascontiguousarray(cim[:, tok]))
+            out["coef_mask"] = np.ones(coef_pos.size, bool)
         return out
 
 
@@ -520,6 +540,8 @@ def collate(items: list[dict]) -> dict:
         F_re=pad("s", (K, 2), np.float32), F_im=pad("s", (K, 2), np.float32))
     for k in RWG_KEYS:
         b[f"rwg_{k}"] = pad(k, (N,), np.int32)
+    if all("tok_rwg" in it for it in items):       # hand-built items (export_guess, demo, ...) may not have it
+        b["tok_rwg"] = pad("r", (T,), np.int64)
     if "rwg_feat" in items[0]:
         b["rwg_feat"] = pad("f", (N, items[0]["rwg_feat"].shape[1]), np.float32)
     edges = []
@@ -535,6 +557,8 @@ def collate(items: list[dict]) -> dict:
         for k in ("tok_feat", "tok_x", "tok_n", "tok_w"):
             b[k][i, :t] = it[k]
         b["tok_mask"][i, :t] = True
+        if "tok_rwg" in b:
+            b["tok_rwg"][i, :t] = it["tok_rwg"]
         b["interp_idx"][i, :n], b["interp_w"][i, :n] = it["interp_idx"], it["interp_w"]
         if "rwg_feat" in b:
             b["rwg_feat"][i, :n] = it["rwg_feat"]
@@ -562,6 +586,27 @@ def collate(items: list[dict]) -> dict:
             kc, n = it["coef_re"].shape
             cre[i, :kc, :n], cim[i, :kc, :n], cm[i, :kc] = it["coef_re"], it["coef_im"], True
         batch.update(coef_re=torch.from_numpy(cre), coef_im=torch.from_numpy(cim), coef_mask=torch.from_numpy(cm))
+    if "q_idx" in items[0]:
+        Q = max(it["q_idx"].shape[0] for it in items)
+        qi = np.zeros((B, Q), np.int64)
+        qm = np.zeros((B, Q), bool)
+        qf = np.zeros((B, Q, items[0]["q_feat"].shape[1]), np.float32)
+        for i, it in enumerate(items):
+            q = it["q_idx"].shape[0]
+            qi[i, :q], qm[i, :q], qf[i, :q] = it["q_idx"], True, it["q_feat"]
+        batch.update(q_idx=torch.from_numpy(qi), q_mask=torch.from_numpy(qm), q_feat=torch.from_numpy(qf))
+        if "q_coef_re" in items[0]:
+            Kc = max(it["q_coef_re"].shape[0] for it in items)
+            arr = {k: np.zeros((B, Kc, Q if k.startswith("q_") else T), np.float32)
+                   for k in ("q_coef_re", "q_coef_im", "tok_coef_re", "tok_coef_im")}
+            cm = np.zeros((B, Kc), bool)
+            for i, it in enumerate(items):
+                for k, a in arr.items():
+                    kc, m = it[k].shape
+                    a[i, :kc, :m] = it[k]
+                cm[i, :it["coef_mask"].shape[0]] = it["coef_mask"]
+            batch.update({k: torch.from_numpy(a) for k, a in arr.items()})
+            batch["coef_mask"] = torch.from_numpy(cm)
     return batch
 
 
