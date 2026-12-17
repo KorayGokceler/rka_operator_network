@@ -57,7 +57,14 @@ function meshBin(): ArrayBuffer {
 
 afterEach(() => setTransport(null));
 
+const VAL = [
+  { design: 'd000003', file: 'a.h5', split: 'val', stored_split: 'train', params: { sweep_deg: 4, span_scale: 0.05 }, frequencies_hz: [2.01e9, 2.52e9] },
+  { design: 'd000007', file: 'a.h5', split: 'val', stored_split: 'val', params: { sweep_deg: -6, span_scale: -0.1 }, frequencies_hz: [1.99e9, 2.49e9] },
+];
+let valUrls: string[] = [];
+
 function renderPage(fam: DemoFamily, opts: { predictFails?: boolean } = {}) {
+  valUrls = [];
   const bodies: { url: string; body: Record<string, unknown> }[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
@@ -67,6 +74,10 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean } = {}) {
     if (url.endsWith('/mesh.bin')) return new Response(meshBin());
     if (url === '/api/demo/warmup') return new Response(JSON.stringify({ family: 'fam1', model: null }));
     if (url === '/api/demo/morph') return new Response(payload(meta, false));
+    if (url.startsWith('/api/demo/families/fam1/val')) {
+      valUrls.push(url);
+      return new Response(JSON.stringify({ family: 'fam1', model: '/m/run', val_fraction: 0.1, val_splits: ['val'], source: 'run', examples: VAL }));
+    }
     if (url === '/api/demo/predict') {
       if (opts.predictFails) return new Response(JSON.stringify({ detail: 'model patladı' }), { status: 422 });
       const current = { max: 2, min: 0, unit: 'A/m', theta_deg: 90, phi_deg: body.phi_deg, pol: body.pol };
@@ -120,6 +131,36 @@ describe('DemoPage', () => {
     renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false }]), { predictFails: true });
     expect(await screen.findByTestId('demo-error')).toHaveTextContent('model patladı');
     expect(screen.getByLabelText('Ok açısı (sweep)')).not.toBeDisabled();
+  });
+
+  it('opens the validation examples of the model one after another (Doğrulama örneği aç)', async () => {
+    const bodies = renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false }]));
+    await waitFor(() => expect(screen.getByTestId('demo-viewer').dataset.colored).toBe('1'));
+    expect(screen.queryByTestId('demo-val-prev')).toBeNull();
+    fireEvent.click(screen.getByText('Doğrulama örneği aç'));
+    expect(await screen.findByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2 · d000003');
+    expect(valUrls[0]).toContain('model=%2Fm%2Frun');
+    expect(screen.getByTestId('demo-compare')).toBeChecked();
+    // parameters and frequency of the design (grid index of the current 2 GHz -> its own 2.01 GHz), reference on
+    await waitFor(() =>
+      expect(
+        bodies.some((b) => {
+          const p = b.body.params as Record<string, number> | undefined;
+          return b.url === '/api/demo/predict' && b.body.reference === true && b.body.frequency_hz === 2.01e9 && p?.sweep_deg === 4 && p?.span_scale === 0.05;
+        }),
+      ).toBe(true),
+    );
+    expect((screen.getByTestId('demo-freq') as HTMLSelectElement).value).toBe(String(2.01e9));
+    fireEvent.click(screen.getByTestId('demo-val-next'));
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 2 / 2 · d000007');
+    await waitFor(() => expect(bodies.some((b) => b.url === '/api/demo/morph' && (b.body.params as Record<string, number>).sweep_deg === -6)).toBe(true));
+    fireEvent.click(screen.getByTestId('demo-val-next'));
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2');
+    fireEvent.click(screen.getByTestId('demo-val-prev'));
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 2 / 2');
+    fireEvent.click(screen.getByText('Doğrulama örneği aç'));
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2');
+    expect(valUrls).toHaveLength(1);
   });
 
   it('explains when no family is available', async () => {

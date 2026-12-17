@@ -60,17 +60,17 @@ def variant_config(sw: dict, name: str, shards: str, run_dir: str):
 
 
 def count_parameters(cfg: dict) -> int:
-    from .model import RcsOperator
-    return int(sum(p.numel() for p in RcsOperator(**to_plain(cfg)["model"]).parameters()))
+    from .inference import count_parameters as count_model
+    return count_model(to_plain(cfg)["model"])
 
 
 def save_untrained(cfg: dict, seed: int, run_dir: str) -> str:
     """train.max_steps = 0: store the initial model as last.ckpt (the PO baseline row of the table)."""
     import torch
-    from .model import RcsOperator
+    from .inference import build_model
     torch.manual_seed(seed)
     plain = resolve_derived(to_plain(cfg))
-    model = RcsOperator(**plain["model"])
+    model = build_model(plain["model"])
     path = os.path.join(run_dir, "last.ckpt")
     torch.save({"hyper_parameters": {"cfg": plain}, "state_dict": {f"model.{k}": v for k, v in model.state_dict().items()}}, path)
     with open(os.path.join(run_dir, "run_meta.json"), "w") as f:
@@ -88,8 +88,9 @@ def evaluate_run(run_dir: str, shards: str, splits, device: str, thresh_dbsm: fl
     from .data import RcsDataset
     from .evaluate import evaluate_predictions
     from .inference import Ensemble
+    from .inference import inference_data_cfg
     ens = Ensemble([run_dir], device, 0)
-    dcfg = to_plain(ens.cfg["data"])
+    dcfg = inference_data_cfg(ens.cfg)             # xattn / query / abupt: rwg_feat of all RWGs, no train queries
     dcfg.update(label_fraction=1.0, shards=shards)
     out = {}
     for sp in splits:

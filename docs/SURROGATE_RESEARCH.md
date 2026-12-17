@@ -252,6 +252,68 @@ I_q = ν_q · J~_q · exp(−j k k̂·c_q)          (po_residual: q'da PO ekleni
 * Demo sekmesi, `export_guess` (Krylov başlangıç tahmini) ve `evaluate` sorgu modelini ek ayar olmadan kullanıyor.
   Akımlar tüm RWG'lerde doğrudan sorgu yolundan geliyor.
 
+### 4f. Makaleye sadık AB-UPT (`model.arch: abupt`) (dal: `surrogate/abupt`)
+
+**Neden.** §4e'deki `decoder: query` mevcut RcsOperator'ın üstüne eklenmiş bir sorgu decoder'ı: trunk hâlâ önbellekli
+FPS token'ları, enterpolasyon yolu ve yerel mesajlaşma ile çalışıyor. `model.arch: abupt` ise AB-UPT'nin kendisini
+(Alkin vd., TMLR 2025; resmî kod Emmi-AI/anchored-branched-universal-physics-transformers) RcsOperator'ın **yanında**
+ayrı bir mimari olarak kuruyor (`rka_surrogate/abupt.py`, `AbuptOperator`; seçim `model.build_model`). Eski modlar
+(`interp`, `xattn`, `query`) değişmedi.
+
+**Makale öğesi → bizdeki karşılığı.** "Aynı" = makaledeki / resmî koddaki gibi; "Uyarlandı" = problemimiz gereği
+değişti (gerekçesi yanında).
+
+| Makale öğesi | Makalede | Bizde | Durum |
+|---|---|---|---|
+| Anchor seçimi | N noktadan düzgün (uniform) rastgele M anchor, her örnek ve her ileri geçişte yeniden çekilir; aynı zamanda veri artırımı (§3.2 denk. 9, §4.2) | N RWG'den düzgün rastgele A = `data.n_anchor` (16384) RWG, her `__getitem__`'de yeniden; FPS yok, enterpolasyon yok | Aynı |
+| Anchor attention | Anchor'lar kendi aralarında tam öz-dikkat; sorgular aynı bloklardan aynı ağırlıklarla geçer, yalnız anchor'lara bakar (q sorgudan, k/v anchor'lardan) (§3.2) | Aynı; sorgular anchor'ları ve birbirini etkilemez | Aynı |
+| Parçalı (chunked) çıkarım | Sorgular C'lik parçalarla, bellek O(M + C); anchor k/v'leri önbelleğe alınabilir (§3.2) | Tüm N RWG sorgu, `model.query_chunk` (8192) parçalarıyla; sonuç parça boyundan bağımsız. Demo sekmesi `encode` (geometri + anchor dalı) ve `decode_queries` (tüm RWG'ler) sonuçlarını (tasarım, parametre, frekans) başına saklıyor; uyarım parçaları ve yeni geliş açıları bunları yeniden kullanıyor | Aynı (+ demo önbelleği) |
+| Geometri dalı | G geometri noktası → S süper düğüm (alt küme) → süper düğüm havuzlama: yarıçap grafiği (en çok 32 komşu), mesaj = sincos(dx, dy, dz, \|d\|) → MLP, komşular üzerinde ortalama, süper düğümün mutlak konumunun sincos'u ile birleştirme, Linear(2d → d); ardından 1 öz-dikkat bloğu (§3.1, Ek A.2, C.3) | Aynı yapı; geometri noktaları RWG orta noktaları (G = `data.geo_points` 65536, S = `data.geo_supernodes` 16384, K = 32) | Aynı |
+| Havuzlama yarıçapı | Veri kümesine göre sabit (AhmedML / DrivAerML 0.25, ShapeNet-Car 9) (C.3) | `data.geo_radius: auto` = 2.5·√(toplam destek alanı / G), (x − merkez)/L birimlerinde; tasarım başına | Uyarlandı: konumlar uçak boyu L ile normalize; tasarımlar arası nokta yoğunluğu değişiyor, sabit yarıçap komşu sayısını değiştirirdi |
+| Geometri mesajı | Yalnız göreli konum ve uzaklık (C.3) | + komşunun ortalama normali | Uyarlandı: PEC yüzey akımı yüzey yönelimine bağlı; makale ek girişlere (normaller gibi) izin veriyor (§3.1) |
+| Dal yapısı | Yüzey + hacim dalı; ilk blok geometri tokenlarına çapraz dikkat ("p"), sonra dallar arası çapraz dikkat ("c") ile öz-dikkat dönüşümlü, son bloklar dala özgü (C.3) | Tek (yüzey) dalı: blok 0 = geometri tokenlarına çapraz dikkat (PerceiverBlock), ardından `n_blocks − 1` anchor-attention bloğu | Uyarlandı: hacim alanı yok (PEC yüzeyinde yalnız yüzey akımı); ikinci dal olmadığı için "c" blokları ve dala özgü son bloklar anlamsız |
+| Boyut | ViT-tiny: 12 blok, 3 kafa, dim 192, MLP oranı 4, pre-norm, GELU (C.5.1) | Aynı (`akim_abupt` varyantı bunları açıkça ayarlıyor, çünkü temel yaml'lar dim 128 / 3 blok / 4 kafa) | Aynı |
+| Konum kodlaması | Transformer sincos gömmesi + tüm bloklarda RoPE, ikisi de fp32; konumlar [0, 1000] aralığına (Ek A.6, C.3) | Aynı | Aynı |
+| İlklendirme | trunc_normal(0.02), sıfır bias (resmî kod) | Aynı | Aynı |
+| Girişler | Konum (§3.1: normaller gibi ek girişler mümkün) | sincos(konum) + RWG başına özellikler (normaller, kenar uzunluğu, dihedral, keskin kenar, eğrilik, destek) | Uyarlandı: §3.1'in izin verdiği ek girişler |
+| Frekans koşullaması | Yok (CFD'de tek akış koşulu) | kL gömmesi → her pre-norm'da adaLN tarzı FiLM (ölçek/kayma, sıfırla ilklendirilmiş), geometri ve anchor/sorgu dalında | Uyarlandı: bir tasarım 9 frekansta; dalga boyu/boyut oranı fiziği belirliyor |
+| Çıkış başlığı | Tek Linear → 4 yüzey değişkeni (C.3) | RcsOperator'ın uyarım başlığı (paylaşılan kod): her (nokta, uyarım) için uyarımla FiLM, teğet zarf, PO artığı (aydınlık tarafta 2 n×H_inc), faz çıkarımı exp(−j k k̂·x), RWG'ye izdüşüm → karmaşık katsayı I_n. Eğitilmemiş model = PO | Uyarlandı: çıktı tek alan değil, yüzlerce düzlem dalga uyarımının her biri için karmaşık akım |
+| Uzak alan | — | Tüm N RWG katsayısından tam integral (`radiation_vector`); eğitimde varsayılan olarak hesaplanmıyor, `train.ff_every: k` ile her k adımda tüm N çözülüp σ/F/sektör kayıpları ekleniyor | Bizim ekimiz |
+| Kayıp | Noktasal MSE, yalnız anchor'larda (Ek A.3 (i), ana metin); (iii) anchor + sorgu en iyisi | Uyarım başına göreli L2 (tasarım/frekans ölçeğinden bağımsız), anchor'larda; `data.n_query > 0` ile sorgularda ayrı ve eşit ağırlıklı terim ((iii), `akim_abupt_q`) | Uyarlandı: akım genliği frekans ve tasarımla onlarca dB değişiyor; MSE büyük örneklere baskın olurdu |
+| Eniyileme | Lion, lr 5e-5, wd 0.05, %5 ısınma, kosinüs → 1e-6, gradyan kırpma 1, batch 1 (C.3, C.5.1) | Aynı (Lion depoda, ek bağımlılık yok; `min_lr_ratio` 0.02 × 5e-5 = 1e-6) | Aynı |
+| EMA | 0.9999, değerlendirme EMA ağırlıklarıyla (C.5.3 ii) | Aynı (checkpoint EMA ağırlıklarını taşıyor) | Aynı |
+| Eğitim süresi | 500 epoch (C.5.1) | `max_steps` 100000 (180 tasarım × 9 frekans = 1620 öğe/epoch → ≈ 62 epoch) | Uyarlandı: GPU bütçesi |
+| Karışık hassasiyet | fp16 (Ek A.6) | A100'de bf16 | Uyarlandı: bf16 fp32 aralığında, GradScaler gerekmez; konum gömmesi/RoPE yine fp32 |
+| Çıkarımda anchor'lar | Rastgele; değerlendirme 10 kez tekrarlanıp metrikler ortalanıyor (C.5.3 iv); Ek A.4'te sabit sorgu konumlarında anchor seçimine göre std | Tohumlu sabit çekim: (`data.eval_seed`, tasarım kimliği, frekans indeksi); çekim j = `eval_seed + j`. `--anchor-draws k`: k çekimin karmaşık katsayıları / uzak alanı ortalanıyor, σ ortalanmış uzak alandan; çekimler arası co-pol dB std'si `anchor_unc_db_mean` olarak raporlanıyor | Uyarlandı: tekrarlanabilirlik (aynı checkpoint her yerde aynı tahmin); makale metrikleri ortalarken biz tahmini ortalıyoruz — `export_guess`'in Krylov başlangıç tahmini de bundan yararlanıyor |
+| Çok tohum (C.5.3 i) | 5 tohumun medyanı | Bu dalda otomatik değil (`sweep` tohumları elle) | Uygulanmadı |
+
+**Çıkarım akışı** (`inference.py`): `load_model` → `build_model(cfg["model"])`; `inference_data_cfg` arch abupt için
+`data.abupt = true`, `fine_features = true`, sorgu yok, FPS anchor ön-hesabı yok. Eval-mode veri kümesinin öğeleri
+tohumlu anchor/geometri anahtarlarını (`a_idx`, `geo_idx`, `sn_idx`, `sn_nbr` + maskeler) taşıyor; elle kurulan
+batch'ler (`export_guess`, demo) aynı kuralı `abupt_item_keys` ile uyguluyor (veri paketindeki `abupt_eval_rngs` +
+`abupt_sample`). Model çıkarımda "full" kipinde: tüm N RWG sorgu, σ tam uzak alandan.
+
+**Ölçülenler.** Henüz doğruluk ölçümü yok; GPU sonucu yok. Yalnız CPU birim testleri: tohumlu anahtarların kontrata
+uyması (düzgün çekim, tekrar yok, yarıçap içinde, en yakın önce, süper düğüm kendi ilk komşusu), çekim ortalamasının
+tanımı (F ve katsayıların ortalaması, σ = 4π|F̄|²), demo önbelleğinin önbelleksiz tek ileri geçişle aynı σ kesitini ve
+akımı vermesi (`test_infer_abupt.py`, `test_demo_abupt.py`). Adım süresi, bellek, `val/coef_rel` ve σ RMS dB
+ölçüldükçe §6'ya yazılacak.
+
+**Kullanım.**
+* Eğitim: "Model eğitimi" sekmesi → Sunum preset'i → `akim_abupt` (yalnız anchor kaybı, makalenin varsayılanı) veya
+  `akim_abupt_q` (+ 16384 sorgu RWG'si, Ek A.3 (iii)).
+* Değerlendirme: `python -m rka_surrogate.evaluate --runs <run> --shards "<veri>/*.h5" --anchor-draws 4`;
+  akım hatası `python -m rka_surrogate.current_metrics --runs <run> --shards ... --anchor-draws 4`.
+* Krylov başlangıç tahmini: `python -m rka_surrogate.export_guess --run <run> --shard ... --design d000042
+  --freq-index 2 --anchor-draws 4 --out guess.h5`.
+* GPU profili: `python -m rka_surrogate.tools.gpu_profile --arch abupt --N 66000 --E 32 --n-anchor 16384 --n-query 0`
+  (`--n-query 16384` ile (iii)); hassasiyet karşılaştırması: `python -m rka_surrogate.tools.precision_check
+  --synthetic 66000 --arch abupt --device cuda`.
+* Demo sekmesi abupt modelini ek ayarsız açıyor. **"Doğrulama örneği aç"** düğmesi seçili modelin eğitim verisinin
+  doğrulama tasarımlarını (eğitim shard'larında `data.val_fraction` hash kuralıyla val'e ayrılanlar + split'i "val"
+  olarak saklananlar) sırayla açıyor: parametreleri ve frekansı o tasarımınkine ayarlıyor, tahmini çözücünün sakladığı
+  çözümle yan yana gösteriyor (önceki / sonraki, "val örneği i / n").
+
 ## 5. Test protokolü (TRUBA veya Colab; GPU)
 
 **Aşama 0, kurulum (bir kez).**

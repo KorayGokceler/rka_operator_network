@@ -6,6 +6,8 @@ POST /api/demo/morph                    {family, params} -> morphed vertices (bi
 POST /api/demo/predict                  {family, model, params, frequency_hz, phi_deg, pol, want_rcs, reference}
                                         -> vertices + per-triangle |J| (float16 / max) + σ(φ) cut + timings
 POST /api/demo/warmup                   {family, model} loads the base mesh and the model (first predict is fast)
+GET  /api/demo/families/{id}/val?model= validation designs of the model's training data (data.val_fraction hash
+                                        carve-out of its shards + stored "val" designs) with params and frequencies
 
 Predictions run one at a time; a request whose client has gone away while it waited (the UI aborts stale requests
 when a slider moves on) is dropped before it starts computing.
@@ -122,6 +124,21 @@ async def base_mesh(fid: str, request: Request) -> Response:
         raise _err(exc) from exc
     return Response(data, media_type="application/octet-stream",
                     headers={"Cache-Control": "private, max-age=3600", "X-Demo-Family": fid})
+
+
+@router.get("/families/{fid}/val")
+async def val_designs(fid: str, request: Request, model: Optional[str] = None) -> dict[str, Any]:
+    """The demo's "Doğrulama örneği aç" list: the validation designs of the selected model's training data."""
+    st = get_state(request)
+    run = _model_path(st, model)
+
+    def work() -> dict[str, Any]:
+        return _families_or_refresh(st, fid).val_examples(fid, run)
+
+    try:
+        return await asyncio.to_thread(work)
+    except dm.DemoError as exc:
+        raise _err(exc) from exc
 
 
 @router.post("/morph")

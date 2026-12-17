@@ -5,10 +5,12 @@ import {
   directionTo,
   fillSoupPositions,
   formatParam,
+  frequencyOptions,
   interpAt,
   polarizationVector,
   randomParams,
   sliderStep,
+  valFrequency,
 } from './demo';
 import { decodeF16, parseDemoPayload } from '../api/demo';
 
@@ -102,5 +104,18 @@ describe('demo payload', () => {
     expect(p.meta.timings.total_ms).toBe(2);
     expect(p.clientMs).toBe(12);
     expect(() => parseDemoPayload(new ArrayBuffer(4))).toThrow();
+  });
+});
+
+describe('validation example frequency', () => {
+  it('keeps the grid index of the current frequency (jittered design frequencies)', () => {
+    expect(valFrequency([2.01e9, 2.52e9, 3.03e9], [2e9, 2.5e9, 3e9], 2.5e9)).toBe(2.52e9);
+    expect(valFrequency([2.01e9, 2.52e9, 3.03e9], [2e9, 2.5e9, 3e9], 2.9e9)).toBe(3.03e9);
+    expect(valFrequency([2.52e9], [2e9, 2.5e9, 3e9], 2e9)).toBe(2.52e9); // data.freq_indices subset: nearest
+    expect(valFrequency([], [2e9], 2e9)).toBe(2e9);
+  });
+  it('adds an off-grid frequency to the options', () => {
+    expect(frequencyOptions([2e9, 3e9], 2e9)).toEqual([2e9, 3e9]);
+    expect(frequencyOptions([2e9, 3e9], 2.5e9)).toEqual([2e9, 2.5e9, 3e9]);
   });
 });
