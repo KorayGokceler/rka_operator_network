@@ -530,6 +530,9 @@ class TrainingManager:
             s = st.get("status")
             if alive:
                 status = "stopping" if stop_req else (s if s in ("staging", "preparing", "training", "evaluating") else "starting")
+                # a running worker reports its own errors in status.json; progress.json may still hold the error of
+                # the previous (stopped) attempt until the resumed training loop rewrites it
+                out["error"] = st.get("error")
             elif s in ("finished", "failed", "stopped"):
                 status = s
             elif stop_req:

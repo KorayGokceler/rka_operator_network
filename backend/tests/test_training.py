@@ -355,3 +355,26 @@ def test_stop_then_resume(tclient, shard_dir):
     assert r.status_code == 200, r.text
     fin = wait_status(tclient, rid, ("finished", "failed"))
     assert fin["status"] == "finished" and fin["step"] == step0 + 6, fin
+
+
+def test_resumed_run_hides_the_previous_error(tmp_path):
+    """While a resumed worker stages / prepares, progress.json still carries the error of the stopped attempt
+    (e.g. SIGTERMException); the UI shows only the running worker's own status."""
+    import json
+    import os
+    from types import SimpleNamespace
+
+    from app.training import TrainingManager
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "ui_job.json").write_text(json.dumps({"pid": os.getpid(), "created": 0}))
+    (run / "status.json").write_text(json.dumps({"status": "staging", "copied_bytes": 1}))
+    (run / "progress.json").write_text(json.dumps({"status": "failed", "error": "SIGTERMException: "}))
+    m = TrainingManager.__new__(TrainingManager)
+    m.host, m._procs = None, {}
+    m._alive = lambda run, job: True
+    out = m.status_of(run)
+    assert out["status"] == "staging" and out["error"] is None
+    m._alive = lambda run, job: False                         # a dead worker: the last error is shown
+    (run / "status.json").write_text(json.dumps({"status": "failed"}))
+    assert m.status_of(run)["error"] == "SIGTERMException: "
