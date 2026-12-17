@@ -23,6 +23,7 @@ common:
   train.ema_decay: 0.999           # validation + checkpoints use the EMA weights
   train.val_coef: true             # log val/coef_rel = surface-current rel-L2 on the stored-coefficient excitations
   train.val_coef_exc: 8
+  data.val_batch_size: 2           # validation only (full 362-excitation sweeps); decode chunks sized by model.eval_elements
   train.monitor: val/coef_rel      # keep the checkpoint with the lowest validation current error
   train.check_val_every_n_epoch: 2
   train.progress_bar: false

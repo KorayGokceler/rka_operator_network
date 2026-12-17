@@ -430,7 +430,8 @@ class RcsLightning(pl.LightningModule):
                 continue
             self.log(f"val/{k}", v, on_epoch=True, batch_size=bs)
         self._val.append(self._record(out, batch))
-        if self.ema is not None and self.cfg["train"].get("ema_val_raw", True):     # also the raw weights (comparison)
+        if self.ema is not None and self.cfg["train"].get("ema_val_raw", False):    # also the raw weights (comparison;
+            # doubles the validation time)
             self._val_raw.append(self._record(self._run(self.model, batch, "full"), batch))
 
     def _sigma_metrics(self, recs):
@@ -455,8 +456,9 @@ class RcsLightning(pl.LightningModule):
         model = model if model is not None else self._eval_model()
         ds.rng = np.random.default_rng(0)
         rel = []
-        for i in range(len(ds)):
-            b = collate([ds[i]])
+        vb = max(1, int((self.cfg.get("data") or {}).get("val_batch_size", 1) or 1))
+        for i0 in range(0, len(ds), vb):         # items built in order (same rng draws as one by one), vb per forward
+            b = collate([ds[i] for i in range(i0, min(len(ds), i0 + vb))])
             b = {k: (v.to(self.device) if torch.is_tensor(v) else v) for k, v in b.items()}
             if b["coef_re"].shape[1] == 0:
                 continue
@@ -613,8 +615,14 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
                         **loader_kw)
     else:
         tl = DataLoader(train_ds, batch_size=dc["batch_size"], shuffle=True, drop_last=False, **loader_kw)
-    vl = DataLoader(val_ds, batch_size=1, shuffle=False, collate_fn=collate, num_workers=0,
-                    pin_memory=loader_kw["pin_memory"]) if val_ds is not None else None
+    # validation only: data.val_batch_size items per forward (eval items are full 362-excitation sweeps; the decode
+    # chunks are sized by elements, so this mostly batches the trunk) and data.val_num_workers loader processes (the
+    # next items are read while the GPU decodes; eval items draw no random numbers, so the order and values are the
+    # same as in the main process)
+    vbs = max(1, int(dc.get("val_batch_size", 1) or 1))
+    vnw = int(dc["val_num_workers"]) if dc.get("val_num_workers") is not None else min(nw, 2)
+    vl = DataLoader(val_ds, batch_size=vbs, shuffle=False, collate_fn=collate, num_workers=vnw,
+                    persistent_workers=vnw > 0, pin_memory=loader_kw["pin_memory"]) if val_ds is not None else None
     module = RcsLightning(cfg)
     if tc.get("val_coef") and val_ds is not None:
         module.coef_val_ds = build_coef_val_dataset(cfg, int(tc.get("val_coef_exc", 16)))

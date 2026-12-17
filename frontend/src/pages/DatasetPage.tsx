@@ -215,7 +215,15 @@ export default function DatasetPage() {
               )}
               {st.errors.length > 0 && (
                 <div className="faint mono" style={{ wordBreak: "break-all" }}>
-                  {st.errors.slice(0, 3).join(" · ")}
+                  {t.scanErrors(st.errors.length)}:{" "}
+                  {st.errors
+                    .slice(0, 3)
+                    .map((e) =>
+                      typeof e === "string"
+                        ? e
+                        : `${(e.path ?? "").split("/").pop()}: ${e.error ?? ""}`,
+                    )
+                    .join(" · ")}
                 </div>
               )}
             </div>

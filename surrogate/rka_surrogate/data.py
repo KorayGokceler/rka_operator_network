@@ -34,6 +34,8 @@ DEFAULT_DATA = dict(
     anchors=None,            # int: precompute the model's farthest-point anchors (+ Voronoi masses) once per design and
                              # ship them in the batch (model.backbone=anchor with model.n_anchors == this; GPU speed)
     pin_memory=False,        # DataLoader pin_memory (GPU: asynchronous host -> device copies)
+    val_batch_size=1,        # validation only: items per forward (training uses batch_size)
+    val_num_workers=None,    # validation loader processes; None: min(num_workers, 2)
     prepare_workers=None,    # processes that build the missing per-design feature caches in parallel before training
                              # (needs cache_dir); None: CPU count - 1, 0 / 1: in this process, one design after another
     val_fraction=0.0,        # move this fraction of the "train" designs to "val" (deterministic hash of the design id);

@@ -52,6 +52,7 @@ DEFAULT_MODEL = dict(
     head_dim=128, head_layers=2, cond_dim=64,
     freq_terms=6,                    # sin/cos(2^i/2 log kL) terms of the frequency embedding (3: smoother between trained kL)
     exc_chunk=16, fine_chunk=None, grad_checkpoint=False,
+    eval_elements="auto",            # chunk size of the decode without gradients (validation, inference): see decode_elements
     po_residual=True, phase_extraction=True, rule_points=6,
     # token mixer of the trunk (backbones.py, docs/SURROGATE_RESEARCH.md): galerkin | transolver | anchor
     backbone="galerkin", local_mp=True, n_slices=32, adaptive_temp=True, n_anchors=256, rope=True,
@@ -134,6 +135,26 @@ def tangent_frame(n: torch.Tensor):
     t1 = torch.cross(n, ax, dim=-1)
     t1 = t1 / t1.norm(dim=-1, keepdim=True).clamp(min=1e-12)
     return t1, torch.cross(n, t1, dim=-1)
+
+
+EVAL_ELEMENTS_MAX = 1 << 27      # ~512 MB per float32 temporary: largest automatic no-grad chunk budget
+
+
+def decode_elements(spec, device) -> int:
+    """Element budget of one decode chunk WITHOUT gradients (validation, inference; model.eval_elements).
+
+    The full decode of one item (K excitations x N RWGs) runs in chunks of DEFAULT_ELEMENTS (~64 MB) elements; with
+    66k RWGs and 362 excitations that is ~1000 small chunks per item, i.e. kernel-launch bound on a large GPU. "auto":
+    on CUDA, total memory / 192 rounded down to a power of two, between DEFAULT_ELEMENTS and EVAL_ELEMENTS_MAX (80 GB:
+    2^27, 16-24 GB: 2^26), otherwise DEFAULT_ELEMENTS; an int: that budget. The result is the same up to the float
+    summation order (the far field sums the RWG chunks)."""
+    if spec not in (None, "auto"):
+        return max(1 << 16, int(spec))
+    dev = torch.device(device)
+    if dev.type != "cuda" or not torch.cuda.is_available():
+        return DEFAULT_ELEMENTS
+    total = int(torch.cuda.get_device_properties(dev).total_memory)
+    return int(min(EVAL_ELEMENTS_MAX, max(DEFAULT_ELEMENTS, 1 << max(0, (total // 192).bit_length() - 1))))
 
 
 class ExcitationHead:
@@ -270,9 +291,17 @@ class ExcitationHead:
             return checkpoint(self._query_coef, *args, use_reentrant=False) if ckpt else self._query_coef(*args)
         return fn
 
+    def _elements(self) -> int:
+        """Elements per decode chunk: DEFAULT_ELEMENTS while gradients are recorded (training), else
+        decode_elements(model.eval_elements) (validation / inference: larger chunks on a large GPU)."""
+        if torch.is_grad_enabled():
+            return DEFAULT_ELEMENTS
+        p = next(self.parameters(), None)
+        return decode_elements(self.cfg.get("eval_elements", "auto"), p.device if p is not None else "cpu")
+
     def _query_chunk_len(self, B, E) -> int:
         per = 2 * (int(self.cfg["dim"]) + int(self.cfg["head_dim"]))           # head activations per RWG & excitation
-        return max(256, DEFAULT_ELEMENTS // max(1, B * E * per))
+        return max(256, self._elements() // max(1, B * E * per))
 
     def _query_coeff_all(self, qctx, quad, k, kh, ee, pl, kL_emb) -> torch.Tensor:
         """Query coefficients of all RWGs, complex (B,E,N)."""
@@ -305,7 +334,7 @@ class ExcitationHead:
             else:
                 cfn = fn
             per = max(Q, 2 * (int(c["dim"]) + int(c["head_dim"])))
-            chunk = c.get("fine_chunk") or max(64, DEFAULT_ELEMENTS // max(1, B * kh.shape[1] * per))
+            chunk = c.get("fine_chunk") or max(64, self._elements() // max(1, B * kh.shape[1] * per))
             rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
             with torch.autocast(device_type=theta.device.type, enabled=False):
                 nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"],
@@ -770,7 +799,7 @@ class RcsOperator(ExcitationHead, nn.Module):
                 cfn = fn
             per = max(Q, 6 * ck, 24 * ck * int(c["enrich_waves"]), 3 * int(c["dec_head_dim"]) if fctx is not None else 0,
                       2 * (int(c["dim"]) + int(c["head_dim"])) if q_ff else 0)
-            chunk = c["fine_chunk"] or max(64, DEFAULT_ELEMENTS // max(1, B * E * per))
+            chunk = c["fine_chunk"] or max(64, self._elements() // max(1, B * E * per))
             rh, _, _ = sph_vectors(theta[:, sl], phi[:, sl])
             with torch.autocast(device_type=dev.type, enabled=False):
                 nvec = radiation_vector(cfn, quad, k.to(dtype), rh.float(), chunk, c["grad_checkpoint"], self._ff_kernel)
@@ -827,7 +856,7 @@ class RcsOperator(ExcitationHead, nn.Module):
             fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
             fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
             per = max(24, 3 * int(self.cfg["dec_head_dim"]) if fctx is not None else 0)
-            step = max(1024, DEFAULT_ELEMENTS // max(1, B * kh.shape[1] * per))
+            step = max(1024, self._elements() // max(1, B * kh.shape[1] * per))
             for a in range(0, N, step):
                 b = min(N, a + step)
                 cr, ci = fn(a, b)

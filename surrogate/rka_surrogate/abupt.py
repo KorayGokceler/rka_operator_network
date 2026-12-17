@@ -45,6 +45,7 @@ DEFAULT_ABUPT = dict(
     # shared with RcsOperator (same meaning): frequency embedding, excitation head, far-field quadrature, chunking
     cond_dim=64, freq_terms=6, head_dim=128, head_layers=2, po_residual=True, phase_extraction=True,
     exc_chunk=16, fine_chunk=None, rule_points=6, grad_checkpoint=False, fused_head=False, compile=False,
+    eval_elements="auto",                               # no-grad decode chunk budget (model.decode_elements)
     query_chunk=8192,                                   # RWGs decoded per query chunk (full mode; memory O(A + chunk))
 )
 # RcsOperator keys accepted and ignored (the base yamls set them); these must keep their neutral value

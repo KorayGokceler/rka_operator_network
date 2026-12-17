@@ -268,6 +268,7 @@ export const tr = {
     scanned: (n: number, d: number, s: number | null) =>
       `${n} shard, ${d} tasarım${s != null ? ` · tarama ${s.toFixed(1)} sn` : ''}`,
     otherH5: (n: number) => `${n} başka .h5 (shard değil) gizlendi`,
+    scanErrors: (n: number) => `${n} dosya okunamadı`,
     search: 'Ara: tasarım, dosya…',
     openBtn: 'Aç',
     opening: 'Açılıyor…',

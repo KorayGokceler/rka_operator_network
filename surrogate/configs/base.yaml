@@ -88,7 +88,7 @@ train:
   min_lr_ratio: 0.01             # final lr / peak lr
   decay_frac: 0.2                # wsd: fraction of the steps spent in the final linear decay
   ema_decay: 0.0                 # > 0: EMA of the weights; validation + saved checkpoints use the EMA weights
-  ema_val_raw: true              #   EMA on: also log val_raw/rms_db of the raw weights
+  ema_val_raw: false             #   EMA on: true also logs val_raw/rms_db of the raw weights (2x validation time)
   val_coef: false                # true: log val/coef_rel (relative L2 RWG-coefficient error on stored-coefficient excitations)
   val_coef_exc: 16               #   stored-coefficient excitations per val item used for val/coef_rel
   monitor: val/loss              # checkpoint selection: val/loss | val/coef_rel (surface-current error, needs val_coef)

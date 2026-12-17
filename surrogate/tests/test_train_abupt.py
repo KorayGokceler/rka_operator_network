@@ -391,7 +391,7 @@ def test_abupt_training_end_to_end(tiny_shard, tmp_path):
     torch.set_num_threads(2)
     ov = {"data.shards": str(tiny_shard), "data.token_budget": 120, "data.n_exc_per_item": 12, "data.batch_size": 1,
           "data.n_anchor": 120, "data.n_query": 60, "data.geo_points": 240, "data.geo_supernodes": 48,
-          "data.geo_max_degree": 8, "data.max_coef_exc": 2,
+          "data.geo_max_degree": 8, "data.max_coef_exc": 2, "data.val_batch_size": 2, "data.val_num_workers": 1,
           "model.arch": "abupt", "model.dim": 32, "model.n_heads": 2, "model.n_blocks": 2, "model.head_dim": 32,
           "model.cond_dim": 16, "model.exc_chunk": 12,
           "train.optimizer": "lion", "train.lr": 1e-3, "train.weight_decay": 0.05, "train.ff_every": 3,

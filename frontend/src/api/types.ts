@@ -384,7 +384,8 @@ export interface DatasetCatalogStatus {
   scan_seconds: number | null;
   progress: { dirs: number; files: number; opened: number };
   n_other_h5: number;
-  errors: string[];
+  /** unreadable files of the scan: {path, error} (older backends: plain strings) */
+  errors: (string | { path?: string; error?: string })[];
 }
 
 export interface ModelRun {

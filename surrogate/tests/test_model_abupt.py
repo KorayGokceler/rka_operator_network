@@ -331,3 +331,36 @@ def test_bf16_autocast(fine, full):
     assert o["F"].dtype == torch.complex64 and torch.isfinite(o["sigma"]).all()
     err = float((o["coeff"] - ref["coeff"]).abs().max() / ref["coeff"].abs().max())
     assert err < 0.1, err                                           # bf16 trunk, fp32 positions / phases / far field
+
+
+def test_eval_chunk_budget_is_exact_and_training_keeps_the_default(full, monkeypatch):
+    """model.eval_elements only changes the chunking of the no-grad decode (validation / inference): same far field
+    and coefficients for a tiny and a large budget; with gradients the default budget is used."""
+    import rka_surrogate.model as mm
+    torch.manual_seed(3)
+    m = AbuptOperator(**dict(TINY, eval_elements=1 << 16)).eval()
+    _randomise(m)
+    with torch.no_grad():
+        a = m(full, mode="full")
+        m.cfg["eval_elements"] = 1 << 26
+        b = m(full, mode="full")
+    torch.testing.assert_close(b["F"], a["F"], rtol=1e-4, atol=1e-6)
+    torch.testing.assert_close(b["coeff"], a["coeff"], rtol=1e-4, atol=1e-6)
+    assert m._elements() == mm.DEFAULT_ELEMENTS                     # grad enabled (training)
+    with torch.no_grad():
+        assert m._elements() == 1 << 26
+
+
+def test_decode_elements_auto(monkeypatch):
+    import rka_surrogate.model as mm
+    assert mm.decode_elements("auto", "cpu") == mm.DEFAULT_ELEMENTS
+    assert mm.decode_elements(12345678, "cpu") == 12345678
+
+    class Props:
+        total_memory = 0
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda dev: Props)
+    for gb, want in ((80, 1 << 27), (40, 1 << 27), (24, 1 << 26), (16, 1 << 26), (4, mm.DEFAULT_ELEMENTS)):
+        Props.total_memory = gb * 10 ** 9
+        assert mm.decode_elements("auto", "cuda") == want, gb

@@ -64,7 +64,7 @@ def test_ema_wsd_val_coef_training_and_resume(tiny_shard, tmp_path):
     ov = {"data.shards": str(tiny_shard), "data.token_budget": 120, "data.n_exc_per_item": 12, "data.batch_size": 2,
           "model.dim": 32, "model.n_blocks": 1, "model.rff_dim": 16, "model.head_dim": 32, "model.cond_dim": 16,
           "model.exc_chunk": 12, "train.max_epochs": 4, "train.max_steps": -1, "train.lr": 2e-3, "train.warmup_steps": 2,
-          "train.schedule": "wsd", "train.ema_decay": 0.9, "train.val_coef": True, "train.val_coef_exc": 4,
+          "train.schedule": "wsd", "train.ema_decay": 0.9, "train.ema_val_raw": True, "train.val_coef": True, "train.val_coef_exc": 4,
           "train.log_every_n_steps": 1, "train.progress_bar": False, "log_dir": str(tmp_path)}
     run = str(tmp_path / "run")
     train_one(load_config(None, ov), 0, run)
