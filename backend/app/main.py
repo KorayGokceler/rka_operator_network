@@ -27,6 +27,7 @@ from .routers import exports as exports_router
 from .settings import Settings
 from .state import AppState
 from .storage import Store
+from .tunnel_auth import TunnelAuthMiddleware
 
 log = logging.getLogger("rka")
 
@@ -79,6 +80,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # JSON (meshes, currents, RCS sweeps) compresses 3-5x; it matters behind the Colab / tunnel proxies.
     # Responses that already carry Content-Encoding (the pre-compressed SPA assets below) pass through untouched.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+    if settings.tunnel_token:                    # outermost: checked before anything else runs
+        app.add_middleware(TunnelAuthMiddleware, token=settings.tunnel_token)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:

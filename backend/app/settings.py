@@ -56,6 +56,7 @@ class Settings:
     model_dirs: list[Path] = field(default_factory=list)     # folders of trained surrogate runs
     export_dir: Optional[Path] = None         # PNG exports of the UI (Colab: Drive rka/exports); None -> data_dir/exports
     surrogate_device: str = "cpu"
+    tunnel_token: str = ""                    # required on requests through a Cloudflare tunnel ("" -> no check)
     version: str = "0.1.0"
 
     @property
@@ -103,6 +104,7 @@ class Settings:
         else:
             s.export_dir = s.data_dir / "exports"
         s.surrogate_device = env.get("RKA_SURROGATE_DEVICE", "cpu")
+        s.tunnel_token = env.get("RKA_TUNNEL_TOKEN", "").strip()
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]
         return s
