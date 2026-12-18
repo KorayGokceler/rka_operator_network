@@ -3,12 +3,14 @@ import { tr } from '../i18n/tr';
 import { ApiError } from '../api/client';
 import type { Polarization } from '../api/types';
 import {
+  benchmarkDemo,
   useDemoBaseMesh,
   useDemoFamilies,
   useDemoMorph,
   useDemoPredict,
   useDemoValExamples,
   useDemoWarmup,
+  type DemoBenchmark,
   type DemoFamily,
   type DemoPayload,
 } from '../api/demo';
@@ -144,6 +146,9 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
     }
     if (nVal) openVal((((valPos < 0 && d < 0 ? 0 : valPos) + d) % nVal + nVal) % nVal);
   };
+
+  const [bench, setBench] = useState<{ busy: boolean; res: DemoBenchmark | null; err: string | null }>({ busy: false, res: null, err: null });
+  useEffect(() => setBench({ busy: false, res: null, err: null }), [fam.id, model]);
 
   const base = useDemoBaseMesh(fam.id);
   const warm = useDemoWarmup(fam.id, model);
@@ -292,6 +297,11 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
           {T.gpuLatency(ms(curData.meta.timings.gpu_ms))}
         </div>
       )}
+      {curData?.meta.timings.solve_ms != null && (
+        <div className="small" data-testid="demo-latency-solve">
+          {T.solveLatency(ms(curData.meta.timings.solve_ms), curData.meta.timings.n_exc ?? 1)}
+        </div>
+      )}
       {curData && (
         <div className="small muted">
           {T.server} {ms(curData.meta.timings.total_ms)} ms{curData.meta.timings.encode_cached ? ` · ${T.cached}` : ''}
@@ -303,6 +313,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         <div className="small muted">
           {T.rcsLatency(ms(rcsData.clientMs))}
           {rcsData.meta.timings.gpu_ms != null ? ` · ${T.gpuShort} ${ms(rcsData.meta.timings.gpu_ms)} ms` : ''}
+          {rcsData.meta.timings.encode_cached ? ` · ${T.cached}` : ''}
         </div>
       )}
     </div>
@@ -414,6 +425,60 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
               </div>
             </div>
           </Panel>
+
+          {model && (
+            <Panel title={T.bench}>
+              <div className="stack" style={{ gap: 8 }}>
+                <div className="small muted">{T.benchHint}</div>
+                <div>
+                  <button
+                    className="btn sm"
+                    data-testid="demo-bench"
+                    disabled={bench.busy}
+                    onClick={async () => {
+                      setBench({ busy: true, res: null, err: null });
+                      try {
+                        const res = await benchmarkDemo({ family: fam.id, model, params: predParams, frequency_hz: freq, repeats: 3 });
+                        setBench({ busy: false, res, err: null });
+                      } catch (e) {
+                        setBench({ busy: false, res: null, err: e instanceof Error ? e.message : String(e) });
+                      }
+                    }}
+                  >
+                    {bench.busy ? T.benchRunning : T.benchRun}
+                  </button>
+                </div>
+                {bench.err && <div className="small" style={{ color: 'var(--err)' }}>{bench.err}</div>}
+                {bench.res && (
+                  <div className="small mono" data-testid="demo-bench-result">
+                    <div className="muted">
+                      {T.benchDevice(bench.res.device_name, bench.res.n_rwg, bench.res.n_exc)} · {T.benchMedian(bench.res.repeats)}
+                    </div>
+                    <div style={{ fontWeight: 600 }}>
+                      {T.benchSolve}: {ms(bench.res.median.solve_ms)} ms
+                    </div>
+                    <div>
+                      {T.benchFeatures}: {ms(bench.res.median.features_ms)} ms
+                    </div>
+                    <div>
+                      {T.benchEncode}: {ms(bench.res.median.encode_ms)} ms
+                    </div>
+                    <div>
+                      {T.benchHead}: {ms(bench.res.median.head_ms)} ms
+                    </div>
+                    {bench.res.median.gpu_ms != null && (
+                      <div>
+                        {T.benchGpu}: {ms(bench.res.median.gpu_ms)} ms
+                      </div>
+                    )}
+                    <div>
+                      {T.benchPerExc}: {ms(bench.res.per_exc_ms)} ms
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Panel>
+          )}
 
           <Panel
             title={T.params}

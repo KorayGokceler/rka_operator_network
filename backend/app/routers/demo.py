@@ -50,6 +50,12 @@ class PredictRequest(MorphRequest):
     reference: bool = False
 
 
+class BenchmarkRequest(MorphRequest):
+    model: Optional[str] = None
+    frequency_hz: float = Field(gt=0, le=1e12)
+    repeats: int = Field(3, ge=1, le=10)
+
+
 class WarmupRequest(BaseModel):
     family: str
     model: Optional[str] = None
@@ -209,6 +215,25 @@ async def predict(body: PredictRequest, request: Request) -> Response:
         if counted:
             state.demo_fast_waiting -= 1
     return Response(data, media_type="application/octet-stream", headers=BIN_HEADERS)
+
+
+@router.post("/benchmark")
+async def benchmark(body: BenchmarkRequest, request: Request) -> dict[str, Any]:
+    """Cold, all-excitation timing of one (geometry, frequency) for a fair comparison with the solver."""
+    st = get_state(request)
+    run = _model_path(st, body.model)
+    if not run:
+        raise HTTPException(422, "Süre ölçümü için bir model seçin.")
+
+    def work() -> dict[str, Any]:
+        svc = _families_or_refresh(st, body.family)
+        return svc.benchmark(body.family, run, body.params, body.frequency_hz, body.repeats)
+
+    async with _lock(request):
+        try:
+            return await asyncio.to_thread(work)
+        except dm.DemoError as exc:
+            raise _err(exc) from exc
 
 
 @router.post("/warmup")

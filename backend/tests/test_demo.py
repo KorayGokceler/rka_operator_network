@@ -202,6 +202,25 @@ def test_predict_with_model(client, world):
     assert meta3["rcs"]["at_phi_dbsm"] == pytest.approx(meta3["rcs"]["co_dbsm"][2], abs=0.05)
 
 
+def test_benchmark_cold_all_excitations(client, world):
+    fam = _family(client)
+    body = {"family": fam["id"], "model": world["run"], "params": {"sweep_deg": 2.0}, "frequency_hz": FREQS[0], "repeats": 2}
+    r = client.post("/api/demo/benchmark", json=body)
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["n_exc"] == 2 * len(fam["phi_deg"]) and b["repeats"] == 2 and len(b["runs"]) == 2
+    assert b["device"] == "cpu" and "gpu_ms" not in b["median"]
+    for run in b["runs"]:
+        assert run["solve_ms"] >= run["features_ms"] + run["encode_ms"] > 0
+    assert b["per_exc_ms"] == pytest.approx(b["median"]["solve_ms"] / b["n_exc"], abs=1e-3)
+    # the benchmark leaves the caches cold: the next request encodes again
+    r2 = client.post("/api/demo/predict", json={"family": fam["id"], "model": world["run"], "params": {"sweep_deg": 2.0},
+                                                "frequency_hz": FREQS[0], "phi_deg": 0.0, "want_rcs": False})
+    t = dm.unpack(r2.content)[0]["timings"]
+    assert t["encode_cached"] is False and t["features_cached"] is False and t["n_exc"] == 1 and t["solve_ms"] > 0
+    assert client.post("/api/demo/benchmark", json=dict(body, model=None)).status_code == 422
+
+
 def test_predict_without_model_and_errors(client, world):
     fam = _family(client)
     r = client.post("/api/demo/predict", json={"family": fam["id"], "params": {}, "frequency_hz": FREQS[0],

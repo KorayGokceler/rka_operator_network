@@ -540,6 +540,11 @@ class Predictor:
             p = self.plans[fam.id] = DesignPlan(fam, self.dcfg, self.n_anchors)
         return p
 
+    def clear_cache(self) -> None:
+        """Forgets the cached features and the cached encode / query decoding: the next predict starts cold."""
+        self._items.clear()
+        self._h = None
+
     def item(self, fam: Family, vec: np.ndarray, v: np.ndarray) -> tuple[dict[str, Any], bool]:
         key = (fam.id, tuple(np.round(vec, 12)))
         if key in self._items:
@@ -565,6 +570,7 @@ class Predictor:
         timings["features_ms"] = (t1 - t0) * 1e3
         timings["features_cached"] = hit
         K = len(exc)
+        timings["n_exc"] = K
         n = int(it["rwg_tri_plus"].size)
         item = dict(it, design=0, freq_idx=0, freq_hz=float(freq_hz),
                     exc_theta=np.array([e[0] for e in exc], np.float32), exc_phi=np.array([e[1] for e in exc], np.float32),
@@ -591,7 +597,7 @@ class Predictor:
         with torch.no_grad():
             t2 = time.perf_counter()
             if self.abupt:
-                return _gpu_elapsed(ev, timings, self._predict_abupt(m, b, hkey, K, chunk, timings, cancelled, sync, t2))
+                return _finish(ev, timings, t0, self._predict_abupt(m, b, hkey, K, chunk, timings, cancelled, sync, t2))
             query = m.cfg.get("decoder") == "query"
             if self._h is not None and self._h[0] == hkey:
                 h = self._h[1]
@@ -646,7 +652,7 @@ class Predictor:
                 model_mod.rwg_quadrature = orig_quad
             sync()
             timings["head_ms"] = (time.perf_counter() - t3) * 1e3
-        return _gpu_elapsed(ev, timings, {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)})
+        return _finish(ev, timings, t0, {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)})
 
 
     def _predict_abupt(self, m, b, hkey, K, chunk, timings, cancelled, sync, t2) -> dict[str, Any]:
@@ -706,12 +712,15 @@ class Predictor:
         return {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)}
 
 
-def _gpu_elapsed(ev: Optional[tuple], timings: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
-    """Stores the CUDA-event time between the two events of ``ev`` as ``timings["gpu_ms"]`` (no-op on the CPU)."""
+def _finish(ev: Optional[tuple], timings: dict[str, Any], t0: float, out: dict[str, Any]) -> dict[str, Any]:
+    """timings["gpu_ms"]: CUDA-event time between the two events of ``ev`` (absent on the CPU); timings["solve_ms"]:
+    wall time since ``t0`` = feature building (CPU) -> σ of every excitation back on the host, i.e. the model's
+    counterpart of a solver run (mesh in, far field out). No lock wait, |J| rendering data, packing or network."""
     if ev:
         ev[1].record()
         ev[1].synchronize()
         timings["gpu_ms"] = float(ev[0].elapsed_time(ev[1]))
+    timings["solve_ms"] = (time.perf_counter() - t0) * 1e3
     return out
 
 
@@ -1008,6 +1017,37 @@ class DemoService:
                  " ".join(f"{k}={v:.0f}" for k, v in timings.items() if isinstance(v, float)))
         meta["timings"] = {k: (round(x, 2) if isinstance(x, float) else x) for k, x in timings.items()}
         return pack(meta, arrays)
+
+    def benchmark(self, fid: str, run: str, params: dict[str, float], freq_hz: float, repeats: int = 3) -> dict[str, Any]:
+        """Fair timing against the MoM / MLFMA solver: one (geometry, frequency) with every excitation the solver runs
+        (all dataset angles x both polarisations), cold caches each repeat (features, encode and query decoding are
+        rebuilt), after one unmeasured warm-up run (CUDA context, kernel selection, allocator). Measured span =
+        solve_ms: feature building -> σ of all excitations on the host (the solver's mesh in -> far field out)."""
+        import torch
+        fam, vec, v, _ = self.morph(fid, params)
+        m = fam.meta
+        if not (0.25 * m.freqs.min() <= freq_hz <= 4.0 * m.freqs.max()):
+            raise DemoError(f"frekans aile aralığının çok dışında: {freq_hz / 1e9:g} GHz")
+        pis = sorted({self.pol_index(fam, p) for p in m.pols if p in ("theta", "phi")}) or [0, 1]
+        exc = [(float(a), float(b), pi) for pi in pis for a, b in zip(m.theta, m.phi)]
+        pred = self.predictor(run)
+        keys = ("features_ms", "encode_ms", "head_ms", "gpu_ms", "solve_ms")
+        runs: list[dict[str, float]] = []
+        with pred.lock:
+            pred.clear_cache()
+            pred.predict(fam, vec, v, freq_hz, exc, {})          # warm-up, not measured
+            for _ in range(max(1, int(repeats))):
+                pred.clear_cache()
+                t: dict[str, Any] = {}
+                pred.predict(fam, vec, v, freq_hz, exc, t)
+                runs.append({k: round(float(t[k]), 2) for k in keys if k in t})
+            pred.clear_cache()
+        med = {k: round(float(np.median([r[k] for r in runs])), 2) for k in keys if all(k in r for r in runs)}
+        gpu = pred.device.startswith("cuda")
+        name = torch.cuda.get_device_name(torch.device(pred.device)) if gpu else f"CPU ({torch.get_num_threads()} iş parçacığı)"
+        return {"family": fam.id, "model": pred.run, "device": pred.device, "device_name": name,
+                "frequency_hz": float(freq_hz), "n_rwg": int(m.n_rwg), "n_exc": len(exc), "repeats": len(runs),
+                "runs": runs, "median": med, "per_exc_ms": round(med["solve_ms"] / len(exc), 3)}
 
     def reference(self, fam: Family, vec: np.ndarray, freq_hz: float, phi: float, pi: int
                   ) -> tuple[Optional[dict[str, Any]], list[tuple[str, np.ndarray]]]:

@@ -74,6 +74,31 @@ export interface DemoTimings {
   reference_ms?: number;
   /** pure GPU time (CUDA events, input upload to last read-back); absent on the CPU */
   gpu_ms?: number;
+  /** feature building -> σ of every excitation on the host (no lock wait, |J| data, packing, network) */
+  solve_ms?: number;
+  n_exc?: number;
+}
+
+export interface DemoBenchmarkTimes {
+  features_ms?: number;
+  encode_ms?: number;
+  head_ms?: number;
+  gpu_ms?: number;
+  solve_ms?: number;
+}
+
+export interface DemoBenchmark {
+  family: string;
+  model: string;
+  device: string;
+  device_name: string;
+  frequency_hz: number;
+  n_rwg: number;
+  n_exc: number;
+  repeats: number;
+  runs: DemoBenchmarkTimes[];
+  median: DemoBenchmarkTimes;
+  per_exc_ms: number;
 }
 
 export interface DemoRcsCut {
@@ -233,6 +258,14 @@ export const warmupDemo = (family: string, model: string | null) =>
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ family, model }),
+  });
+
+/** Cold, all-excitation timing of one (geometry, frequency): the fair counterpart of one solver run. */
+export const benchmarkDemo = (body: { family: string; model: string; params: Record<string, number>; frequency_hz: number; repeats?: number }) =>
+  requestJson<DemoBenchmark>('/demo/benchmark', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
 
 async function postBinary(path: string, body: unknown, signal?: AbortSignal): Promise<DemoPayload> {
