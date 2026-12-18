@@ -575,10 +575,15 @@ class Predictor:
         b = collate([item])
         if self.abupt:
             b = with_abupt_keys(b, item)
+        gpu = self.device.startswith("cuda")
+        # pure GPU time: CUDA events from the input upload to the last sigma read-back (no CPU feature building,
+        # no lock wait, no response packing / network)
+        ev = (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)) if gpu else None
+        if ev:
+            ev[0].record()
         b = to_device(b, self.device)
         m = self.model
         hkey = (fam.id, tuple(np.round(vec, 12)), float(freq_hz))
-        gpu = self.device.startswith("cuda")
         sync = (lambda: torch.cuda.synchronize()) if gpu else (lambda: None)
         chunk = K if gpu else EXC_CHUNK_CPU
         sigmas = []
@@ -586,7 +591,7 @@ class Predictor:
         with torch.no_grad():
             t2 = time.perf_counter()
             if self.abupt:
-                return self._predict_abupt(m, b, hkey, K, chunk, timings, cancelled, sync, t2)
+                return _gpu_elapsed(ev, timings, self._predict_abupt(m, b, hkey, K, chunk, timings, cancelled, sync, t2))
             query = m.cfg.get("decoder") == "query"
             if self._h is not None and self._h[0] == hkey:
                 h = self._h[1]
@@ -641,7 +646,7 @@ class Predictor:
                 model_mod.rwg_quadrature = orig_quad
             sync()
             timings["head_ms"] = (time.perf_counter() - t3) * 1e3
-        return {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)}
+        return _gpu_elapsed(ev, timings, {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)})
 
 
     def _predict_abupt(self, m, b, hkey, K, chunk, timings, cancelled, sync, t2) -> dict[str, Any]:
@@ -699,6 +704,15 @@ class Predictor:
         sync()
         timings["head_ms"] = (time.perf_counter() - t3) * 1e3
         return {"coef": coef, "sigma": np.concatenate(sigmas, axis=0)}
+
+
+def _gpu_elapsed(ev: Optional[tuple], timings: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
+    """Stores the CUDA-event time between the two events of ``ev`` as ``timings["gpu_ms"]`` (no-op on the CPU)."""
+    if ev:
+        ev[1].record()
+        ev[1].synchronize()
+        timings["gpu_ms"] = float(ev[0].elapsed_time(ev[1]))
+    return out
 
 
 def abupt_item(rwg_feat: np.ndarray, dcfg: dict[str, Any], family_id: str) -> dict[str, np.ndarray]:

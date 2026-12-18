@@ -287,6 +287,11 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
           {T.latency(ms(curData.clientMs))}
         </div>
       ) : null}
+      {curData?.meta.timings.gpu_ms != null && (
+        <div style={{ fontSize: 13, fontWeight: 600 }} data-testid="demo-latency-gpu">
+          {T.gpuLatency(ms(curData.meta.timings.gpu_ms))}
+        </div>
+      )}
       {curData && (
         <div className="small muted">
           {T.server} {ms(curData.meta.timings.total_ms)} ms{curData.meta.timings.encode_cached ? ` · ${T.cached}` : ''}
@@ -294,7 +299,12 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         </div>
       )}
       {morphData && <div className="small muted">{T.morphLatency(ms(morphData.clientMs))}</div>}
-      {rcsData && <div className="small muted">{T.rcsLatency(ms(rcsData.clientMs))}</div>}
+      {rcsData && (
+        <div className="small muted">
+          {T.rcsLatency(ms(rcsData.clientMs))}
+          {rcsData.meta.timings.gpu_ms != null ? ` · ${T.gpuShort} ${ms(rcsData.meta.timings.gpu_ms)} ms` : ''}
+        </div>
+      )}
     </div>
   );
 

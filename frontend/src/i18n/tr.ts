@@ -709,6 +709,8 @@ export const tr = {
     morphLatency: (ms: string) => `Geometri: ${ms} ms`,
     rcsLatency: (ms: string) => `RKA kesiti: ${ms} ms`,
     server: 'sunucu',
+    gpuLatency: (ms: string) => `GPU: ${ms} ms`,
+    gpuShort: 'GPU',
     cached: 'gövde önbellekte',
     rcsTitle: (theta: string) => `Monostatik RKA kesiti (θ = ${theta}°)`,
     rcsModel: 'Model (eş pol.)',

@@ -72,6 +72,8 @@ export interface DemoTimings {
   head_ms?: number;
   currents_ms?: number;
   reference_ms?: number;
+  /** pure GPU time (CUDA events, input upload to last read-back); absent on the CPU */
+  gpu_ms?: number;
 }
 
 export interface DemoRcsCut {
