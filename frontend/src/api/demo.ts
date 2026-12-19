@@ -3,7 +3,8 @@
  *
  * Binary payload of /morph and /predict (little-endian):
  *   "RKAD" | u32 json length | json meta | arrays (4-byte aligned; meta.arrays = [{name, dtype, offset, count}])
- *   vertices f32 (3 Nv), current f16 (Nt, |J| / meta.current.max), ref_vertices f32, ref_current f16.
+ *   vertices f32 (3 Nv), current f16 (Nt, |J| / meta.current.max), ref_vertices f32, ref_current f16,
+ *   diff_current f16 (Nt, |J_model - J_ref| / meta.diff.max; only when meta.diff.available).
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError, parseMeshBin, requestArrayBuffer, requestJson } from './client';
@@ -151,6 +152,21 @@ export interface DemoValExamples {
   examples: DemoValExample[];
 }
 
+/** Model vs. solver current on the reference design: only when the model ran on that design at its stored φ / frequency. */
+export interface DemoDiffMeta {
+  available: boolean;
+  /** why not: no stored current, other geometry, other φ or other frequency */
+  reason: 'no_reference' | 'geometry' | 'phi' | 'frequency' | null;
+  max?: number;
+  min?: number;
+  unit?: string;
+  /** area-weighted surface L2: ||J_model - J_ref|| / ||J_ref|| */
+  rel_l2?: number;
+  /** relative L2 of the RWG coefficients */
+  coef_rel_l2?: number;
+  phi_deg?: number;
+}
+
 export interface DemoMeta {
   family: string;
   params: Record<string, number>;
@@ -164,6 +180,7 @@ export interface DemoMeta {
   current?: DemoCurrentMeta | null;
   rcs?: DemoRcsCut | null;
   reference?: DemoReference | null;
+  diff?: DemoDiffMeta | null;
   timings: DemoTimings;
 }
 
@@ -174,6 +191,8 @@ export interface DemoPayload {
   current?: Float32Array;
   refVertices?: Float32Array;
   refCurrent?: Float32Array;
+  /** |J_model - J_ref| per triangle in A/m (on the reference geometry) */
+  diffCurrent?: Float32Array;
   /** browser round trip (request -> parsed) */
   clientMs: number;
 }
@@ -236,6 +255,7 @@ export function parseDemoPayload(buf: ArrayBuffer, clientMs = 0): DemoPayload {
   if (raw.current instanceof Uint16Array) out.current = decodeF16(raw.current, meta.current?.max ?? 1);
   if (raw.ref_vertices instanceof Float32Array) out.refVertices = raw.ref_vertices;
   if (raw.ref_current instanceof Uint16Array) out.refCurrent = decodeF16(raw.ref_current, meta.reference?.current?.max ?? 1);
+  if (raw.diff_current instanceof Uint16Array) out.diffCurrent = decodeF16(raw.diff_current, meta.diff?.max ?? 1);
   return out;
 }
 

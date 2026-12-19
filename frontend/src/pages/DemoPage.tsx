@@ -112,6 +112,9 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const [compare, setCompare] = useState(false);
   const [view, setView] = useState<'polar' | 'cartesian'>('polar');
   const [layout, setLayout] = useState<'single' | 'three'>('single');
+  // current-difference map |J_model - J_ref| in place of the σ cut (closing it brings the cut back)
+  const [showDiff, setShowDiff] = useState(false);
+  const [diffScale, setDiffScale] = useState<'same' | 'own'>('same');
   const thetaDeg = fam.theta_deg.length === 1 ? fam.theta_deg[0] : 90;
 
   // validation examples of the model's training data ("Doğrulama örneği aç"): fetched on the first click, then
@@ -193,6 +196,18 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const refColors = useMemo(() => colorize(refData?.refCurrent), [refData, scaleMax, db, range, nt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ref = refData?.meta.reference ?? null;
+  const diffOn = showDiff && !!model && compare;
+  const diff = diffOn && curData ? (curData.meta.diff ?? null) : null;
+  const diffValues = diff?.available && curData?.diffCurrent?.length === nt ? curData.diffCurrent : undefined;
+  const diffMax = useMemo(() => {
+    if (diffScale === 'same') return scaleMax;
+    return diffValues && diffValues.length ? percentile(diffValues, 0.98) : null;
+  }, [diffScale, diffValues, scaleMax]);
+  const diffColors = useMemo(() => {
+    if (!diffValues || !diffMax) return null;
+    return colorizeToBytes(normalizeValues(diffValues, db ? 'db' : 'linear', 0, diffMax, range).norm, 'jet');
+  }, [diffValues, diffMax, db, range]);
+  const pct = (x: number | undefined) => (x == null || !Number.isFinite(x) ? '–' : (100 * x).toFixed(1));
   const allModels = [...fam.models, ...fam.other_models];
   const modelInfo = allModels.find((m) => m.path === model) ?? null;
   const busy = morph.isFetching || cur.isFetching || (!!model && warm.isFetching);
@@ -684,35 +699,128 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
           )}
           {compare && ref && !ref.current && <div className="small muted">{T.noTruthCurrent}</div>}
 
-          <Panel
-            title={T.rcsTitle(thetaDeg.toFixed(0))}
-            actions={
-              <div className="row" style={{ gap: 8 }}>
-                {model && rcs.isFetching && (
-                  <span className="small muted row" style={{ gap: 6 }}>
-                    <Spinner /> {T.rcsWaiting}
-                  </span>
+          {diffOn ? (
+            <Panel
+              title={diff?.available && diff.phi_deg != null ? T.diffTitle(diff.phi_deg.toFixed(0)) : T.diffTitleShort}
+              actions={
+                <div className="row" style={{ gap: 8 }}>
+                  {cur.isFetching && <Spinner />}
+                  <Field group label={T.diffScale}>
+                    <Toggle
+                      value={diffScale}
+                      onChange={setDiffScale}
+                      options={[
+                        { value: 'same', label: T.diffScaleSame },
+                        { value: 'own', label: T.diffScaleOwn },
+                      ]}
+                    />
+                  </Field>
+                  <button className="btn sm" data-testid="demo-diff-close" onClick={() => setShowDiff(false)}>
+                    {T.diffClose}
+                  </button>
+                </div>
+              }
+            >
+              <div data-testid="demo-diff">
+                {diff?.available && diffValues && refData?.refVertices && ref?.current && bounds && mesh ? (
+                  <DemoScene
+                    testId="demo-diff-viewer"
+                    snapTitle={T.diffTitle((diff.phi_deg ?? phi).toFixed(0))}
+                    view="iso"
+                    base={mesh}
+                    bounds={bounds}
+                    cameraBounds={camBounds ?? bounds}
+                    vertices={refData.refVertices}
+                    colors={diffColors}
+                    incidence={{ thetaDeg: ref.current.theta_deg, phiDeg: ref.current.phi_deg, pol }}
+                    height={360}
+                    overlay={
+                      <>
+                        <div className="overlay-tl">
+                          <div className="overlay-card small mono" data-testid="demo-diff-stats">
+                            <div style={{ fontWeight: 600 }}>{T.diffRel(pct(diff.rel_l2))}</div>
+                            <div className="muted">{T.diffCoefRel(pct(diff.coef_rel_l2))}</div>
+                            <div className="faint">{ref.design}</div>
+                          </div>
+                        </div>
+                        {diffMax ? (
+                          <div className="overlay-bl">
+                            <Colorbar colormap="jet" lo={db ? -range : 0} hi={db ? 0 : diffMax} title={db ? '|ΔJ| (dB)' : T.diffLegend} height={140} />
+                          </div>
+                        ) : null}
+                      </>
+                    }
+                  />
+                ) : diff && !diff.available ? (
+                  <div className="stack" style={{ gap: 8 }} data-testid="demo-diff-unavailable">
+                    <div className="small muted">{T.diffReason[diff.reason ?? 'no_reference']}</div>
+                    <div className="row wrap" style={{ gap: 6 }}>
+                      {diff.reason === 'geometry' && ref && (
+                        <button className="btn sm" onClick={() => setRaw(clampParams(fam.params, ref.params))}>
+                          {T.goToDesign}
+                        </button>
+                      )}
+                      {diff.reason === 'phi' && ref?.current && (
+                        <button className="btn sm" onClick={() => setPhi(ref.current!.phi_deg)}>
+                          {T.setPhi(ref.current.phi_deg.toFixed(0))}
+                        </button>
+                      )}
+                      {diff.reason === 'frequency' && ref && (
+                        <button className="btn sm" onClick={() => setFreq(ref.frequency_hz)}>
+                          {T.diffSetFreq(formatFrequency(ref.frequency_hz))}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="empty">{T.diffLoading}</div>
                 )}
-                <Toggle value={view} onChange={setView} options={[{ value: 'polar', label: T.polar }, { value: 'cartesian', label: T.cartesian }]} />
               </div>
-            }
-          >
-            {model || ref?.rcs ? (
-              <div ref={chartRef}>
-              <RcsCutChart
-                model={rcsData?.meta.rcs ?? null}
-                truth={ref?.rcs ?? null}
-                truthLabel={ref ? T.rcsTruth(ref.design) : undefined}
-                phiDeg={phi}
-                view={view}
-                height={300}
-              />
-              </div>
-            ) : (
-              <div className="empty">{T.rcsNone}</div>
-            )}
-            {model && errorText(rcs.error) && <div className="alert err">{errorText(rcs.error)}</div>}
-          </Panel>
+            </Panel>
+          ) : (
+            <Panel
+              title={T.rcsTitle(thetaDeg.toFixed(0))}
+              actions={
+                <div className="row" style={{ gap: 8 }}>
+                  {model && rcs.isFetching && (
+                    <span className="small muted row" style={{ gap: 6 }}>
+                      <Spinner /> {T.rcsWaiting}
+                    </span>
+                  )}
+                  <Toggle value={view} onChange={setView} options={[{ value: 'polar', label: T.polar }, { value: 'cartesian', label: T.cartesian }]} />
+                  {model && (
+                    <button
+                      className="btn sm"
+                      data-testid="demo-diff-open"
+                      title={T.diffOpenTitle}
+                      onClick={() => {
+                        setShowDiff(true);
+                        setCompare(true);
+                      }}
+                    >
+                      {T.diffOpen}
+                    </button>
+                  )}
+                </div>
+              }
+            >
+              {model || ref?.rcs ? (
+                <div ref={chartRef}>
+                <RcsCutChart
+                  model={rcsData?.meta.rcs ?? null}
+                  truth={ref?.rcs ?? null}
+                  truthLabel={ref ? T.rcsTruth(ref.design) : undefined}
+                  phiDeg={phi}
+                  view={view}
+                  height={300}
+                />
+                </div>
+              ) : (
+                <div className="empty">{T.rcsNone}</div>
+              )}
+              {model && errorText(rcs.error) && <div className="alert err">{errorText(rcs.error)}</div>}
+            </Panel>
+          )}
         </div>
       </div>
       <div className="small faint">

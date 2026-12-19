@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { setTransport } from '../api/client';
@@ -28,20 +28,33 @@ function family(models: DemoFamily['models']): DemoFamily {
   };
 }
 
-/** "RKAD" payload (backend/app/demo.py pack) with vertices f32 and an optional f16 current. */
-function payload(meta: Record<string, unknown>, withCurrent: boolean): ArrayBuffer {
+/** "RKAD" payload (backend/app/demo.py pack) with vertices f32, an optional f16 current and, with `withRef`,
+ * ref_vertices / ref_current / diff_current (1 triangle each). */
+function payload(meta: Record<string, unknown>, withCurrent: boolean, withRef = false): ArrayBuffer {
   const v = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-  const c = new Uint16Array([0x3c00, 0, 0, 0]); // 1 triangle (+ padding to 4 bytes)
+  const c = new Uint16Array([0x3c00, 0]); // 1 triangle (+ padding to 4 bytes)
   const head = 1024;
-  const arrays = [{ name: 'vertices', dtype: 'f32', count: 9, offset: head }];
-  if (withCurrent) arrays.push({ name: 'current', dtype: 'f16', count: 1, offset: head + 36 });
+  const parts: { name: string; dtype: string; count: number; data: Uint8Array }[] = [
+    { name: 'vertices', dtype: 'f32', count: 9, data: new Uint8Array(v.buffer) },
+  ];
+  if (withCurrent) parts.push({ name: 'current', dtype: 'f16', count: 1, data: new Uint8Array(c.buffer) });
+  if (withRef) {
+    parts.push({ name: 'ref_vertices', dtype: 'f32', count: 9, data: new Uint8Array(v.buffer) });
+    parts.push({ name: 'ref_current', dtype: 'f16', count: 1, data: new Uint8Array(c.buffer) });
+    parts.push({ name: 'diff_current', dtype: 'f16', count: 1, data: new Uint8Array(c.buffer) });
+  }
+  let off = head;
+  const arrays = parts.map((p) => {
+    const a = { name: p.name, dtype: p.dtype, count: p.count, offset: off };
+    off += p.data.length;
+    return a;
+  });
   const js = new TextEncoder().encode(JSON.stringify({ ...meta, arrays }).padEnd(head - 8, ' '));
-  const buf = new Uint8Array(head + 36 + 8);
+  const buf = new Uint8Array(off);
   buf.set([82, 75, 65, 68]);
   new DataView(buf.buffer).setUint32(4, js.length, true);
   buf.set(js, 8);
-  buf.set(new Uint8Array(v.buffer), head);
-  buf.set(new Uint8Array(c.buffer), head + 36);
+  parts.forEach((p, i) => buf.set(p.data, arrays[i].offset));
   return buf.buffer;
 }
 
@@ -63,7 +76,7 @@ const VAL = [
 ];
 let valUrls: string[] = [];
 
-function renderPage(fam: DemoFamily, opts: { predictFails?: boolean } = {}) {
+function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (body: Record<string, unknown>) => Record<string, unknown> } = {}) {
   valUrls = [];
   const bodies: { url: string; body: Record<string, unknown> }[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -89,7 +102,15 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean } = {}) {
       if (opts.predictFails) return new Response(JSON.stringify({ detail: 'model patladı' }), { status: 422 });
       const current = { max: 2, min: 0, unit: 'A/m', theta_deg: 90, phi_deg: body.phi_deg, pol: body.pol };
       const rcs = body.want_rcs ? { phi_deg: [0, 90, 180], co_dbsm: [1, 2, 3], cross_dbsm: [0, 0, 0] } : null;
-      return new Response(payload({ ...meta, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model: { path: 'm', name: 'm', device: 'cpu' } }, true));
+      const model = { path: 'm', name: 'm', device: 'cpu' };
+      if (body.reference === true && opts.diff) {
+        const reference = {
+          design: 'd000003', file: 'a.h5', split: 'val', params: { sweep_deg: 0, span_scale: 0 }, distance: 0, frequency_hz: 2e9, rcs: null,
+          current: { max: 2, min: 0, unit: 'A/m', theta_deg: 90, phi_deg: 90, pol: body.pol },
+        };
+        return new Response(payload({ ...meta, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model, reference, diff: opts.diff(body) }, true, true));
+      }
+      return new Response(payload({ ...meta, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model }, true));
     }
     return new Response('{}', { status: 404 });
   });
@@ -180,6 +201,31 @@ describe('DemoPage', () => {
     fireEvent.click(screen.getByText('Doğrulama örneği aç'));
     expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2');
     expect(valUrls).toHaveLength(1);
+  });
+
+  it('swaps the σ cut for the current-difference map and back (Akım farkı)', async () => {
+    const diff = (b: Record<string, unknown>) =>
+      b.phi_deg === 90
+        ? { available: true, reason: null, max: 0.5, min: 0, unit: 'A/m', rel_l2: 0.123, coef_rel_l2: 0.0871, phi_deg: 90 }
+        : { available: false, reason: 'phi' };
+    renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false }]), { diff });
+    await waitFor(() => expect(screen.getByTestId('demo-viewer').dataset.colored).toBe('1'));
+    expect(screen.getByTestId('rcs-chart-mock')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('demo-diff-open'));
+    expect(screen.getByTestId('demo-compare')).toBeChecked();
+    expect(screen.queryByTestId('rcs-chart-mock')).toBeNull();
+    // φ = 30° but the stored solution is at 90° -> explained, one click moves φ there
+    const why = await screen.findByTestId('demo-diff-unavailable');
+    expect(why).toHaveTextContent('başka bir φ açısında');
+    fireEvent.click(within(why).getByText('φ = 90° yap'));
+    await waitFor(() => expect(screen.getByTestId('demo-diff-viewer').dataset.colored).toBe('1'));
+    expect(screen.getByTestId('demo-diff-stats')).toHaveTextContent('Göreli hata (yüzey L2): %12.3');
+    expect(screen.getByTestId('demo-diff-stats')).toHaveTextContent('RWG katsayı hatası (L2): %8.7');
+    fireEvent.click(screen.getByText('Kendi'));
+    expect(screen.getByTestId('demo-diff-viewer').dataset.colored).toBe('1');
+    fireEvent.click(screen.getByTestId('demo-diff-close'));
+    expect(screen.queryByTestId('demo-diff')).toBeNull();
+    expect(screen.getByTestId('rcs-chart-mock')).toBeInTheDocument();
   });
 
   it('explains when no family is available', async () => {

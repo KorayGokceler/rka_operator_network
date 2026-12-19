@@ -191,6 +191,9 @@ def test_predict_with_model(client, world):
     mag = dm.current_magnitude(coeff[1, slot], vd, world["t"], world["rwg"])
     np.testing.assert_allclose(arr["ref_current"].astype(np.float64) * ref["current"]["max"], mag, rtol=2e-3, atol=1e-3 * mag.max())
 
+    # off the dataset design: no difference map
+    assert meta["diff"] == {"available": False, "reason": "geometry"}
+
     # only the incidence angle changes -> the trunk embedding is reused, and no σ cut / vertices were asked for
     r2 = client.post("/api/demo/predict", json=dict(body, phi_deg=90.0, want_rcs=False, want_vertices=False, reference=False))
     meta2, arr2 = dm.unpack(r2.content)
@@ -200,6 +203,59 @@ def test_predict_with_model(client, world):
     r3 = client.post("/api/demo/predict", json=dict(body, phi_deg=fam["phi_deg"][2], reference=False))
     meta3 = dm.unpack(r3.content)[0]
     assert meta3["rcs"]["at_phi_dbsm"] == pytest.approx(meta3["rcs"]["co_dbsm"][2], abs=0.05)
+
+
+def test_predict_current_difference_on_the_dataset_design(client, world):
+    """On a dataset design, at a stored current's φ and frequency: |J_model - J_ref| per triangle and its errors."""
+    import h5py
+    fam = _family(client)
+    did = "d000001"
+    p, _ = world["coeffs"][did]
+    e = int(next(x for x in world["cidx"] if x % 2 == 1))            # a stored φ-polarisation current
+    phi = (e // 2) * PHI_STEP
+    body = {"family": fam["id"], "model": world["run"], "params": dict(zip([q["name"] for q in fam["params"]], map(float, p))),
+            "frequency_hz": FREQS[1], "phi_deg": phi, "pol": "phi", "want_rcs": False, "reference": True}
+    r = client.post("/api/demo/predict", json=body)
+    assert r.status_code == 200, r.text
+    meta, arr = dm.unpack(r.content)
+    ref, diff = meta["reference"], meta["diff"]
+    assert ref["design"] == did and ref["current"]["phi_deg"] == phi
+    assert diff["available"] is True and diff["reason"] is None and diff["phi_deg"] == phi and diff["max"] > 0
+    nt = world["t"].shape[0]
+    d = arr["diff_current"].astype(np.float64) * diff["max"]
+    jp = arr["current"].astype(np.float64) * meta["current"]["max"]
+    jr = arr["ref_current"].astype(np.float64) * ref["current"]["max"]
+    assert d.size == nt
+    # |ΔJ| >= ||J_model| - |J_ref|| per triangle (up to the f16 transport)
+    tol = 2e-3 * max(d.max(), jp.max(), jr.max())
+    assert np.all(d + tol >= np.abs(jp - jr))
+    # the surface relative error is the area-weighted L2 ratio of these maps (on the design's own mesh)
+    with h5py.File(world["root"] / "shards" / "tiny.h5") as f:
+        vd = f["designs"][did]["vertices"][()]
+    tv = vd[world["t"]]
+    area = 0.5 * np.linalg.norm(np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0]), axis=1)
+    assert diff["rel_l2"] == pytest.approx(np.sqrt((area * d**2).sum() / (area * jr**2).sum()), rel=1e-2)
+    assert np.isfinite(diff["coef_rel_l2"]) and diff["coef_rel_l2"] > 0
+    # another frequency than the stored solution's -> no map, and the reason
+    r2 = client.post("/api/demo/predict", json=dict(body, frequency_hz=FREQS[1] * 1.01))
+    meta2, arr2 = dm.unpack(r2.content)
+    assert meta2["diff"] == {"available": False, "reason": "frequency"} and "diff_current" not in arr2
+    # without a model: no difference at all
+    r3 = client.post("/api/demo/predict", json=dict(body, model=None))
+    assert dm.unpack(r3.content)[0]["diff"] is None
+
+
+def test_current_difference_identity_and_scale():
+    from rka_py.datagen.standin import standin_aircraft
+    from rka_surrogate.rwg import build_rwg_topology
+    v, t = standin_aircraft(0.03)
+    rwg = build_rwg_topology(t)
+    c = np.random.default_rng(1).normal(size=rwg["tri_plus"].size) * (1 + 1j)
+    mag, rel, crel = dm.current_difference(c, v, c, v, t, rwg)
+    assert np.allclose(mag, 0) and rel == 0 and crel == 0
+    mag, rel, crel = dm.current_difference(1.1 * c, v, c, v, t, rwg)
+    assert rel == pytest.approx(0.1) and crel == pytest.approx(0.1)
+    np.testing.assert_allclose(mag, 0.1 * dm.current_magnitude(c, v, t, rwg), rtol=1e-9, atol=1e-12)
 
 
 def test_benchmark_cold_all_excitations(client, world):

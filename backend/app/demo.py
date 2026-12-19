@@ -125,6 +125,24 @@ def current_magnitude(coef: np.ndarray, v: np.ndarray, t: np.ndarray, rwg: dict[
     return np.sqrt((np.abs(J) ** 2).sum(1))
 
 
+def current_difference(coef: np.ndarray, v: np.ndarray, ref_coef: np.ndarray, ref_v: np.ndarray, t: np.ndarray,
+                       rwg: dict[str, np.ndarray]) -> tuple[np.ndarray, float, float]:
+    """Model vs solver current of one excitation, each on its own vertices (same topology): |J_model - J_ref| per
+    triangle (A/m), the surface relative L2 error sqrt(∫|ΔJ|² / ∫|J_ref|²) (area weighted, on the reference mesh) and
+    the relative L2 error of the RWG coefficient vectors (the training metric coef_rel)."""
+    cp, cr = np.asarray(coef, np.complex128), np.asarray(ref_coef, np.complex128)
+    d = triangle_currents(cp, np.asarray(v, np.float64), t, rwg) - triangle_currents(cr, np.asarray(ref_v, np.float64), t, rwg)
+    jr = triangle_currents(cr, np.asarray(ref_v, np.float64), t, rwg)
+    dm2, jr2 = (np.abs(d) ** 2).sum(1), (np.abs(jr) ** 2).sum(1)
+    rv = np.asarray(ref_v, np.float64)[t]
+    area = 0.5 * np.linalg.norm(np.cross(rv[:, 1] - rv[:, 0], rv[:, 2] - rv[:, 0]), axis=1)
+    den = float((area * jr2).sum())
+    rel = float(np.sqrt((area * dm2).sum() / den)) if den > 0 else float("nan")
+    cn = float(np.linalg.norm(cr))
+    crel = float(np.linalg.norm(cp - cr) / cn) if cn > 0 else float("nan")
+    return np.sqrt(dm2), rel, crel
+
+
 def compact_current(mag: np.ndarray) -> tuple[np.ndarray, float, float]:
     """|J| per triangle -> (float16 of |J| / max, max, min)."""
     mag = np.nan_to_num(np.asarray(mag, np.float64), nan=0.0, posinf=0.0, neginf=0.0)
@@ -981,7 +999,7 @@ class DemoService:
         meta: dict[str, Any] = {"family": fam.id, "params": {n: float(x) for n, x in zip(m.param_names, vec)},
                                 "frequency_hz": float(freq_hz), "theta_deg": theta, "phi_deg": phi, "pol": pol,
                                 "n_vertices": int(v.shape[0]), "n_triangles": int(fam.tri.shape[0]),
-                                "model": None, "current": None, "rcs": None, "reference": None}
+                                "model": None, "current": None, "rcs": None, "reference": None, "diff": None}
         arrays: list[tuple[str, np.ndarray]] = []
         if want_vertices:
             arrays.append(("vertices", v.astype(np.float32).ravel()))
@@ -1009,9 +1027,12 @@ class DemoService:
                                "at_phi_dbsm": finite_list(dbsm(out["sigma"][0:1, pi]))[0]}
         if reference:
             t0 = time.perf_counter()
-            meta["reference"], ref_arrays = self.reference(fam, vec, freq_hz, phi, pi)
+            meta["reference"], ref_arrays, ref_sol = self._reference(fam, vec, freq_hz, phi, pi)
             arrays += ref_arrays
             timings["reference_ms"] = (time.perf_counter() - t0) * 1e3
+            if run:
+                meta["diff"], diff_arrays = self._difference(fam, meta["reference"], ref_sol, out["coef"], v, freq_hz, phi)
+                arrays += diff_arrays
         timings["total_ms"] = (time.perf_counter() - t_all) * 1e3
         log.debug("demo predict %s rcs=%s: %s", fam.name, want_rcs,
                  " ".join(f"{k}={v:.0f}" for k, v in timings.items() if isinstance(v, float)))
@@ -1049,13 +1070,45 @@ class DemoService:
                 "frequency_hz": float(freq_hz), "n_rwg": int(m.n_rwg), "n_exc": len(exc), "repeats": len(runs),
                 "runs": runs, "median": med, "per_exc_ms": round(med["solve_ms"] / len(exc), 3)}
 
+    # the difference map needs the model on the dataset design itself, at the reference current's angle and frequency
+    DIFF_MAX_DISTANCE = 1e-4
+    DIFF_PHI_TOL_DEG = 0.5
+    DIFF_FREQ_RTOL = 1e-6
+
+    def _difference(self, fam: Family, ref: Optional[dict[str, Any]], ref_sol: Optional[tuple[np.ndarray, np.ndarray]],
+                    coef: np.ndarray, v: np.ndarray, freq_hz: float, phi: float
+                    ) -> tuple[dict[str, Any], list[tuple[str, np.ndarray]]]:
+        """|J_model - J_ref| per triangle when the model ran on the reference design at its current's φ and frequency;
+        otherwise ``available`` False and the ``reason`` (no_reference | geometry | phi | frequency)."""
+        def no(reason: str) -> tuple[dict[str, Any], list[tuple[str, np.ndarray]]]:
+            return {"available": False, "reason": reason}, []
+        if ref is None or ref.get("current") is None or ref_sol is None:
+            return no("no_reference")
+        if ref["distance"] > self.DIFF_MAX_DISTANCE:
+            return no("geometry")
+        if abs(float(ref["current"]["phi_deg"]) - float(phi)) > self.DIFF_PHI_TOL_DEG:
+            return no("phi")
+        if abs(float(ref["frequency_hz"]) - float(freq_hz)) > self.DIFF_FREQ_RTOL * float(freq_hz):
+            return no("frequency")
+        mag, rel, crel = current_difference(coef, v, ref_sol[0], ref_sol[1], fam.tri, fam.rwg)
+        q, mx, mn = compact_current(mag)
+        return {"available": True, "reason": None, "max": mx, "min": mn, "unit": "A/m", "rel_l2": rel,
+                "coef_rel_l2": crel, "phi_deg": float(ref["current"]["phi_deg"])}, [("diff_current", q)]
+
     def reference(self, fam: Family, vec: np.ndarray, freq_hz: float, phi: float, pi: int
                   ) -> tuple[Optional[dict[str, Any]], list[tuple[str, np.ndarray]]]:
         """True solution of the dataset design closest to ``vec``: σ cut and, if stored for the nearest φ of the same
         polarisation, |J| on that design's own vertices."""
+        info, arrays, _ = self._reference(fam, vec, freq_hz, phi, pi)
+        return info, arrays
+
+    def _reference(self, fam: Family, vec: np.ndarray, freq_hz: float, phi: float, pi: int
+                   ) -> tuple[Optional[dict[str, Any]], list[tuple[str, np.ndarray]], Optional[tuple[np.ndarray, np.ndarray]]]:
+        """``reference`` plus the stored solution itself: (coefficients, design vertices) of the reference current."""
         d = fam.nearest(vec)
         if d is None:
-            return None, []
+            return None, [], None
+        sol: Optional[tuple[np.ndarray, np.ndarray]] = None
         m = fam.meta
         npol = len(m.pols)
         arrays: list[tuple[str, np.ndarray]] = []
@@ -1090,7 +1143,8 @@ class DemoService:
                         arrays += [("ref_vertices", vd.astype(np.float32).ravel()), ("ref_current", q)]
                         info["current"] = {"max": mx, "min": mn, "unit": "A/m", "phi_deg": float(m.phi[e // npol]),
                                            "theta_deg": float(m.theta[e // npol]), "pol": m.pols[pi]}
-        return info, arrays
+                        sol = (coef, vd)
+        return info, arrays, sol
 
 
 _SERVICES: dict[tuple, DemoService] = {}
