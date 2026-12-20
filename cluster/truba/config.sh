@@ -20,7 +20,7 @@ EXTRA_BIND=${EXTRA_BIND:-}             # more comma-separated host paths to moun
 BACKUP_DIR=${BACKUP_DIR:-$HOME/rka_surrogate_backup}   # collect.sh target (home: 2 TB quota, no purge)
 
 # ── which dataset ───────────────────────────────────────────────────────────
-PROFILE=${PROFILE:-large}              # pilot (18k MoM, method development) | large (9 freq, MLFMA) - datagen/profiles.py
+PROFILE=${PROFILE:-large}              # pilot (18k MoM) | large / large2 (9 freq, MLFMA) | ship1 (frigate, N~133k) - datagen/profiles.py
 MANIFEST_SRC=${MANIFEST_SRC:-$REPO_DIR/cluster/truba/manifests/${PROFILE}_v1.json}   # committed manifest (plan output)
 TEST_PILOT=${TEST_PILOT:-0}            # 1: "pilot of the large profile": 3 designs x 1 frequency x all excitations
 if [ -z "${TAG:-}" ]; then             # one TAG = one consistent dataset; change it when the manifest / profile changes
@@ -41,6 +41,7 @@ fi
 # GEN_PARTITIONS=) gives the old single-partition array job.
 case "$PROFILE" in
   pilot) _P=barbun; _C=20; _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
+  ship1) _P=barbun; _C=20; _MEM=48G; _T=1-00:00:00; _DPT=2 ;;   # generic frigate, MLFMA N~133k: 2 designs / task
   *)     _P=barbun; _C=20; _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
 esac
 detect_core_limit() {   # prints the concurrent-core limit SLURM reports for $USER (empty: none found)

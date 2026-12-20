@@ -11,6 +11,12 @@ without the code that made it.  Built-in profiles
             mesher of this CAD model - use ``--mesh-edge-mm 1.25`` for N ~ 155k), MLFMA + GMRES(50) tol 1e-3,
             SAI preconditioner; phi 0-180 step 1 deg x 2 polarizations = 362 excitations per frequency
             (each its own GMRES solve).  The regime the surrogate is meant to replace (MLFMA).
+``ship1``   procedural generic frigate (L = 100 m, full scale, free space, waterline closed), 9 frequencies
+            56-84 MHz step 3.5 (VHF; L / lambda = 18.7-28), ONE mesh at lambda/10 of 84 MHz (edge 0.357 m, no
+            edge above lambda/9 so the widest designs stay below lambda/6; N ~ 133k), MLFMA as ``large``;
+            theta 85 deg (5 deg above the horizon), phi 0-180 step 1 deg x 2 polarizations = 362 excitations
+            per frequency; currents of every 20th excitation stored, rotated per design (all angles covered
+            over the dataset), train / val frequencies jittered.
 """
 
 from __future__ import annotations
@@ -162,6 +168,19 @@ PROFILES: dict[str, Profile] = {
         description="PRIME scale model 10-15 GHz (9 freq), N~66k (2 mm mesh), MLFMA + GMRES(50) + SAI, 362 exc/freq",
     ),
 }
+PROFILES["ship1"] = Profile(
+    name="ship1", family="ship-frigate5", base_geometry="generic-frigate-v1", scale=1.0,
+    frequencies_hz=[(56.0 + 3.5 * i) * 1e6 for i in range(9)],
+    mesh_edge_m=0.357, max_edge_lambda=1 / 9, method="mlfma",
+    solver={"type": "gmres", "restart": 50, "tol": 1e-3, "max_iter": 400, "preconditioner": "auto"},
+    mlfma={"digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single"},
+    theta_deg=85.0, phi_step=1.0, coeff_every=20, coeff_rotate=True, freq_jitter=1.0,
+    threads=20, cpus=20, mem_gb=48, time_limit="1-00:00:00", designs_per_task=2,
+    solve_timeout_s=20 * 3600, design_timeout_s=23 * 3600,
+    description="generic frigate 56-84 MHz (9 freq), N~133k, theta 85, MLFMA + GMRES(50), 362 exc/freq, "
+                "every 20th current stored (rotated)",
+)
+
 # large2: the large solver setup, but the RWG coefficients of EVERY excitation are stored (9 x 362 x N per design,
 # ~1.7 GB; smaller training files are cut from it with `datagen subset`) and train / val designs are solved at their
 # own jittered frequencies (test / ood keep the 9-point grid).  Same solver cost per design as large.

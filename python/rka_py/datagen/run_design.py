@@ -23,7 +23,7 @@ import numpy as np
 
 from ..geometry import write_obj
 from ..geometry.meshcheck import check_design
-from ..geometry.morph import AircraftMorph, param_dict, param_vector
+from ..geometry.families import make_morph
 from ..io.results import ResultFile
 from .profiles import C0, Profile
 from .shard import DesignRecord
@@ -113,7 +113,7 @@ class DesignRunner:
     def __init__(self, profile: Profile, base_vertices: np.ndarray, triangles: np.ndarray, work_dir: str | Path,
                  *, solver: str | None = None, threads: int | None = None, keep_work: bool = False,
                  log: Callable[[str], Any] = print, validate_geometry: bool = True,
-                 morph: AircraftMorph | None = None, extra_solver_args: list[str] | None = None):
+                 morph: Any = None, extra_solver_args: list[str] | None = None):
         self.profile = profile
         self.v0 = np.asarray(base_vertices, dtype=np.float64)
         self.tri = np.asarray(triangles, dtype=np.int32)
@@ -123,7 +123,7 @@ class DesignRunner:
         self.keep_work = keep_work
         self.log = log
         self.validate_geometry = validate_geometry
-        self.morph = morph or AircraftMorph(self.v0, self.tri)
+        self.morph = morph or make_morph(profile.base_geometry, self.v0, self.tri)
         self.extra_args = extra_solver_args or []
         self._base_report: Optional[dict[str, Any]] = None
         self._last_run_s: Optional[float] = None
@@ -291,7 +291,7 @@ class DesignRunner:
         if base is not None and int(p.coeff_offset) != int(base.coeff_offset):
             own["coeff_offset"] = int(p.coeff_offset)
         t_begin = time.monotonic()
-        pv = param_vector(params)
+        pv = self.morph.param_vector(params)
         ddir = self.work / design_id
         ddir.mkdir(parents=True, exist_ok=True)
         design_deadline = t_begin + p.design_timeout_s

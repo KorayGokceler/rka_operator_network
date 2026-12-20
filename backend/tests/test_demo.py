@@ -334,3 +334,53 @@ def test_model_match_dataset_json_survives_missing_shards(tmp_path):
     (tmp_path / "dataset.json").write_text(json.dumps({"family_keys": ["abc123def456"]}))
     assert dm.model_match(cfg, fam, {}, str(tmp_path)) == "family"
     assert dm.model_match(cfg, fam, {}) is None
+
+
+def test_ship_family_is_listed_and_morphs(tmp_path):
+    """A generic-frigate shard (ship parameters) is a demo family: specs, recovered base mesh, morph of a design."""
+    from rka_py.datagen.profiles import get_profile
+    from rka_py.datagen.shard import DesignRecord, ShardWriter
+    from rka_py.geometry.ship import SHIP_PARAM_NAMES, SHIP_PARAMS, ShipMorph, generic_ship
+    from rka_surrogate.rwg import build_rwg_topology
+
+    v0, t = generic_ship(8.0)
+    rwg = build_rwg_topology(t)
+    morph = ShipMorph(v0, t)
+    prof = get_profile("ship1", name="tinyship", frequencies_hz=[3e6], phi_step=90.0, mesh_edge_m=8.0, threads=1,
+                       coeff_every=2, coeff_rotate=False, freq_jitter=0.0, retries=0)
+    n, nf, na, npol = rwg["tri_plus"].size, prof.n_freq, prof.n_phi, prof.n_pol
+    rng = np.random.default_rng(1)
+    lo, hi = np.array([p.lo for p in SHIP_PARAMS]), np.array([p.hi for p in SHIP_PARAMS])
+    cidx = prof.coeff_excitations()
+    shard = tmp_path / "shards" / "ship.h5"
+    designs = {}
+    with ShardWriter(shard, prof) as w:
+        for i in range(4):
+            p = rng.uniform(lo, hi) * (0.5 if i else 0.2)
+            coeff = rng.normal(size=(nf, cidx.size, n)) + 1j * rng.normal(size=(nf, cidx.size, n))
+            shape = (nf, na, npol, 2)
+            m = np.ones((nf, na * npol), np.uint8)
+            vd = morph.deform(p)
+            designs[f"d{i:06d}"] = (p, vd)
+            w.write_design(DesignRecord(
+                f"d{i:06d}", p, "train", "ok", n_unknowns=n, solver_method="mom", mesh_quality={"valid": True},
+                vertices=vd, triangles=t, rwg=rwg, sigma=rng.uniform(1e-1, 1e2, shape).astype(np.float32),
+                ff_re=rng.normal(size=shape).astype(np.float32), ff_im=rng.normal(size=shape).astype(np.float32),
+                mask=m, t_exc=np.full(m.shape, 0.01, np.float32), setup_seconds=np.full(nf, 1.0, np.float32),
+                solve_seconds=np.full(nf, 2.0), max_rel_residual=np.full(nf, 1e-4),
+                n_iterations=np.full(m.shape, 1, np.int32), coeff_exc_index=cidx,
+                coeff_loader=lambda fi, e, c=coeff: c[fi, int(np.where(cidx == e)[0][0])]))
+    s = make_settings(tmp_path / "app", dataset_dirs=[tmp_path / "shards"], model_dirs=[tmp_path / "models"])
+    dm._SERVICES.clear()
+    with TestClient(create_app(s)) as c:
+        fam = _family(c)
+        assert [p["name"] for p in fam["params"]] == [p.name for p in SHIP_PARAMS]
+        assert fam["params"][0]["unit"] == "deg" and fam["theta_deg"] == [85.0]
+        v, tt = _mesh(c, fam)
+        np.testing.assert_array_equal(tt, t)
+        np.testing.assert_allclose(v, v0, atol=1e-4)                     # base recovered from the designs
+        did, (p, vd) = next(iter(designs.items()))
+        r = c.post("/api/demo/morph", json={"family": fam["id"], "params": dict(zip(SHIP_PARAM_NAMES, p.tolist()))})
+        assert r.status_code == 200, r.text
+        np.testing.assert_allclose(dm.unpack(r.content)[1]["vertices"].reshape(-1, 3), vd, atol=1e-4)
+

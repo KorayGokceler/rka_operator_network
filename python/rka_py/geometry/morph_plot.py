@@ -66,11 +66,12 @@ def render_extremes(out_dir: str | Path, morph, params_list=None, dpi: int = 72)
     """Region map + the baseline + every parameter at lo / hi (12 PNGs for 5 parameters)."""
     from .morph import REGION_NAMES
 
+    names = getattr(morph, "region_names", REGION_NAMES)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     files = []
     f = out / "regions.png"
-    render_regions(f, morph.v0, morph.triangles, morph.labels(), REGION_NAMES, "automatic region segmentation", dpi)
+    render_regions(f, morph.v0, morph.triangles, morph.labels(), names, "automatic region segmentation", dpi)
     files.append(f)
     for name, par in (params_list or morph.extreme_designs()):
         f = out / f"{name}.png"

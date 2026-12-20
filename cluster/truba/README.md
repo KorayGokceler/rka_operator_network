@@ -12,10 +12,29 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
-| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`) |
+| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`, `ship1_v1.json`) |
 | `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
 | `submit_dataset.sh`, `dataset.sbatch` | one dataset file for the UI: `pack` (every design, every label) / `subset` (a smaller file cut from it), see below |
 | `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
+
+## Ship family: `ship1` (generic frigate, N ~ 133k)
+
+`ship1` is a procedural generic frigate (`rka_py/geometry/ship.py`: L = 100 m full scale, hull closed on the
+waterline, deckhouse with inclined walls, pyramidal mast, funnel, gun-house) in free space, with 5 morph parameters
+(side flare, deckhouse wall tilt, beam, freeboard, mast height). 9 frequencies 56-84 MHz (L / lambda 19-28), one mesh
+at lambda/10 of 84 MHz: **N = 133,428 RWG**, 88,952 triangles. theta = 85 deg (5 deg above the horizon), phi 0-180 x 2
+polarizations = 362 excitations per frequency; the currents of every 20th excitation are stored, rotated per design
+(the dataset covers every angle), train / val frequencies jittered. 150 designs (120 train, 12 val, 12 test, 6 ood).
+The base mesh is generated (no CAD download, ~5 s). Measure the cost first with the pilot (3 designs x 70 MHz x all
+362 excitations):
+
+```bash
+PROFILE=ship1 bash cluster/truba/submit_datagen.sh prepare
+PROFILE=ship1 TEST_PILOT=1 bash cluster/truba/submit_datagen.sh run
+PROFILE=ship1 TEST_PILOT=1 bash cluster/truba/status.sh
+```
+
+then the full run: `PROFILE=ship1 bash cluster/truba/submit_datagen.sh run`.
 
 ## Second round: `large2` (every current stored, jittered frequencies)
 

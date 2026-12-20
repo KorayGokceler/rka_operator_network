@@ -248,6 +248,14 @@ class AircraftMorph:
     >>> v = m.deform({"sweep_deg": 5, "span_scale": 0.1})   # new vertex array, same triangles
     """
 
+    params = PARAMS
+    param_names = PARAM_NAMES
+    region_names = REGION_NAMES
+
+    @staticmethod
+    def param_vector(params: dict[str, float] | np.ndarray | None) -> np.ndarray:
+        return param_vector(params)
+
     def __init__(self, vertices: np.ndarray, triangles: np.ndarray, landmarks: Landmarks | None = None):
         self.v0 = np.asarray(vertices, dtype=np.float64).reshape(-1, 3).copy()
         self.triangles = np.asarray(triangles).reshape(-1, 3).copy()

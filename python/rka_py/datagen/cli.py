@@ -14,7 +14,8 @@ import numpy as np
 
 from .profiles import PROFILES, Profile, get_profile
 
-PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0)}   # large2_v1.json: see cluster/truba/manifests/make_large2.py
+PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0),
+                 "ship1": (120, 12, 12, 6)}   # large2_v1.json: see cluster/truba/manifests/make_large2.py
 
 
 def _log(msg: str) -> None:
@@ -49,8 +50,8 @@ def cmd_base(args: argparse.Namespace) -> int:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
+    from ..geometry.families import make_morph
     from ..geometry.meshcheck import check_design
-    from ..geometry.morph import AircraftMorph
     from .sampling import plan_designs, write_manifest
 
     p = _profile(args)
@@ -62,7 +63,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     validate = None
     if not args.no_validate:
         bm = _base(args, p)
-        morph = AircraftMorph(bm.vertices, bm.triangles)
+        morph = make_morph(p.base_geometry, bm.vertices, bm.triangles)
         base_rep = check_design(bm.vertices, bm.triangles, lambda_min_m=p.lambda_min_m)
 
         def validate(params: dict[str, float]) -> bool:
@@ -184,12 +185,12 @@ def cmd_pack(args: argparse.Namespace) -> int:
 
 
 def cmd_render(args: argparse.Namespace) -> int:
-    from ..geometry.morph import AircraftMorph
+    from ..geometry.families import make_morph
     from ..geometry.morph_plot import render_extremes
 
     p = _profile(args)
     bm = _base(args, p)
-    files = render_extremes(args.out_dir, AircraftMorph(bm.vertices, bm.triangles))
+    files = render_extremes(args.out_dir, make_morph(p.base_geometry, bm.vertices, bm.triangles))
     print("\n".join(str(f) for f in files))
     return 0
 
@@ -206,9 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(sp: argparse.ArgumentParser) -> None:
-        sp.add_argument("--profile", default="pilot", help="pilot | large | path to a profile JSON")
+        sp.add_argument("--profile", default="pilot", help="pilot | large | large2 | ship1 | path to a profile JSON")
         sp.add_argument("--cache-dir", default=None, help="base-mesh / IGES cache (default $RKA_DATAGEN_CACHE or ./datagen_cache)")
-        sp.add_argument("--cad", default=None, help="path of Closed-Duct_PRIME_model_s7.igs (default: download)")
+        sp.add_argument("--cad", default=None, help="path of Closed-Duct_PRIME_model_s7.igs (default: download; not used by ship1)")
         sp.add_argument("--base-mesh", default=None, help="a ready base-mesh .npz (skips the CAD pipeline)")
         sp.add_argument("--mesh-edge-mm", type=float, default=None, help="override the profile's mesh edge (mm)")
 

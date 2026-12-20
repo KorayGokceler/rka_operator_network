@@ -1,4 +1,5 @@
-"""The fixed base mesh of a family: Austin PRIME (closed duct) -> healed, meshed, hole-closed, edge-limited.
+"""The fixed base mesh of a family: Austin PRIME (closed duct) -> healed, meshed, hole-closed, edge-limited;
+or the procedural generic frigate (:mod:`rka_py.geometry.ship`, profile ``base_geometry`` generic-frigate-*).
 
 The IGES model is NOT stored in the repository (UT Austin CEM group, redistribution requires the copyright
 notice): :func:`ensure_cad` downloads ``Closed-Duct_PRIME_s7 .igs Model.zip`` from the AustinCEMBenchmarks
@@ -65,6 +66,9 @@ class BaseMesh:
 
 
 def _key(profile: Profile) -> str:
+    from ..geometry.families import kind_of
+    if kind_of(profile.base_geometry) == "ship":
+        return f"{profile.base_geometry}_s{profile.scale:g}_e{profile.mesh_edge_m * 1e3:g}mm_l{1 / profile.max_edge_lambda:g}"
     return f"prime_s{profile.scale:g}_e{profile.mesh_edge_m * 1e3:g}mm_l{1 / profile.max_edge_lambda:g}"
 
 
@@ -78,12 +82,15 @@ def build_base_mesh(profile: Profile, cache_dir: str | Path | None = None, cad_p
                     force: bool = False, log: Callable[[str], Any] = print) -> BaseMesh:
     """Base mesh of ``profile`` (cached as ``<cache>/<key>.npz``; the healed BREP is cached too)."""
     from ..geometry import import_cad, remesh_cad, repair_mesh
+    from ..geometry.families import kind_of
 
     cache = Path(cache_dir) if cache_dir else default_cache_dir()
     cache.mkdir(parents=True, exist_ok=True)
     out = cache / (_key(profile) + ".npz")
     if out.is_file() and not force:
         return load_base_mesh(out)
+    if kind_of(profile.base_geometry) == "ship":
+        return _build_ship(profile, out, log)
     brep = cache / f"prime_s{profile.scale:g}_healed.brep"
     if brep.is_file() and brep.with_suffix(".json").is_file():
         log(f"remeshing healed BREP {brep.name} at {profile.mesh_edge_m * 1e3:g} mm")
@@ -109,5 +116,26 @@ def build_base_mesh(profile: Profile, cache_dir: str | Path | None = None, cad_p
             "n_vertices": st["n_vertices"], "max_edge_m": st["max_edge_m"], "bbox_min": st["bbox_min"],
             "bbox_max": st["bbox_max"], "holes_filled_extra": holes, "edge_splits": n_split,
             "cad_report_warnings": rep.get("warnings", []), "source": "Austin CEM PRIME closed duct (UT Austin)"}
+    np.savez(out, v=v, t=t.astype(np.int32), info=json.dumps(info))
+    return BaseMesh(v, t.astype(np.int32), info)
+
+
+def _build_ship(profile: Profile, out: Path, log: Callable[[str], Any]) -> BaseMesh:
+    """Generic frigate (procedural, Gmsh/OCC) at the profile's edge length, edge-limited at the top frequency."""
+    from ..geometry.ship import ShipSpec, generic_ship
+
+    spec = ShipSpec(scale=profile.scale)
+    log(f"meshing the generic frigate (L = {spec.L:g} m) at {profile.mesh_edge_m * 1e3:g} mm")
+    v, t = generic_ship(profile.mesh_edge_m, spec)
+    st = mesh_stats(v, t)
+    if not st["closed"]:
+        raise RuntimeError(f"ship base mesh is not closed ({st['n_boundary_edges']} boundary edges)")
+    lam = 299792458.0 / max(profile.frequencies_hz)
+    v, t, n_split = refine_long_edges(v, t, 0.98 * profile.max_edge_lambda * lam)
+    st = mesh_stats(v, t)
+    info = {"key": _key(profile), "n_unknowns": st["n_edges"], "n_triangles": st["n_triangles"],
+            "n_vertices": st["n_vertices"], "max_edge_m": st["max_edge_m"], "bbox_min": st["bbox_min"],
+            "bbox_max": st["bbox_max"], "holes_filled_extra": 0, "edge_splits": n_split, "cad_report_warnings": [],
+            "source": f"procedural generic frigate ({profile.base_geometry})", "ship_spec": spec.to_dict()}
     np.savez(out, v=v, t=t.astype(np.int32), info=json.dumps(info))
     return BaseMesh(v, t.astype(np.int32), info)

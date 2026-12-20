@@ -21,7 +21,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy.stats import qmc
 
-from ..geometry.morph import PARAMS, PARAM_NAMES
+from ..geometry.families import params_of
 from .profiles import Profile
 
 MANIFEST_FORMAT = "rka-datagen-manifest"
@@ -67,6 +67,8 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
     to the first n (the rest follow the train policy).  ``validate(params) -> bool`` (optional) rejects invalid
     geometries; rejected points are listed in ``rejected`` and skipped (the Sobol sequence continues).
     """
+    PARAMS = params_of(profile.base_geometry)
+    PARAM_NAMES = tuple(p.name for p in PARAMS)
     lo = np.array([p.lo for p in PARAMS])
     hi = np.array([p.hi for p in PARAMS])
     P = lo.size

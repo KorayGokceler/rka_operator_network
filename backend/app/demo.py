@@ -1,7 +1,8 @@
 """Live design demo: morph the aircraft family of a dataset shard and predict its surface current with a surrogate.
 
 A *family* is the set of shard files (format ``rka-surrogate``) that share the family attribute, the profile and the
-fixed topology (triangles + RWG numbering). Every design of a family is ``AircraftMorph(v0, tri).deform(params)`` of
+fixed topology (triangles + RWG numbering). Every design of a family is ``AircraftMorph(v0, tri).deform(params)``
+(``ShipMorph`` for the generic frigate family, chosen by the shard's parameter names) of
 one base mesh ``v0``. The shards store the topology and the morphed vertices of each design but not ``v0``, so the
 base mesh is recovered once from the design closest to the baseline by inverting the morph (fixed point iteration
 ``v0 <- v_d - u(v0; p_d)``; the landmarks are found from ``v0`` itself), checked against other designs and cached in
@@ -211,7 +212,8 @@ class Family:
 
     def specs(self) -> list[dict[str, Any]]:
         from rka_py.geometry.morph import PARAMS
-        by = {p.name: p for p in PARAMS}
+        from rka_py.geometry.ship import SHIP_PARAMS
+        by = {p.name: p for p in (*PARAMS, *SHIP_PARAMS)}
         out = []
         for i, n in enumerate(self.meta.param_names):
             p = by.get(n)
@@ -244,8 +246,8 @@ def family_key(m: ShardMeta) -> str:
 
 
 def morphable(m: ShardMeta) -> bool:
-    from rka_py.geometry.morph import PARAM_NAMES
-    return list(m.param_names) == list(PARAM_NAMES)
+    from rka_py.geometry.families import kind_of_params
+    return kind_of_params(m.param_names) is not None
 
 
 def _base_cache_path(cache_dir: Optional[Path], fam: Family) -> Optional[Path]:
@@ -260,13 +262,16 @@ def _base_cache_path(cache_dir: Optional[Path], fam: Family) -> Optional[Path]:
     return cache_dir / f"base_v2_{fam.id}_{key}.npz"
 
 
-def _invert(tri: np.ndarray, p: np.ndarray, vd: np.ndarray, iters: int = 40, tol: float = 1e-12) -> tuple[np.ndarray, int]:
-    from rka_py.geometry.morph import AircraftMorph
+def _invert(tri: np.ndarray, p: np.ndarray, vd: np.ndarray, iters: int = 40, tol: float = 1e-12,
+            names: Optional[list[str]] = None) -> tuple[np.ndarray, int]:
+    from rka_py.geometry.families import morph_for_params
+    from rka_py.geometry.morph import PARAM_NAMES
+    names = list(names or PARAM_NAMES)
     vd = np.asarray(vd, np.float64)
     v0 = vd.copy()
     it = 0
     for it in range(1, iters + 1):
-        new = vd - AircraftMorph(v0, tri).displacement(p)
+        new = vd - morph_for_params(names, v0, tri).displacement(p)
         step = float(np.abs(new - v0).max())
         v0 = new
         if step < tol:
@@ -274,18 +279,20 @@ def _invert(tri: np.ndarray, p: np.ndarray, vd: np.ndarray, iters: int = 40, tol
     return v0, it
 
 
-def recover_base(tri: np.ndarray, designs: list[tuple[np.ndarray, np.ndarray]], n_candidates: int = 6
-                 ) -> tuple[np.ndarray, dict[str, Any]]:
+def recover_base(tri: np.ndarray, designs: list[tuple[np.ndarray, np.ndarray]], n_candidates: int = 6,
+                 names: Optional[list[str]] = None) -> tuple[np.ndarray, dict[str, Any]]:
     """Base vertices v0 with AircraftMorph(v0).deform(p_d) == v_d for every design [(params, vertices)], ordered
     closest to the baseline first. The landmark detection is not continuous in the geometry, so the inversion of one
     design can settle on a slightly different region split; the first ``n_candidates`` designs are inverted and the
     base that reproduces ALL given designs best is kept. Returns (v0, info)."""
-    from rka_py.geometry.morph import AircraftMorph
+    from rka_py.geometry.families import morph_for_params
+    from rka_py.geometry.morph import PARAM_NAMES
+    names = list(names or PARAM_NAMES)
     size = float(np.linalg.norm(designs[0][1].max(0) - designs[0][1].min(0)))
     best: Optional[tuple[float, np.ndarray, int, int]] = None
     for ci in range(min(n_candidates, len(designs))):
-        v0, it = _invert(tri, *designs[ci])
-        m = AircraftMorph(v0, tri)
+        v0, it = _invert(tri, *designs[ci], names=names)
+        m = morph_for_params(names, v0, tri)
         err = max(float(np.abs(m.deform(p) - np.asarray(v, np.float64)).max()) for p, v in designs)
         if best is None or err < best[0]:
             best = (err, v0, it, ci)
@@ -299,7 +306,7 @@ def recover_base(tri: np.ndarray, designs: list[tuple[np.ndarray, np.ndarray]], 
 
 def load_family(fam: Family, cache_dir: Optional[Path]) -> Family:
     """Topology, base mesh and morph object of the family (once)."""
-    from rka_py.geometry.morph import AircraftMorph
+    from rka_py.geometry.families import morph_for_params
     with fam.lock:
         if fam.loaded:
             return fam
@@ -338,7 +345,7 @@ def load_family(fam: Family, cache_dir: Optional[Path]) -> Family:
                 d = fam.designs[i]
                 with h5py.File(d["file"], "r") as f:
                     pairs.append((np.asarray(d["params"], np.float64), np.asarray(f["designs"][d["id"]]["vertices"], np.float64)))
-            base, info = recover_base(tri, pairs)
+            base, info = recover_base(tri, pairs, names=list(fam.meta.param_names))
             info["from_design"] = fam.designs[chosen[info["candidate"]]]["id"]
             fam.base_info = info
             size = float(np.linalg.norm(base.max(0) - base.min(0)))
@@ -353,7 +360,7 @@ def load_family(fam: Family, cache_dir: Optional[Path]) -> Family:
                 except OSError as exc:
                     log.warning("demo: taban ağ önbelleğe yazılamadı: %s", exc)
         fam.tri, fam.rwg, fam.v0 = tri, rwg, base
-        fam.morph = AircraftMorph(base, tri)
+        fam.morph = morph_for_params(list(fam.meta.param_names), base, tri)
         fam.base_info["load_seconds"] = round(time.perf_counter() - t0, 3)
         log.info("demo: aile %s yüklendi (%d üçgen, taban: %s)", fam.name, tri.shape[0], fam.base_info.get("method"))
         return fam

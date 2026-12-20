@@ -106,7 +106,9 @@ class ShardWriter:
 
     def __init__(self, path: str | Path, profile: Profile, *, round_index: int = 0, manifest_seed: int = 0,
                  param_names: Iterable[str] | None = None, param_lo=None, param_hi=None):
-        from ..geometry.morph import PARAMS
+        from ..geometry.families import params_of
+
+        PARAMS = params_of(profile.base_geometry)
 
         self.path = Path(path)
         self.profile = profile
