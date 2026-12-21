@@ -7,7 +7,8 @@
 The TEST designs are fully simulated ground truth; their cost is NOT part of the spent budget. For every run (an
 operator trained with some label_fraction, or a deep ensemble = run dir with m0, m1, ... sub-dirs):
 
-    accuracy : sigma RMS dB error above the Austin -80 dBsm threshold (co-polar), nose-sector mean error, Spearman of
+    accuracy : sigma RMS dB error above the Austin -80 dBsm threshold (co-polar), relative L2 error of the linear
+               co-polar sigma curve (mean / median over the curves), nose-sector mean error, Spearman of
                the sector means across designs (per frequency and polarisation)
     T_full   : cost of simulating the WHOLE study (train + val + test designs, all excitations, all frequencies)
     T_sim    : cost of the labels actually used (train labels at label_fraction + the fully labelled val designs)
@@ -132,11 +133,13 @@ def main(argv=None):
                  **cost_report(meta, t_full, t_val, t_feat + pred["seconds"]))
         results.append(m)
     results.sort(key=lambda r: (np.nan_to_num(r.get("budget_fraction", r["label_fraction"]), nan=9.0)))
-    hdr = f"{'run':34s} {'label frac':>10s} {'budget':>8s} {'rms dB':>8s} {'sector dB':>9s} {'spearman':>9s} {'speed-up':>9s}"
+    hdr = (f"{'run':34s} {'label frac':>10s} {'budget':>8s} {'rms dB':>8s} {'rel L2':>8s} {'rel med':>8s} {'sector dB':>9s} "
+           f"{'spearman':>9s} {'speed-up':>9s}")
     print(hdr)
     for r in results:
         print(f"{os.path.basename(r['run'].rstrip('/')):34s} {r['label_fraction']:10.2f} {r.get('budget_fraction', float('nan')):8.3f} "
-              f"{r['rms_db']:8.2f} {r['sector_err_db']:9.2f} {r['spearman']:9.3f} {r.get('speedup', float('nan')):9.1f}")
+              f"{r['rms_db']:8.2f} {r['rel_l2']:8.3f} {r['rel_l2_median']:8.3f} {r['sector_err_db']:9.2f} {r['spearman']:9.3f} "
+              f"{r.get('speedup', float('nan')):9.1f}")
     if args.out:
         with open(args.out, "w") as f:
             json.dump(results, f, indent=1, default=float)

@@ -476,7 +476,7 @@ class RcsLightning(pl.LightningModule):
         if not self._val:
             return
         m = self._sigma_metrics(self._val)
-        for k in ("rms_db", "rms_db_all", "sector_err_db", "spearman"):
+        for k in ("rms_db", "rms_db_all", "rel_l2", "rel_l2_median", "sector_err_db", "spearman"):
             if k in m and np.isfinite(m[k]):
                 self.log(f"val/{k}", float(m[k]), prog_bar=(k == "rms_db"))
         if self._val_raw:

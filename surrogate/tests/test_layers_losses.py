@@ -124,6 +124,36 @@ def test_metrics():
     assert sigma_metrics(wrong, label, mk, th, phi, pol)["rms_db"] == 0.0
 
 
+def test_relative_l2_of_the_linear_sigma_curve():
+    rng = np.random.default_rng(1)
+    n, E = 5, 12
+    label = 10 ** rng.uniform(-6, 0, (n, E, 2))
+    pol = np.tile([0, 1], E // 2)
+    phi = np.repeat(np.arange(E // 2) * 30.0, 2)
+    th = np.full(E, 90.0)
+    ones = np.ones((n, E), bool)
+    m = sigma_metrics(label, label, ones, th, phi, pol)
+    assert m["rel_l2"] == 0.0 and m["rel_l2_median"] == 0.0
+    m = sigma_metrics(label * 1.1, label, ones, th, phi, pol)          # +10 % everywhere -> 0.1 on every curve
+    assert m["rel_l2"] == pytest.approx(0.1) and m["rel_l2_median"] == pytest.approx(0.1)
+    # a deep null predicted 30 dB too high barely moves the energy-weighted error (unlike the dB metrics)
+    lab = np.ones((1, E, 2))
+    lab[0, 0, 0] = 1e-6
+    pr = lab.copy()
+    pr[0, 0, 0] = 1e-3
+    m = sigma_metrics(pr, lab, np.ones((1, E), bool), th, phi, pol)
+    assert m["rel_l2"] < 1e-3
+    # only the co-polar receive channel and the labelled angles count
+    cross = label.copy()
+    cross[np.arange(n)[:, None], np.arange(E)[None], 1 - pol[None]] *= 5
+    assert sigma_metrics(cross, label, ones, th, phi, pol)["rel_l2"] == pytest.approx(0.0)
+    mk = np.zeros((n, E), bool)
+    mk[:, :6] = True
+    wrong = label.copy()
+    wrong[:, 6:] *= 3
+    assert sigma_metrics(wrong, label, mk, th, phi, pol)["rel_l2"] == pytest.approx(0.0)
+
+
 def test_config_overrides():
     ov = parse_overrides(["model.dim=64", "data.shards=[a.h5,b.h5]", "train.lr=3e-4", "model.po_residual=false"])
     cfg = load_config(None, ov)

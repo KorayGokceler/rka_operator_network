@@ -1,5 +1,5 @@
-"""Evaluation metrics (numpy): sigma RMS dB error above the Austin -80 dBsm threshold, nose-sector mean error,
-Spearman rank correlation of sector means across designs."""
+"""Evaluation metrics (numpy): sigma RMS dB error above the Austin -80 dBsm threshold, relative L2 error of the
+linear sigma curve, nose-sector mean error, Spearman rank correlation of sector means across designs."""
 from __future__ import annotations
 
 import math
@@ -28,6 +28,9 @@ def sigma_metrics(pred, label, mask, theta_deg, phi_deg, pol, group=None, thresh
 
     rms_db        : RMS of dBsm(pred) - dBsm(label) over co-polar entries with label > thresh_dbsm (Austin metric)
     rms_db_all    : same over both receive polarisations
+    rel_l2        : relative L2 error ||sigma_pred - sigma_label|| / ||sigma_label|| of the LINEAR co-polar sigma over
+                    the labelled angles of each (item, tx polarisation) curve, averaged over the curves (no threshold:
+                    energy weighted, so the lobes dominate and the nulls do not); rel_l2_median: median over the curves
     sector_err_db : mean |dB(mean sigma_pred) - dB(mean sigma_label)| over the nose sector, per (item, tx polarisation)
     spearman      : mean over (group, tx polarisation) of the rank correlation of the sector means across items
     """
@@ -42,12 +45,23 @@ def sigma_metrics(pred, label, mask, theta_deg, phi_deg, pol, group=None, thresh
     ok_all = mask[..., None] & (dl > thresh_dbsm)
     cop = np.zeros((n, E, 2), dtype=bool)
     np.put_along_axis(cop, pol[..., None].astype(int), True, axis=-1)
-    out = {"rms_db": float("nan"), "rms_db_all": float("nan"), "sector_err_db": float("nan"), "spearman": float("nan"),
-           "n_entries": int((ok_all & cop).sum())}
+    out = {"rms_db": float("nan"), "rms_db_all": float("nan"), "rel_l2": float("nan"), "rel_l2_median": float("nan"),
+           "sector_err_db": float("nan"), "spearman": float("nan"), "n_entries": int((ok_all & cop).sum())}
     if (ok_all & cop).any():
         out["rms_db"] = float(np.sqrt(np.mean(err[ok_all & cop] ** 2)))
     if ok_all.any():
         out["rms_db_all"] = float(np.sqrt(np.mean(err[ok_all] ** 2)))
+    sp_cop = np.take_along_axis(pred, pol[..., None].astype(int), -1)[..., 0]
+    sl_cop = np.take_along_axis(label, pol[..., None].astype(int), -1)[..., 0]
+    rel = []
+    for p in (0, 1):
+        s = mask & (pol == p)
+        for i in np.flatnonzero(s.any(1)):
+            ref = np.linalg.norm(sl_cop[i, s[i]])
+            if ref > 0:
+                rel.append(np.linalg.norm(sp_cop[i, s[i]] - sl_cop[i, s[i]]) / ref)
+    if rel:
+        out["rel_l2"], out["rel_l2_median"] = float(np.mean(rel)), float(np.median(rel))
     sec = sector_flags(theta, phi, nose_theta_deg, nose_phi_deg, sector_deg) & mask
     errs, sm_p, sm_l = [], np.full((n, 2), np.nan), np.full((n, 2), np.nan)
     for p in (0, 1):
