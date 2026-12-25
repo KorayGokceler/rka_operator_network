@@ -51,6 +51,9 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "data.preload": {"type": "bool", "default": True, "help": "compute the per-design features before training starts"},
     "data.prepare_workers": {"type": "int", "nullable": True, "default": None,
                              "help": "processes that build the per-design features in parallel (null = CPU count - 1; 0 = serial)"},
+    "data.max_cache_gb": {"type": "float", "nullable": True, "default": None,
+                          "help": "RAM (GB) for the per-design features; designs that do not fit are read back from "
+                                  "data.cache_dir (null = half of the free memory)"},
     "data.pin_memory": {"type": "bool", "default": False, "help": "DataLoader pin_memory (GPU: asynchronous host -> device copies)"},
     "data.val_batch_size": {"type": "int", "default": 1,
                             "help": "validation only: items per forward (each item is a full excitation sweep)"},

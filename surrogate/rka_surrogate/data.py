@@ -38,6 +38,9 @@ DEFAULT_DATA = dict(
     val_num_workers=None,    # validation loader processes; None: min(num_workers, 2)
     prepare_workers=None,    # processes that build the missing per-design feature caches in parallel before training
                              # (needs cache_dir); None: CPU count - 1, 0 / 1: in this process, one design after another
+    max_cache_gb=None,       # RAM for the per-design features (~55 MB per design at N = 365k); the least recently used
+                             # design is dropped and read back from cache_dir. None: half of the free memory, shared by
+                             # the loader processes
     val_fraction=0.0,        # move this fraction of the "train" designs to "val" (deterministic hash of the design id);
                              # for shards generated without a val split (TRUBA large_v1: train / test / ood only)
     n_query=4096,            # random query RWGs per training item, resampled every __getitem__ (model.decoder=query);
@@ -297,6 +300,23 @@ def _prepare_to_disk(args) -> str:
     return did
 
 
+def _nbytes(dc: "DesignCache") -> int:
+    vals = list(vars(dc).values())
+    return sum(a.nbytes for v in vals for a in (v.values() if isinstance(v, dict) else (v,)) if isinstance(a, np.ndarray))
+
+
+def _free_memory() -> int:
+    """Bytes this process may still use: MemAvailable, bounded by the SLURM memory request."""
+    free = 8 * 2 ** 30
+    try:
+        with open("/proc/meminfo") as f:
+            free = next(int(ln.split()[1]) * 1024 for ln in f if ln.startswith("MemAvailable"))
+    except (OSError, StopIteration, ValueError):
+        pass
+    lim = os.environ.get("SLURM_MEM_PER_NODE", "")
+    return min(free, int(lim) * 2 ** 20) if lim.isdigit() and int(lim) > 0 else free
+
+
 def _cache_path(cache_dir, shard, design, cfg, topo_sig) -> str:
     key = json.dumps([os.path.abspath(shard), design, cfg.get("token_budget"), cfg.get("token_method"), cfg.get("knn"),
                       cfg.get("interp_k"), cfg.get("sharp_deg"), topo_sig], sort_keys=True)
@@ -332,7 +352,11 @@ class RcsDataset(torch.utils.data.Dataset):
         self.designs: list[dict] = []
         self._topo: dict[str, tuple] = {}
         self._h5: dict[str, h5py.File] = {}
-        self._caches: dict[int, DesignCache] = {}
+        self._caches: dict[int, DesignCache] = {}      # insertion order = least recently used first
+        self._cache_bytes = 0
+        gb = c.get("max_cache_gb")
+        self._cache_limit = (float(gb) * 2 ** 30 if gb is not None
+                             else 0.5 * _free_memory() / (1 + int(c.get("num_workers") or 0)))
         self.info = read_shard_info(self.files[0])
         for path in self.files:
             self._index_shard(path)
@@ -390,6 +414,13 @@ class RcsDataset(torch.utils.data.Dataset):
                 fidx = list(range(info.freqs.size)) if self.cfg["freq_indices"] is None else list(self.cfg["freq_indices"])
                 fidx = [i for i in fidx if mask[i].any() or "sigma_m2" not in g]
                 coef_idx = np.asarray(g["coeff_exc_index"], dtype=np.int64) if "coeff_exc_index" in g else np.zeros(0, np.int64)
+                # which stored currents exist at which frequency: with random angles per frequency (datagen plan --angles)
+                # coeff_exc_index is the union over the frequencies.  n_iterations = -1: never solved.
+                coef_have = np.ones((info.freqs.size, coef_idx.size), dtype=bool)
+                if coef_idx.size and "n_iterations" in g and g["n_iterations"].size == info.freqs.size * E:
+                    solved = np.asarray(g["n_iterations"]).reshape(info.freqs.size, E)[:, coef_idx] >= 0
+                    if solved.any():
+                        coef_have = solved
                 freqs = info.freqs                   # a design may have its own frequencies (jittered sampling)
                 if "frequencies_hz" in g.attrs:
                     freqs = np.asarray(g.attrs["frequencies_hz"], dtype=np.float64).reshape(-1)
@@ -397,7 +428,7 @@ class RcsDataset(torch.utils.data.Dataset):
                         raise ValueError(f"{path}:{did}: {freqs.size} frequencies, the shard grid has {info.freqs.size}")
                 self.designs.append(dict(
                     path=path, id=did, split=split, sigma=np.nan_to_num(sig),
-                    F=np.nan_to_num(F), mask=mask, cost=cost, coef_idx=coef_idx, freq_idx=fidx, info=info, freqs=freqs,
+                    F=np.nan_to_num(F), mask=mask, cost=cost, coef_idx=coef_idx, coef_have=coef_have, freq_idx=fidx, info=info, freqs=freqs,
                     params=np.asarray(g.attrs["params"], dtype=np.float64) if "params" in g.attrs else None,
                     n_unknowns=int(g.attrs.get("n_unknowns", 0))))
 
@@ -432,7 +463,9 @@ class RcsDataset(torch.utils.data.Dataset):
 
     def cache(self, d: int) -> DesignCache:
         if d in self._caches:
-            return self._caches[d]
+            dc = self._caches.pop(d)
+            self._caches[d] = dc                                # most recently used
+            return dc
         des = self.designs[d]
         tri, rwg = self._topology(d)
         verts = np.asarray(self._file(des["path"])["designs"][des["id"]]["vertices"], dtype=np.float64)
@@ -454,6 +487,9 @@ class RcsDataset(torch.utils.data.Dataset):
             if cd:
                 _save_cache(p, dc)
         self._caches[d] = dc
+        self._cache_bytes += _nbytes(dc)
+        while self._cache_bytes > self._cache_limit and len(self._caches) > 1:
+            self._cache_bytes -= _nbytes(self._caches.pop(next(iter(self._caches))))
         return dc
 
     def _cache_file(self, d: int) -> Optional[str]:
@@ -491,6 +527,11 @@ class RcsDataset(torch.utils.data.Dataset):
                     log(f"parallel feature preparation failed ({type(exc).__name__}: {exc}); continuing serially")
         for d in range(len(self.designs)):
             self.cache(d)
+            if len(self._caches) <= d:                          # memory budget reached: the rest is read when needed
+                log(f"features of {len(self._caches)}/{len(self.designs)} designs fit in {self._cache_limit / 2**30:.1f} GB "
+                    + ("(data.max_cache_gb), the others are read from data.cache_dir" if self.cfg.get("cache_dir") else
+                       "(data.max_cache_gb), the others are recomputed at every use: set data.cache_dir"))
+                break
 
     @staticmethod
     def _prepare_parallel(todo: list, nw: int, log=None) -> None:
@@ -588,7 +629,7 @@ class RcsDataset(torch.utils.data.Dataset):
         if self.mode == "train":
             # current-labelled excitations first (also those without a field label: datagen subset --field), then
             # field-labelled ones; exc_mask marks the field labels (sigma / F losses), coef_mask the currents
-            have = np.asarray(des["coef_idx"], dtype=np.int64) if (self.with_coeff and not mirrored) else np.zeros(0, np.int64)
+            have = np.asarray(des["coef_idx"], dtype=np.int64)[des["coef_have"][f]] if (self.with_coeff and not mirrored) else np.zeros(0, np.int64)
             if have.size:
                 have = self.rng.permutation(have)[: int(self.cfg["max_coef_exc"])]
             rest = np.setdiff1d(valid, have)

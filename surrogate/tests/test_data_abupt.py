@@ -277,3 +277,45 @@ def test_non_abupt_items_unchanged(tiny_shard):
         assert not any(k in it for k in SAMPLE_KEYS) and not any(k.startswith("a_coef") for k in it)
         bt = collate([it])
         assert not any(k in bt for k in ("a_idx", "a_mask", "geo_idx", "sn_nbr"))
+
+
+def test_currents_solved_at_other_frequencies_are_not_drawn(tiny_shard, tmp_path):
+    """Random angles per frequency: coeff_exc_index is the union, only the excitations solved at the item's frequency
+    are current labels."""
+    src = tiny_shard if isinstance(tiny_shard, str) else tiny_shard[0] if isinstance(tiny_shard, (list, tuple)) else str(tiny_shard)
+    p = tmp_path / "per_freq.h5"
+    shutil.copy(src, p)
+    want = {}
+    with h5py.File(p, "r+") as f:
+        E = f.attrs["phi_deg"].size * len(f.attrs["polarizations"])
+        for did, g in f["designs"].items():
+            idx = np.asarray(g["coeff_exc_index"])
+            nf = g["coeff_re"].shape[0]
+            nit = np.full((nf, E), -1, np.int32)
+            for i in range(nf):
+                k = i % idx.size
+                nit[i, idx[k]] = 5
+                want[did, i] = int(idx[k])
+                for j in set(range(idx.size)) - {k}:
+                    g["coeff_re"][i, j] = np.nan
+            if "n_iterations" in g:
+                del g["n_iterations"]
+            g.create_dataset("n_iterations", data=nit)
+    ds = RcsDataset(str(p), dict(BASE, max_coef_exc=4), splits=["train"], mode="train", seed=0)
+    for it in (ds[i] for i in range(len(ds))):
+        assert it["coef_mask"].tolist() == [True]
+        assert it["exc_id"][0] == want[ds.designs[it["design"]]["id"], it["freq_idx"]]
+
+
+def test_cache_memory_budget(tiny_shard, tmp_path):
+    """More designs than the budget: the least recently used one is dropped, the items stay the same."""
+    kw = dict(splits=["train"], mode="train", deterministic=True, seed=0)
+    full = RcsDataset(tiny_shard, BASE, **kw)
+    small = RcsDataset(tiny_shard, dict(BASE, max_cache_gb=1e-9, cache_dir=str(tmp_path / "c")), **kw)
+    assert len(full.designs) > 1 and len(full._caches) == len(full.designs)
+    for i in range(len(full)):
+        a, b = full[i], small[i]
+        assert len(small._caches) == 1
+        for k, v in a.items():
+            if isinstance(v, np.ndarray):
+                np.testing.assert_array_equal(v, b[k])

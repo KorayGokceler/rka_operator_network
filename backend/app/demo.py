@@ -246,8 +246,9 @@ def family_key(m: ShardMeta) -> str:
 
 
 def morphable(m: ShardMeta) -> bool:
+    """The sliders need one mesh that a morph moves; families meshed anew for every design (uav) have none."""
     from rka_py.geometry.families import kind_of_params
-    return kind_of_params(m.param_names) is not None
+    return kind_of_params(m.param_names) not in (None, "uav")
 
 
 def _base_cache_path(cache_dir: Optional[Path], fam: Family) -> Optional[Path]:

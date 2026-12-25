@@ -1,0 +1,37 @@
+# UAV family (uav1: N ~ 340-460k, every design has its own mesh; 3 frequencies, 20 random angles x 2 pol each).
+# Data: one file made with   submit_dataset.sh subset uav1_kucuk --coef count:60 --eval-coef count:30 --coef-dtype f16
+#   TRUBA:  SWEEP=surrogate/configs/sweeps/uav.yaml bash cluster/truba/submit_sweep.sh   (data.shards / --shards: the file)
+# The batch size stays 1: an item is one design at one frequency with 8 currents, drawn from the 40 solved there.
+# data.cache_dir must be on a local disk: ~55 MB of features per design, dropped from RAM when they do not fit.
+name: uav
+base: ../gpu24.yaml
+seeds: [0]
+common:
+  model.arch: abupt
+  model.dim: 192
+  model.n_heads: 3
+  model.n_blocks: 12
+  model.grad_checkpoint: false
+  data.n_anchor: 16384
+  data.batch_size: 1
+  data.token_budget: 1024          # not used by AB-UPT; keeps the shared design cache cheap
+  data.n_exc_per_item: 8
+  data.max_coef_exc: 8
+  data.cache_dir: cache/uav
+  train.optimizer: lion
+  train.lr: 5.0e-5
+  train.weight_decay: 0.05
+  train.warmup_steps: 2000
+  train.min_lr_ratio: 0.02
+  train.gradient_clip_val: 1.0
+  train.ema_decay: 0.9995
+  train.max_steps: 40000
+  train.max_epochs: 100000
+  train.precision: "bf16-mixed"
+  train.val_coef: true
+  train.val_coef_exc: 8
+  train.monitor: val/coef_rel
+  train.progress_bar: false
+  train.check_val_every_n_epoch: 10
+variants:
+  uav_q: {data.n_query: 16384}     # loss on 16k anchors + 16k query unknowns
