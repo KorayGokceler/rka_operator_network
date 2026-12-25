@@ -302,7 +302,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   ) : null;
 
   const latency = (
-    <div className="overlay-card mono" data-testid="demo-latency" style={{ minWidth: 150 }}>
+    <div className="overlay-card mono" data-testid="demo-latency" style={{ minWidth: 150, maxWidth: showRef ? 'min(260px, 40vw)' : 'min(420px, 40vw)' }}>
       {curData ? (
         <div
           style={{ fontSize: 15, fontWeight: 600 }}
@@ -355,7 +355,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                   <select aria-label={T.family} value={fam.id} onChange={(e) => props.onFamily(e.target.value)}>
                     {props.families.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name} — {f.n_designs} {T.designs}, N={f.n_unknowns}
+                        {bt(f.name)} — {f.n_designs} {T.designs}, N={f.n_unknowns}
                       </option>
                     ))}
                   </select>
@@ -363,7 +363,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
               )}
               {props.families.length <= 1 && (
                 <div className="small faint" data-testid="demo-family">
-                  {T.family}: <span className="mono">{fam.name}</span> · {fam.n_designs} {T.designs} · N = {fam.n_unknowns}
+                  {T.family}: <span className="mono">{bt(fam.name)}</span> · {fam.n_designs} {T.designs} · N = {fam.n_unknowns}
                 </div>
               )}
               <Field label={T.model}>

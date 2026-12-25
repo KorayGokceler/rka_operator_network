@@ -71,7 +71,7 @@ export function RcsCutChart(props: {
           },
           sector: half ? [0, 180] : [0, 360],
         },
-        margin: { l: 20, r: 20, t: 10, b: 0 },
+        margin: { l: 20, r: 20, t: 24, b: 0 },
         legend: { orientation: 'h', y: 0, yanchor: 'bottom', x: 0.5, xanchor: 'center', font: { color: c.text, size: 11 } },
       } as Partial<Layout>;
     } else {

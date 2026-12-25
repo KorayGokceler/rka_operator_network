@@ -183,6 +183,8 @@ const JOBS: Rule[] = [
   ['geçersiz açı tanımı: {}', 'invalid angle definition: {}'],
   ['Uyarım sayısı çok fazla: {} (en fazla {})', 'Too many excitations: {} (at most {})'],
   ['Gözlem sayısı çok fazla: {} uyarım × {} gözlem', 'Too many observations: {} excitations × {} observations'],
+  ['en az bir polarizasyon gerekli', 'at least one polarization is required'],
+  ['edge_length_m veya frequency_hz verilmeli', 'edge_length_m or frequency_hz is required'],
   ['En az bir polarizasyon seçin', 'Select at least one polarization'],
   ['step sıfır olamaz', 'step cannot be zero'],
   ['step işareti start/stop yönüyle uyumsuz', 'the sign of step does not match the start/stop direction'],
@@ -279,6 +281,7 @@ const DATA: Rule[] = [
   // datasets, models, demo, export
   ['Dosya veri seti klasörlerinin dışında', 'The file is outside the dataset folders'],
   ['Dosya bulunamadı: {}', 'File not found: {}'],
+  ['{} ({} dosya)', '{} ({} files)'],
   ['Shard okunamadı ({}): {}', 'Could not read the shard ({}): {}'],
   ['Model klasörü model klasörlerinin dışında ya da geçersiz', 'The model folder is invalid or outside the model folders'],
   ['surrogate paketi / PyTorch yüklü değil: {}', 'The surrogate package or PyTorch is not installed: {}'],
@@ -352,6 +355,7 @@ const TRAINING: Rule[] = [
   ['fp32 matris çarpımları TF32 ile (Ampere+; diğerlerinde etkisiz)', 'fp32 matrix products use TF32 (Ampere+; no effect elsewhere)'],
   ['CPU ile eğitim (GPU bulunamadı)', 'training on the CPU (no GPU found)'],
   ['CPU ile eğitim', 'training on the CPU'],
+  ['CPU: tam fp32', 'CPU: full fp32'],
   ["batch {}: GPU boş belleğinin %{}'i ({} GiB), deneme ile ölçüldü", 'batch {}: {}% of the free GPU memory ({} GiB), measured by trial'],
   [
     "batch {}: ön ayar (CPU'da büyük batch adımı yalnızca yavaşlatır), deneme ile ölçüldü",
@@ -454,6 +458,7 @@ const CONFIG: Rule[] = [
   ['batch, çapa ya da sorgu sayısını küçültün', 'reduce the batch size or the number of anchors or queries'],
   ['{} {} değerinden büyük olamaz', '{} cannot be greater than {}'],
   ['model.arch={} bu sürümde yok ({})', 'model.arch={} is not part of this version ({})'],
+  ['train.trainer_kwargs: desteklenmeyen anahtar(lar): {} (izin verilen: {})', 'train.trainer_kwargs: unsupported key(s): {} (allowed: {})'],
   ['Model kurulamadı: {}', 'The model could not be built: {}'],
   ['{}: boş bırakılamaz', '{}: cannot be empty'],
   ['{}: evet/hayır (true/false) olmalı', '{}: must be true or false'],
@@ -498,6 +503,10 @@ const CONFIG: Rule[] = [
   ['sıralama kaybı marjı (dB)', 'margin of the ranking loss (dB)'],
   ['sıralama kaybı sıcaklığı (dB)', 'temperature of the ranking loss (dB)'],
   ['gradyan normu kırpma', 'gradient norm clipping'],
+  [
+    "also write last.ckpt every N minutes of training, independent of validation ('Devam ettir' resumes from it; 0 = only at validation)",
+    "also write last.ckpt every N minutes of training, independent of validation ('Resume' continues from it; 0 = only at validation)",
+  ],
   ['kaç adımda bir metrik yazılır', 'steps between metric log entries'],
   ['en yüksek öğrenme oranı (AdamW)', 'peak learning rate (AdamW)'],
   ['en çok epoch (adım sınırı genelde önce gelir)', 'maximum epochs (the step limit usually comes first)'],

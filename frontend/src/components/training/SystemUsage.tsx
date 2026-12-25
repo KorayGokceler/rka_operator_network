@@ -58,7 +58,7 @@ function HistoryChart({ u }: { u: Usage }) {
       margin: { l: 40, r: 10, t: 6, b: 34 },
       xaxis: { title: { text: t.secondsAgo }, range: [-300, 0] },
       yaxis: { range: [0, 100], ticksuffix: '%' },
-      legend: { orientation: 'h', y: -0.35 },
+      legend: { orientation: 'h', y: -0.55 },
     }),
     [t],
   );

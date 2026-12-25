@@ -25,7 +25,7 @@ function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () =
         {r.total_steps ? <ProgressBar fraction={Math.min(1, r.step / r.total_steps)} ok={r.status === 'finished'} /> : null}
         <div className="small faint tr-ellipsis">
           {formatInt(r.step)}
-          {r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''} {t.step.toLowerCase()}
+          {r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''} {t.stepUnit}
           {r.preset ? ` · ${r.preset}${r.variant ? `/${r.variant}` : ''}` : ''}
           {isActive(r.status) && r.eta_s != null ? ` · ${formatShortDuration(r.eta_s)}` : ''}
           {r.source === 'external' ? ` · ${t.external}` : ''}

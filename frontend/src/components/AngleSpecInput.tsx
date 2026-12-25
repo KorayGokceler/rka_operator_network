@@ -56,7 +56,7 @@ export function AngleSpecInput(props: { label: string; value: AngleForm; onChang
         />
       )}
       <div className={`small ${bad ? '' : 'faint'}`} style={bad ? { color: 'var(--err)' } : undefined}>
-        {bad ? i18n.setup.errors.angle : `${count} ${i18n.setup.count}`}
+        {bad ? i18n.setup.errors.angle : i18n.setup.count(count)}
       </div>
     </div>
   );

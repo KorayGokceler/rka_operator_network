@@ -315,7 +315,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
             <div className="small faint">—</div>
           )
         ) : (
-          <div className="small faint mono">{r.path}/train.log</div>
+          <div className="small faint mono" style={{ overflowWrap: 'anywhere' }}>{r.path}/train.log</div>
         )}
       </Panel>
     </div>
