@@ -1,0 +1,172 @@
+"""UAV family of the data generator: every design has its own mesh; shared design queue."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("gmsh")
+from rka_py.datagen import cli  # noqa: E402
+from rka_py.datagen.profiles import get_profile  # noqa: E402
+from rka_py.datagen.queue import DesignQueue  # noqa: E402
+from rka_py.datagen.sampling import design_label_map, plan_designs, random_angles, read_manifest  # noqa: E402
+from rka_py.datagen.shard import ShardSet  # noqa: E402
+from rka_py.geometry.families import is_remeshed, kind_of, kind_of_params, params_of  # noqa: E402
+from rka_py.geometry.uav import UAV_PARAM_NAMES, UAV_PARAMS, spec_from_params  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def test_family_and_plan():
+    p = get_profile("uav1")
+    assert kind_of(p.base_geometry) == "uav" and is_remeshed(p.base_geometry) and not is_remeshed("generic-frigate-v1")
+    assert params_of(p.base_geometry) == UAV_PARAMS and kind_of_params(UAV_PARAM_NAMES) == "uav"
+    ok = lambda x: not spec_from_params(x).problems()  # noqa: E731
+    m = plan_designs(p, 20, 4, 5, 0, seed=3, n_angles=10, n_test_full=2, sweep_freqs=[2], eval_first=True, validate=ok)
+    assert [d["split"] for d in m["designs"]] == ["test"] * 5 + ["val"] * 4 + ["train"] * 20
+    assert [d["id"] for d in m["designs"]] == [f"d{i:06d}" for i in range(29)]
+    lm = [design_label_map(d, p) for d in m["designs"]]
+    assert [len(x[2]) for x in lm[:3]] == [p.n_exc, p.n_exc, 20] and len(lm[0][0]) == 20
+    assert lm[10][0] != lm[10][1] != lm[11][1]                            # other angles at every frequency and design
+    for d in m["designs"]:
+        assert ok(dict(zip(m["param_names"], d["params"])))
+
+
+def test_random_angles_are_stratified():
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        e = np.array(random_angles(rng, 361, 2, 20))
+        a = e[::2] // 2
+        assert e.size == 40 and np.array_equal(e[1::2], e[::2] + 1) and np.all(np.diff(a) > 0) and a.max() <= 360
+        lo = np.arange(21) * 361 // 20
+        assert np.all((a >= lo[:-1]) & (a < lo[1:]))
+
+
+def test_queue_claims(tmp_path):
+    q = DesignQueue(tmp_path, stale_s=0.6, beat_s=0.1)
+    won = []
+    ths = [threading.Thread(target=lambda: won.append(DesignQueue(tmp_path, stale_s=0.6, beat_s=0.1).claim("d0"))) for _ in range(8)]
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+    c = [x for x in won if x]
+    assert len(c) == 1
+    time.sleep(1.0)
+    assert q.claim("d0") is None                                          # the heartbeat keeps the claim alive
+    c[0]._stop.set()                                                      # the process dies without releasing
+    time.sleep(1.0)
+    c2 = q.claim("d0")
+    assert c2 is not None
+    q.partial("d0").write_text("x")
+    q.commit("d0")
+    c2.release()
+    assert q.done("d0") and q.claim("d0") is None and not (tmp_path / "claims" / "d0").exists()
+
+
+def test_committed_manifest_and_truba_commands(tmp_path):
+    f = REPO / "cluster/truba/manifests/uav1_v1.json"
+    m = read_manifest(f)
+    p = get_profile("uav1")
+    assert m["profile"] == json.loads(json.dumps(p.to_dict())) and len(m["designs"]) == 1024
+    assert sum(1 for ln in f.read_text().splitlines() if '"id": "d' in ln) == 1024          # the scripts count with grep
+    env = {k: v for k, v in os.environ.items() if k not in ("PARTITION", "CORE_LIMIT", "GEN_PARTITIONS")}
+    env.update(PROFILE="uav1", CORE_LIMIT="224", MAX_DESIGNS="256", DATA_ROOT=str(tmp_path))
+
+    def sbatch(mode, **kw):
+        r = subprocess.run(["bash", str(REPO / "cluster/truba/submit_datagen.sh"), mode, "--dry-run"], capture_output=True, text=True,
+                           env=dict(env, **kw))
+        assert r.returncode == 0, r.stderr
+        return r.stdout, [ln for ln in r.stderr.splitlines() if ln.startswith("[dry-run] sbatch")]
+    out, cmd = sbatch("run")
+    assert "256 of 256 designs left" in out and len(cmd) == 3
+    for c, cores, arr, mem in zip(cmd, (56, 56, 20), ("0-11%4", "0-11%4", "0-32%11"), (80, 80, 30)):
+        assert f"-c {cores} " in c and f"--array={arr} " in c and f"--mem={mem}G" in c and c.endswith("queue.sbatch")
+    d = tmp_path / "uav1_v1" / "shards"
+    d.mkdir(parents=True)
+    for i in range(250):
+        (d / f"shard_d{i:06d}.h5").touch()
+    out, cmd = sbatch("run")
+    assert "6 of 256 designs left" in out and "--array=0-0%4" in cmd[0] and "--array=0-1%11" in cmd[2]
+    out, cmd = sbatch("pilot")
+    assert len(cmd) == 1 and "--array=0-0%4" in cmd[0] and "-p orfoz" in cmd[0]
+    out, cmd = sbatch("scaling")
+    assert len(cmd) == 1 and "scaling.sbatch" in cmd[0]
+
+
+def test_queue_job_splits_every_core(tmp_path):
+    """queue.sbatch with a stand-in for the container: pinned processes that use all cores of the job."""
+    if not hasattr(os, "sched_getaffinity") or len(os.sched_getaffinity(0)) < 4:
+        pytest.skip("needs 4 cores")
+    app = tmp_path / "app"
+    app.write_text('#!/bin/bash\necho "ARGS $* CPUS $(taskset -cp $$ | sed "s/.*: //") OMP $OMP_NUM_THREADS"\n')
+    app.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("PARTITION", "CORE_LIMIT", "OMP_NUM_THREADS")}
+    env.update(PROFILE="uav1", TRUBA_DIR=str(REPO / "cluster/truba"), DATA_ROOT=str(tmp_path), CACHE_DIR=str(tmp_path / "c"),
+               APPTAINER=str(app), CORE_LIMIT="224", SLURM_JOB_ID="1", SLURM_CPUS_PER_TASK="4", PROC_THREADS="3", USER="nobody_x", CPUS="4")
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/queue.sbatch")], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = [ln for ln in r.stdout.splitlines() if "ARGS" in ln]
+    assert len(lines) == 1 and "OMP 4" in lines[0] and "--queue" in lines[0] and "--time-budget-h 11.667" in lines[0]
+    r = subprocess.run(["bash", str(REPO / "cluster/truba/queue.sbatch")], capture_output=True, text=True, env=dict(env, PROC_THREADS="1"))
+    cpus = sorted(re.search(r"CPUS (\S+) OMP (\d+)", ln).groups() for ln in r.stdout.splitlines() if "ARGS" in ln)
+    assert len(cpus) == 4 and len({c for c, _ in cpus}) == 4 and {o for _, o in cpus} == {"1"}
+
+
+def test_end_to_end_two_processes(tmp_path):
+    """Two processes share a queue; every design has its own number of unknowns; the pack keeps the topologies."""
+    solver = os.environ.get("RKA_SOLVER_PATH")
+    if not solver or not Path(solver).is_file():
+        pytest.skip("RKA_SOLVER_PATH not set")
+    ver = subprocess.run([solver, "--version"], capture_output=True, text=True).stdout
+    if "0.1." in ver:
+        pytest.skip("rka_solve without solver.block_size")
+    p = get_profile("uav1", frequencies_hz=[1.6e9, 1.9e9], mesh_edge_m=0.016, phi_step=5.0, threads=2)
+    pj = tmp_path / "p.json"
+    pj.write_text(json.dumps(p.to_dict()))
+    man = tmp_path / "m.json"
+    assert cli.main(["plan", "--profile", str(pj), "--out", str(man), "--n-train", "3", "--n-val", "0", "--n-test", "1", "--n-ood", "0",
+                     "--angles", "3", "--n-test-full", "0", "--eval-first"]) == 0
+    q = tmp_path / "shards"
+    cmd = [sys.executable, "-m", "rka_py.datagen", "run", "--manifest", str(man), "--queue", str(q), "--threads", "2"]
+    env = dict(os.environ, PYTHONPATH=str(REPO / "python"))
+    ps = [subprocess.Popen(cmd, env=env, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    logs = [x.communicate()[1] for x in ps]
+    assert all(x.returncode == 0 for x in ps), logs
+    assert sum(len(re.findall(r"d\d+: ok in", x)) for x in logs) == 4 and all(": ok in" in x for x in logs), logs
+    files = sorted(q.glob("shard_*.h5"))
+    assert len(files) == 4 and not list((q / "claims").glob("d*")) and not list((tmp_path / "work").glob("d*"))
+    pack = tmp_path / "pack.h5"
+    assert cli.main(["pack", "--out", str(pack), *map(str, files)]) == 0
+    lab = {d["id"]: design_label_map(d, p) for d in read_manifest(man)["designs"]}
+    with ShardSet([pack]) as a:
+        ns = set()
+        for did in a.design_ids():
+            md = a.read_design(did, with_coeff=True)
+            ns.add(md.n_unknowns)
+            assert md.status == "ok" and md.rwg["edge_v0"].size == md.n_unknowns == md.coeff.shape[2]
+            assert md.triangles.max() < md.vertices.shape[0] and md.triangles.shape[0] * 3 == 2 * md.n_unknowns     # closed
+            assert np.nanmax(md.max_rel_residual) <= 1.05e-3
+            for f, es in lab[did].items():
+                assert set(np.nonzero(md.mask[f])[0]) == set(es)
+                have = np.isfinite(md.coeff[f]).all(1)
+                assert set(md.coeff_exc_index[have]) == set(es)                                     # every solved current
+        assert len(ns) >= 3
+    small = tmp_path / "small.h5"
+    assert cli.main(["subset", "--out", str(small), "--coef", "count:9", "--coef-dtype", "f16", str(pack)]) == 0
+    assert small.stat().st_size < pack.stat().st_size
+    with ShardSet([pack]) as a, ShardSet([small]) as b:
+        for did in a.design_ids():
+            x, y = a.read_design(did, with_coeff=True), b.read_design(did, with_coeff=True)
+            ia = np.searchsorted(x.coeff_exc_index, y.coeff_exc_index)
+            assert y.coeff_exc_index.size == 9 or y.coeff_exc_index.size == x.coeff_exc_index.size
+            u, w = x.coeff[:, ia], y.coeff
+            ok = np.isfinite(u).all(2)
+            assert np.array_equal(ok, np.isfinite(w).all(2)) and ok.any()
+            assert np.linalg.norm(u[ok] - w[ok]) < 1e-3 * np.linalg.norm(u[ok]) and np.array_equal(x.sigma, y.sigma, equal_nan=True)

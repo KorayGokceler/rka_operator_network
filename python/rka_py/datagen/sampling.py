@@ -27,7 +27,7 @@ from .profiles import Profile
 MANIFEST_FORMAT = "rka-datagen-manifest"
 SPLITS = ("train", "val", "test", "ood")
 
-__all__ = ["sobol_points", "plan_designs", "write_manifest", "read_manifest", "design_label_map",
+__all__ = ["sobol_points", "random_angles", "plan_designs", "write_manifest", "read_manifest", "design_label_map",
            "MANIFEST_FORMAT", "SPLITS"]
 
 
@@ -52,10 +52,23 @@ def _subset(rng: np.random.Generator, n_freq: int, n_exc: int, frac_freq: float,
     return out
 
 
+def random_angles(rng: np.random.Generator, n_phi: int, n_pol: int, n_angles: int) -> list[int]:
+    """Excitations of ``n_angles`` random angles, one in each of n equal parts of the phi grid (both polarizations)."""
+    n = min(int(n_angles), n_phi)
+    edges = np.arange(n + 1) * n_phi // n                                    # integer bounds: no angle twice
+    return [int(i) * n_pol + p for i in rng.integers(edges[:-1], edges[1:]) for p in range(n_pol)]
+
+
+def _angle_labels(rng: np.random.Generator, profile: Profile, n_angles: int) -> dict[str, list[int]]:
+    """Every frequency with its own random angles."""
+    return {str(f): random_angles(rng, profile.n_phi, profile.n_pol, n_angles) for f in range(profile.n_freq)}
+
+
 def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: int = 45, n_ood: int = 30,
                  seed: int = 0, ood_margin: float = 0.15, test_seed: int | None = None, frac_exc: float = 1.0, frac_freq: float = 1.0,
                  n_test_full: int | None = None, validate: Callable[[dict[str, float]], bool] | None = None,
-                 id_offset: int = 0) -> dict[str, Any]:
+                 id_offset: int = 0, n_angles: int | None = None, sweep_freqs: list[int] | None = None,
+                 eval_first: bool = False) -> dict[str, Any]:
     """Build the manifest dict.
 
     Pool (train/val): scrambled Sobol (``seed``) over the box [lo, hi]^P, split by design with a seeded permutation.
@@ -66,6 +79,10 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
     design); test and ood designs are fully simulated; ``n_test_full`` limits the fully simulated test designs
     to the first n (the rest follow the train policy).  ``validate(params) -> bool`` (optional) rejects invalid
     geometries; rejected points are listed in ``rejected`` and skipped (the Sobol sequence continues).
+    ``n_angles``: every design gets that many random angles per frequency (other angles at every frequency, both
+    polarizations) instead of ``frac_exc``; the first ``n_test_full`` test designs (default 0 then) are full phi sweeps at
+    the frequencies ``sweep_freqs`` and random angles at the others.  ``eval_first`` orders the manifest test, ood, val,
+    train (Sobol order), so that running only the first n designs gives a complete smaller dataset.
     """
     PARAMS = params_of(profile.base_geometry)
     PARAM_NAMES = tuple(p.name for p in PARAMS)
@@ -126,21 +143,33 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
         designs.append({"id": f"d{id_offset + len(designs):06d}", "params": x.tolist(), "split": split,
                         "valid": True, "labels": subset})
 
+    full_exc = list(range(profile.n_exc))
     for i in range(n_pool):
-        add(x_pool[i], str(split_of[i]),
+        add(x_pool[i], str(split_of[i]), _angle_labels(np.random.default_rng([seed, 10, i]), profile, n_angles) if n_angles else
             _subset(np.random.default_rng([seed, 10, i]), profile.n_freq, profile.n_exc, frac_freq, frac_exc))
     for j in range(n_test):
+        if n_angles:
+            lab = _angle_labels(np.random.default_rng([seed, 11, j]), profile, n_angles)
+            if j < (n_test_full or 0):
+                lab.update({str(f): full_exc for f in (range(profile.n_freq) if sweep_freqs is None else sweep_freqs)})
+            add(x_test[j], "test", lab)
+            continue
         full = n_test_full is None or j < n_test_full
         add(x_test[j], "test", None if full else
             _subset(np.random.default_rng([seed, 11, j]), profile.n_freq, profile.n_exc, frac_freq, frac_exc))
     for j in range(x_ood.shape[0]):
-        add(x_ood[j], "ood", None)
+        add(x_ood[j], "ood", _angle_labels(np.random.default_rng([seed, 12, j]), profile, n_angles) if n_angles else None)
+    if eval_first:
+        order = {"test": 0, "ood": 1, "val": 2, "train": 3}
+        designs.sort(key=lambda d: order[d["split"]])                 # stable: Sobol order within a split
+        for k, d in enumerate(designs):
+            d["id"] = f"d{id_offset + k:06d}"
     per_design_sampling(designs, profile, seed)
     return {
         "format": MANIFEST_FORMAT, "format_version": 1, "profile": profile.to_dict(),
         "param_names": list(PARAM_NAMES), "param_lo": lo.tolist(), "param_hi": hi.tolist(),
         "seed": seed, "test_seed": seed + 1000 if test_seed is None else test_seed, "ood_margin": ood_margin,
-        "policy": {"frac_exc": frac_exc, "frac_freq": frac_freq, "n_test_full": n_test_full,
+        "policy": {"frac_exc": frac_exc, "frac_freq": frac_freq, "n_test_full": n_test_full, "n_angles": n_angles, "sweep_freqs": sweep_freqs,
                    "coeff_rotate": bool(profile.coeff_rotate), "freq_jitter": float(profile.freq_jitter),
                    "freq_grid_splits": list(profile.freq_grid_splits)},
         "n_rejected": len(rejected), "rejected": rejected[:200],
@@ -199,7 +228,14 @@ def design_profile(profile: Profile, design: dict[str, Any]) -> Profile:
 
 
 def write_manifest(path: str | Path, manifest: dict[str, Any]) -> None:
-    Path(path).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    """JSON; with per-design labels (many numbers) one design per line instead of one number per line."""
+    if any(d.get("labels") for d in manifest["designs"]):
+        head = json.dumps({k: v for k, v in manifest.items() if k != "designs"}, indent=1)
+        body = ",\n".join("  " + json.dumps(d) for d in manifest["designs"])
+        text = head[: head.rindex("}")].rstrip() + ',\n "designs": [\n' + body + "\n ]\n}\n"
+    else:
+        text = json.dumps(manifest, indent=1)
+    Path(path).write_text(text, encoding="utf-8")
 
 
 def read_manifest(path: str | Path) -> dict[str, Any]:

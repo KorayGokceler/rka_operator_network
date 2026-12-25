@@ -17,6 +17,10 @@ without the code that made it.  Built-in profiles
             theta 85 deg (5 deg above the horizon), phi 0-180 step 1 deg x 2 polarizations = 362 excitations
             per frequency; currents of every 20th excitation stored, rotated per design (all angles covered
             over the dataset), train / val frequencies jittered.
+``uav1``    parametric small UAV (span 2 m, 34 parameters), X band 8.7-9.65 GHz (3 frequencies, jittered for train / val),
+            every design meshed from scratch at 3.1 mm (N ~ 340-460k, different for every design), theta 85 deg, phi grid
+            0-180 step 0.5 deg of which the manifest picks ~20 random angles per design and frequency (both
+            polarizations, `plan --angles`); every solved current is stored; block GMRES (8 excitations together).
 """
 
 from __future__ import annotations
@@ -187,6 +191,19 @@ PROFILES["ship1"] = Profile(
 PROFILES["large2"] = replace(
     PROFILES["large"], name="large2", coeff_every=1, freq_jitter=1.0,
     description="large + every current stored + per-design jittered frequencies (train/val); 1.7 GB / design")
+
+# uav1: every design has its own mesh.  8 excitations are solved together (solver.block_size, needs an rka_solve with block
+# GMRES); restart = largest number of block steps kept (64 bytes x N each).
+PROFILES["uav1"] = Profile(
+    name="uav1", family="uav-34", base_geometry="generic-uav-v1", scale=1.0,
+    frequencies_hz=[8.7e9, 9.175e9, 9.65e9], mesh_edge_m=0.0031, max_edge_lambda=1 / 6, method="mlfma",
+    solver={"type": "gmres", "restart": 80, "tol": 1e-3, "max_iter": 400, "preconditioner": "auto", "block_size": 8},
+    mlfma={"digits": 3, "leaf_box_wavelengths": 0.25, "near_field_precision": "single"},
+    theta_deg=85.0, phi_step=0.5, coeff_every=1, freq_jitter=1.0,
+    threads=7, cpus=56, mem_gb=96, time_limit="0-12:00:00", designs_per_task=1,
+    solve_timeout_s=11 * 3600, design_timeout_s=23 * 3600,
+    description="parametric small UAV 8.7-9.65 GHz (3 freq), own mesh per design (N 340-460k), theta 85, random angles, "
+                "block GMRES(8), every solved current stored")
 
 
 def get_profile(spec: str | dict | Profile, **overrides: Any) -> Profile:

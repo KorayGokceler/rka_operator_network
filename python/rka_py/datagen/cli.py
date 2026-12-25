@@ -15,7 +15,7 @@ import numpy as np
 from .profiles import PROFILES, Profile, get_profile
 
 PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0),
-                 "ship1": (120, 12, 12, 6)}   # large2_v1.json: see cluster/truba/manifests/make_large2.py
+                 "ship1": (120, 12, 12, 6), "uav1": (960, 32, 32, 0)}   # large2_v1.json: see cluster/truba/manifests/make_large2.py
 
 
 def _log(msg: str) -> None:
@@ -32,8 +32,11 @@ def _profile(args: argparse.Namespace) -> Profile:
 
 
 def _base(args: argparse.Namespace, profile: Profile):
-    from .basemesh import build_base_mesh, load_base_mesh
+    from ..geometry.families import is_remeshed
+    from .basemesh import BaseMesh, build_base_mesh, load_base_mesh
 
+    if is_remeshed(profile.base_geometry):
+        return BaseMesh(None, None, {"n_unknowns": "own mesh per design"})
     if getattr(args, "base_mesh", None):
         return load_base_mesh(args.base_mesh)
     return build_base_mesh(profile, args.cache_dir, getattr(args, "cad", None), log=_log)
@@ -43,14 +46,19 @@ def _base(args: argparse.Namespace, profile: Profile):
 def cmd_base(args: argparse.Namespace) -> int:
     from .basemesh import build_base_mesh
 
+    from ..geometry.families import is_remeshed
+
     p = _profile(args)
+    if is_remeshed(p.base_geometry):
+        print(json.dumps({"base_geometry": p.base_geometry, "note": "every design is meshed on its own: no base mesh"}))
+        return 0
     bm = build_base_mesh(p, args.cache_dir, args.cad, force=args.force, log=_log)
     print(json.dumps(bm.info, indent=1))
     return 0
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    from ..geometry.families import make_morph
+    from ..geometry.families import is_remeshed, make_morph
     from ..geometry.meshcheck import check_design
     from .sampling import plan_designs, write_manifest
 
@@ -61,7 +69,12 @@ def cmd_plan(args: argparse.Namespace) -> int:
                                      args.n_test if args.n_test is not None else d[2],
                                      args.n_ood if args.n_ood is not None else d[3])
     validate = None
-    if not args.no_validate:
+    if is_remeshed(p.base_geometry):
+        from ..geometry.uav import spec_from_params
+
+        def validate(params: dict[str, float]) -> bool:              # noqa: F811 - the mesh itself is checked by `run`
+            return not spec_from_params(params).problems()
+    elif not args.no_validate:
         bm = _base(args, p)
         morph = make_morph(p.base_geometry, bm.vertices, bm.triangles)
         base_rep = check_design(bm.vertices, bm.triangles, lambda_min_m=p.lambda_min_m)
@@ -71,7 +84,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
             return bool(rep["valid"])
     m = plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin, test_seed=args.test_seed,
                      frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
-                     validate=validate, id_offset=args.id_offset)
+                     validate=validate, id_offset=args.id_offset, n_angles=args.angles,
+                     sweep_freqs=[int(f) for f in args.sweep_freqs.split(",")] if args.sweep_freqs else None,
+                     eval_first=args.eval_first)
     from .sampling import write_manifest as _w
     _w(args.out, m)
     n = len(m["designs"])
@@ -116,7 +131,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.designs:
         keep = set(args.designs.split(","))
         ids = [d for d in ids if d in keep]
+    if args.splits:
+        ids = [d for d in ids if by_id[d]["split"] in args.splits.split(",")]
     ids = ids[args.start:args.start + args.count] if args.count is not None else ids[args.start:]
+    if args.queue:
+        return _run_queue(args, man, p, by_id, ids, label_maps)
+    if not args.out:
+        raise SystemExit("--out (one shard) or --queue (shared work queue) is needed")
     out = Path(args.out)
     work = Path(args.work_dir) if args.work_dir else out.parent / ("work_" + out.stem)
     bm = _base(args, p)
@@ -156,6 +177,60 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 75 if n_pending else 0        # EX_TEMPFAIL: unfinished (wall-time budget); re-run the same command
 
 
+def _run_queue(args: argparse.Namespace, man: dict[str, Any], p: Profile, by_id: dict[str, Any], ids: list[str],
+               label_maps: dict[str, dict[int, list[int]]]) -> int:
+    """Take designs from the shared queue until none is free or the wall time is used up (see queue.py)."""
+    from .queue import DesignQueue
+    from .run_design import DesignRunner
+    from .sampling import design_profile
+    from .shard import ShardWriter
+
+    q = DesignQueue(args.queue)
+    work = Path(args.work_dir) if args.work_dir else Path(args.queue).parent / "work"
+    bm = _base(args, p)
+    runner = DesignRunner(p, bm.vertices, bm.triangles, work, solver=args.solver, threads=args.threads,
+                          keep_work=args.keep_work, log=_log, validate_geometry=not args.no_validate)
+    deadline = time.monotonic() + args.time_budget_h * 3600 if args.time_budget_h else None
+    _log(f"queue {q.root}: {len(ids)} designs, {sum(q.done(d) for d in ids)} finished; threads {runner.threads}, "
+         f"solver {runner.solver}")
+    n_ok = n_fail = 0
+    k = 0
+    while k < len(ids):
+        did = ids[k]
+        k += 1
+        c = q.claim(did)
+        if c is None:
+            continue
+        try:
+            t0 = time.monotonic()
+            d = by_id[did]
+            res = runner.run_design(did, d["params"], d["split"], label_maps[did], deadline=deadline,
+                                    round_index=args.round, profile=design_profile(p, d))
+            if res.status == "pending":
+                _log(f"{did}: PENDING ({res.reason}); work files kept, another process resumes it")
+                _log(f"done: ok {n_ok}, failed {n_fail}")
+                return 75
+            part = q.partial(did)
+            part.unlink(missing_ok=True)
+            with ShardWriter(part, p, round_index=args.round, manifest_seed=int(man.get("seed", 0)),
+                             param_names=man["param_names"], param_lo=man["param_lo"], param_hi=man["param_hi"]) as w:
+                w.write_design(res.record)
+            q.commit(did)
+            dt = time.monotonic() - t0
+            if res.status == "ok":
+                n_ok += 1
+                n_lab = int(res.record.mask.sum())
+                _log(f"{did}: ok in {dt:.0f} s = {dt * runner.threads / 3600:.2f} core-h, N={res.record.n_unknowns}, "
+                     f"{n_lab} excitations (resumed runs {res.runs_skipped})")
+                runner.cleanup(did)
+            else:
+                n_fail += 1
+        finally:
+            c.release()
+    _log(f"done: ok {n_ok}, failed {n_fail}; no free design left")
+    return 0
+
+
 def cmd_inspect(args: argparse.Namespace) -> int:
     from .inspect import main as imain
 
@@ -178,7 +253,7 @@ def cmd_pack(args: argparse.Namespace) -> int:
     kw = {}
     if args.subset:
         kw = dict(freq_indices=[int(i) for i in lst(args.freqs)] if args.freqs else None, coef=args.coef,
-                  eval_coef=args.eval_coef, field=args.field, seed=args.seed)
+                  eval_coef=args.eval_coef, field=args.field, seed=args.seed, coef_dtype=args.coef_dtype)
     build_dataset(paths, args.out, splits=lst(args.splits), design_ids=lst(args.designs),
                   max_per_split=args.max_per_split, include_failed=args.include_failed, log=_log, **kw)
     return 0
@@ -207,7 +282,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(sp: argparse.ArgumentParser) -> None:
-        sp.add_argument("--profile", default="pilot", help="pilot | large | large2 | ship1 | path to a profile JSON")
+        sp.add_argument("--profile", default="pilot", help="pilot | large | large2 | ship1 | uav1 | path to a profile JSON")
         sp.add_argument("--cache-dir", default=None, help="base-mesh / IGES cache (default $RKA_DATAGEN_CACHE or ./datagen_cache)")
         sp.add_argument("--cad", default=None, help="path of Closed-Duct_PRIME_model_s7.igs (default: download; not used by ship1)")
         sp.add_argument("--base-mesh", default=None, help="a ready base-mesh .npz (skips the CAD pipeline)")
@@ -231,13 +306,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--n-test-full", type=int, default=None, help="number of test designs simulated fully (default all)")
     sp.add_argument("--id-offset", type=int, default=0,
                     help="first design number (d{offset:06d}): a new manifest that extends an existing dataset")
+    sp.add_argument("--angles", type=int, default=None, help="random angles per design and frequency (both polarizations)")
+    sp.add_argument("--sweep-freqs", default=None, help="with --angles: frequency indices of the full phi sweeps of the "
+                    "first --n-test-full test designs (default all)")
+    sp.add_argument("--eval-first", action="store_true", help="order test, ood, val, train: the first n designs are a dataset")
     sp.add_argument("--no-validate", action="store_true", help="do not reject geometrically invalid designs")
     sp.set_defaults(fn=cmd_plan)
 
     sp = sub.add_parser("run", help="simulate a slice of the manifest (or a selection) into one shard")
     common(sp)
     sp.add_argument("--manifest", required=True)
-    sp.add_argument("--out", required=True, help="shard file (append-only, resumable)")
+    sp.add_argument("--out", default=None, help="shard file (append-only, resumable)")
+    sp.add_argument("--queue", default=None, metavar="DIR",
+                    help="instead of --out: take the next free design from DIR (one file per design) until none is left; "
+                         "start as many processes as you like, on any node that sees DIR")
+    sp.add_argument("--splits", default=None, help="comma list: only these splits (before --start / --count)")
     sp.add_argument("--start", type=int, default=0)
     sp.add_argument("--count", type=int, default=None)
     sp.add_argument("--designs", default=None, help="comma list of design ids (within the slice)")
@@ -283,6 +366,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--coef", default="all", help="current labels kept (train/val designs): all | none | "
                     "stride:K[:rotate] | count:N | phi:A,B[:theta|phi]")
     sp.add_argument("--eval-coef", default=None, help="current labels kept on test / ood designs (default: --coef)")
+    sp.add_argument("--coef-dtype", default="f32", choices=("f32", "f16"), help="f16: half precision currents, half the file")
     sp.add_argument("--field", default="all", help="far-field / sigma labels kept (same syntax; default all)")
     sp.add_argument("--seed", type=int, default=0, help="seed of count:N and of the rotation")
     sp.set_defaults(fn=cmd_pack, subset=True)

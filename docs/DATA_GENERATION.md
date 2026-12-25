@@ -207,6 +207,10 @@ ACCOUNT=<hesap> bash cluster/truba/submit_datagen.sh run
 bash cluster/truba/status.sh                           # ilerleme; takılan/süresi dolan görevler için aynı komutu YENİDEN çalıştır
 bash cluster/truba/submit_datagen.sh run               # yalnız eksik görevleri gönderir (task_NNNNN.done yok olanlar)
 
+# 5b) İHA ailesi (uav1): her tasarım yeniden ağlanır, N her tasarımda farklı; iş kuyruğu: cluster/truba/README.md
+FORCE=1 bash cluster/truba/setup_env.sh                                   # bir kez: rka_solve 0.2 (8 uyarım birlikte)
+PROFILE=uav1 MAX_DESIGNS=256 bash cluster/truba/submit_datagen.sh run     # yetmezse MAX_DESIGNS=512 ile aynı komut
+
 # 6) toplama: scratch 30 gün sonra silinir! Her parti bittikçe:
 bash cluster/truba/collect.sh                          # shard + manifest + log → ~/rka_surrogate_backup/<TAG>/
 MAX_GB=15 bash cluster/truba/collect.sh export         # + Drive/Colab için ince kopya (boyutu yazar)

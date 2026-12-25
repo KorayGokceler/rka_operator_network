@@ -23,7 +23,7 @@ import numpy as np
 
 from ..geometry import write_obj
 from ..geometry.meshcheck import check_design
-from ..geometry.families import make_morph
+from ..geometry.families import is_remeshed, make_morph
 from ..io.results import ResultFile
 from .profiles import C0, Profile
 from .shard import DesignRecord
@@ -108,21 +108,25 @@ class _Acc:
 
 
 class DesignRunner:
-    """Runs designs of one profile against a base mesh."""
+    """Runs designs of one profile against a base mesh (``None`` for a family whose designs are meshed one by one)."""
 
-    def __init__(self, profile: Profile, base_vertices: np.ndarray, triangles: np.ndarray, work_dir: str | Path,
+    def __init__(self, profile: Profile, base_vertices: Optional[np.ndarray], triangles: Optional[np.ndarray], work_dir: str | Path,
                  *, solver: str | None = None, threads: int | None = None, keep_work: bool = False,
                  log: Callable[[str], Any] = print, validate_geometry: bool = True,
                  morph: Any = None, extra_solver_args: list[str] | None = None):
         self.profile = profile
-        self.v0 = np.asarray(base_vertices, dtype=np.float64)
-        self.tri = np.asarray(triangles, dtype=np.int32)
+        self.remesh = is_remeshed(profile.base_geometry) if morph is None else bool(getattr(morph, "remesh", False))
+        self.v0 = None if self.remesh else np.asarray(base_vertices, dtype=np.float64)
+        self.tri = None if self.remesh else np.asarray(triangles, dtype=np.int32)
         self.work = Path(work_dir)
         self.solver = solver_path(solver)
         self.threads = int(threads or profile.threads)
         self.keep_work = keep_work
         self.log = log
         self.validate_geometry = validate_geometry
+        if morph is None and self.remesh:
+            from ..geometry.uav import UavMesher
+            morph = UavMesher(profile.mesh_edge_m)
         self.morph = morph or make_morph(profile.base_geometry, self.v0, self.tri)
         self.extra_args = extra_solver_args or []
         self._base_report: Optional[dict[str, Any]] = None
@@ -140,6 +144,33 @@ class DesignRunner:
         rep = check_design(v, self.tri, base=self.base_report() if self.validate_geometry else None,
                            lambda_min_m=self.profile.lambda_min_m, intersections=self.validate_geometry)
         return v, rep
+
+    def _mesh_design(self, pv: np.ndarray, ddir: Path) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+        """(vertices, triangles, report) of one design; a remeshed design is kept in ``mesh.npz`` so that a resumed design
+        continues on exactly the mesh its finished solver runs used."""
+        if not self.remesh:
+            v, rep = self.morph_design(pv)
+            return v, self.tri, rep
+        cache = ddir / "mesh.npz"
+        if cache.is_file():
+            try:
+                with np.load(cache, allow_pickle=False) as d:
+                    if np.array_equal(d["params"], pv):
+                        return d["v"], d["t"], json.loads(str(d["report"]))
+            except Exception:  # noqa: BLE001 - cut off while being written: mesh again
+                pass
+        v, t = self.morph.mesh(pv)
+        rep = check_design(v, t, lambda_min_m=self.profile.lambda_min_m, intersections=self.validate_geometry)
+        if rep["min_angle_deg"] < 0.05:
+            rep["valid"] = False
+            rep["reasons"].append(f"degenerate triangle ({rep['min_angle_deg']:.3f} deg)")
+        for old in ddir.glob("f*"):                                       # solver runs of another mesh
+            old.unlink()
+        (ddir / "mesh.obj").unlink(missing_ok=True)
+        tmp = ddir / "mesh.tmp.npz"
+        np.savez(tmp, v=v, t=t, params=pv, report=json.dumps(rep, default=float))
+        tmp.replace(cache)
+        return v, t, rep
 
     # -- solver job ----------------------------------------------------------------
     def _job(self, mesh_file: Path, fi: int, run: SolverRun) -> dict[str, Any]:
@@ -297,15 +328,17 @@ class DesignRunner:
         design_deadline = t_begin + p.design_timeout_s
         mesh_q: dict[str, Any] = {}
         try:
-            v, mesh_q = self.morph_design(pv)
+            v, tri, mesh_q = self._mesh_design(pv, ddir)
         except Exception as exc:  # noqa: BLE001 - recorded, not raised
-            return self._failed(design_id, pv, split, f"morph error: {exc}", mesh_q, round_index, t_begin)
+            return self._failed(design_id, pv, split, f"{'mesh' if self.remesh else 'morph'} error: {exc}", mesh_q, round_index, t_begin)
         if self.validate_geometry and not mesh_q.get("valid", True):
             return self._failed(design_id, pv, split, "invalid geometry: " + "; ".join(mesh_q["reasons"]), mesh_q,
                                 round_index, t_begin)
         mesh_file = ddir / "mesh.obj"
         if not mesh_file.is_file():
-            write_obj(str(mesh_file), v, self.tri)
+            tmp_obj = ddir / "mesh.tmp.obj"
+            write_obj(str(tmp_obj), v, tri)
+            tmp_obj.replace(mesh_file)
         Nf, Na, Np = p.n_freq, p.n_phi, p.n_pol
         nan = np.nan
         acc = _Acc(sigma=np.full((Nf, Na, Np, 2), nan, np.float32), ff_re=np.full((Nf, Na, Np, 2), nan, np.float32),
@@ -429,7 +462,8 @@ class DesignRunner:
             with ResultFile(ddir / src[0]) as rf:
                 return rf.coefficients(src[1])
 
-        dv = float(np.abs(np.asarray(solved_v) - morphed_v).max())
+        same = np.shape(solved_v) == np.shape(morphed_v)
+        dv = float(np.abs(np.asarray(solved_v) - morphed_v).max()) if same else float("nan")
         rec = DesignRecord(
             design_id=design_id, params=pv, split=split, status="ok", round=round_index, n_unknowns=n_unknowns,
             solver_method=method, mesh_quality=mesh_q, vertices=np.asarray(solved_v), triangles=np.asarray(solved_t),

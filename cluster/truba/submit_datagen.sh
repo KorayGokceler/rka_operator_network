@@ -11,6 +11,12 @@
 # `run` goes to a pool of CPU partitions (GEN_PARTITIONS in config.sh, default orfoz:56,hamsi:28,barbun:20): the
 # tasks start wherever cores are free.  GEN_PARTITIONS="barbun:40,orfoz:56" changes the pool; PARTITION=barbun gives
 # one partition only (the old behaviour).  Re-running while workers are queued or running is safe (claims).
+#
+# Design queue (QUEUE=1, default for PROFILE=uav1; queue.sbatch):
+#   PROFILE=uav1 bash cluster/truba/submit_datagen.sh scaling                 # cores per process: a 15 min measurement
+#   PROFILE=uav1 bash cluster/truba/submit_datagen.sh pilot                   # 8 train designs, one job; they count
+#   PROFILE=uav1 MAX_DESIGNS=256 bash cluster/truba/submit_datagen.sh run     # the first 256 designs of the manifest
+#   PROFILE=uav1 MAX_DESIGNS=512 bash cluster/truba/submit_datagen.sh run     # later: 256 more in the same dataset
 set -euo pipefail
 TRUBA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export TRUBA_DIR
@@ -18,6 +24,8 @@ MODE=${1:-run}; shift || true
 DRY=0; EXTRA=()
 for a in "$@"; do [ "$a" = --dry-run ] && DRY=1 || EXTRA+=("$a"); done
 if [ "$DRY" = 1 ]; then export DRY_RUN=1 SBATCH_CMD="$TRUBA_DIR/dry_sbatch.sh"; fi
+QPILOT=0
+if [ "$MODE" = pilot ] && [ "${PROFILE:-}" = uav1 ]; then QPILOT=1; MODE=run; fi
 if [ "$MODE" = pilot ]; then export TEST_PILOT=1 PROFILE=${PROFILE:-large}; MODE=run; fi
 [ "${TEST_PILOT:-0}" = 1 ] && [ "$MODE" = run ] && export GEN_PILOT_SELECTION=1
 if [ "${TEST_PILOT:-0}" = 1 ]; then   # one design per task, 3 tasks, shorter limit
@@ -42,6 +50,14 @@ prepare() {
   [ -f "$MANIFEST_SRC" ] || { echo "manifest $MANIFEST_SRC not found (python -m rka_py.datagen plan ...)" >&2; exit 1; }
   cp -n "$MANIFEST_SRC" "$MANIFEST"
   container_prefix
+  if [ "$PROFILE" = uav1 ]; then                             # every design has its own mesh: no base mesh
+    local v; v=$("${CX[@]}" rka_solve --version 2> /dev/null | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1 || true)
+    case "$v" in
+      ""|0.1.*) echo "the image $CONTAINER has rka_solve ${v:-?}; the UAV profile needs 0.2 (8 excitations solved together)." >&2
+                echo "rebuild it first:  FORCE=1 bash cluster/truba/setup_env.sh" >&2; exit 1 ;;
+    esac
+    return 0
+  fi
   # base mesh (heals the IGES model, ~25 s; needs the IGES file in $CACHE_DIR or internet to download it)
   srun $(sbatch_common debug) -N 1 -n 1 -c 4 --time=0:30:00 --job-name=rka_base \
     "${CX[@]}" python3 -m rka_py.datagen base --profile "$PROFILE" --cache-dir "$CACHE_DIR" > /dev/null
@@ -142,9 +158,58 @@ submit_pool() {   # one worker array per partition of GEN_PARTITIONS; the worker
   echo "  SLURM's core limit holds across the partitions (more workers just wait: AssocGrpCpuLimit)"
 }
 
+submit_queue() {   # worker jobs of the design queue on every partition; any mix of running jobs works
+  local n_all left spec p c m procs size mem JID any=0 errf idle
+  n_all=$(grep -c '"id": "d' "$MANIFEST_SRC"); [ -n "${MAX_DESIGNS:-}" ] && [ "$MAX_DESIGNS" -lt "$n_all" ] && n_all=$MAX_DESIGNS
+  left=$(( n_all - $( (ls "$SHARD_DIR"/shard_d*.h5 2> /dev/null || true) | wc -l) ))
+  if [ "$QPILOT" = 1 ]; then
+    export QUEUE_SPLITS=train MAX_DESIGNS=${PILOT_DESIGNS:-8}; left=$MAX_DESIGNS
+    GEN_PARTITIONS=$PARTITION:$CPUS JOB_ROUNDS=1
+  fi
+  echo "profile $PROFILE  TAG $TAG → $OUT_DIR"
+  echo "  design queue: $left of $n_all designs left; ~$PROC_THREADS cores per process; core limit $CORE_LIMIT ($CORE_LIMIT_SRC); wall $TIME"
+  [ "$left" -gt 0 ] || { echo "  nothing to submit"; return; }
+  [ "$DRY" = 1 ] || mkdir -p "$LOG_DIR" "$SHARD_DIR"
+  errf=$(mktemp)
+  IFS=, read -ra specs <<< "$GEN_PARTITIONS"
+  for spec in "${specs[@]}"; do
+    p=${spec%%:*}; c=${spec#*:}; [ "$c" = "$spec" ] && c=$CPUS
+    if [ "$DRY" != 1 ] && command -v sinfo > /dev/null && [ -z "$(sinfo -h -p "$p" -o %P 2> /dev/null)" ]; then
+      echo "  $p: no such partition, skipped"; continue
+    fi
+    idle=$( (sinfo -h -p "$p" -o %C 2> /dev/null || true) | head -1 | cut -d/ -f2)
+    procs=$(( (c + PROC_THREADS / 2) / PROC_THREADS )); [ "$procs" -ge 1 ] || procs=1
+    mem=${MEM:-$(( procs * PROC_MEM_GB ))G}
+    m=$(( CORE_LIMIT / c )); [ "$m" -ge 1 ] || m=1
+    # enough jobs for the open designs, at most JOB_ROUNDS wall times one after the other (idle ones cancel themselves)
+    size=$(( (left + procs - 1) / procs )); [ "$size" -le $(( m * ${JOB_ROUNDS:-3} )) ] || size=$(( m * ${JOB_ROUNDS:-3} ))
+    while :; do
+      if JID=$($SBATCH_CMD --parsable $(sbatch_common "$p") -c "$c" --mem="$mem" -t "$TIME" --array="0-$(( size - 1 ))%$m" \
+            --job-name="rka_${PROFILE}" -o "$LOG_DIR/queue_${p}_%A_%a.out" --export=ALL "$TRUBA_DIR/queue.sbatch" 2> "$errf"); then
+        cat "$errf" >&2
+        echo "  $p: $size jobs of $c cores = $procs processes, --mem $mem, <= $m at a time (idle cores now: ${idle:-?}) → job $JID"
+        any=1; break
+      elif grep -qi 'MaxSubmit' "$errf" && [ "$size" -gt 1 ]; then
+        size=$(( size / 2 )); echo "  $p: per-user submit limit reached, retrying with $size jobs"
+      else
+        cat "$errf" >&2; echo "  $p: sbatch refused the job, skipped" >&2; break
+      fi
+    done
+  done
+  rm -f "$errf"
+  [ "$any" = 1 ] || { echo "no partition accepted the jobs" >&2; exit 1; }
+}
+
 case "$MODE" in
+  scaling)
+    prepare
+    [ "$DRY" = 1 ] || mkdir -p "$LOG_DIR"
+    JID=$($SBATCH_CMD --parsable $(sbatch_common "$PARTITION") -c "$CPUS" --mem="${MEM:-100G}" -t 0-01:30:00 --job-name=rka_scaling \
+          -o "$LOG_DIR/scaling_%j.out" --export=ALL "$TRUBA_DIR/scaling.sbatch")
+    echo "job $JID; result: cat $LOG_DIR/scaling_*.out" ;;
   prepare) prepare ;;
   run)     prepare
+           if [ "$QUEUE" = 1 ]; then submit_queue; exit 0; fi
            if [ -n "$GEN_PARTITIONS" ] && [ -z "$_USER_PARTITION" ] && [ "${TEST_PILOT:-0}" != 1 ]; then submit_pool
            else submit; fi ;;
   select)  # active-learning round: tasks over the designs named in the selection file
@@ -156,5 +221,5 @@ case "$MODE" in
     # tasks run over the UNIQUE designs named in the selection (same order as `run --selection`)
     PILOT_DESIGNS=$(grep -o '"design_id": *"[^"]*"' "$SELFILE" | sort -u | wc -l)
     prepare; submit ;;
-  *) echo "usage: submit_datagen.sh prepare|run|pilot|select [--dry-run]" >&2; exit 2 ;;
+  *) echo "usage: submit_datagen.sh prepare|run|pilot|scaling|select [--dry-run]" >&2; exit 2 ;;
 esac

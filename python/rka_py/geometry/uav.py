@@ -319,3 +319,35 @@ def spec_from_params(params: dict[str, float], base: UavSpec | None = None) -> U
     if unknown:
         raise KeyError(f"unknown UAV parameters: {sorted(unknown)}")
     return UavSpec(**{**d, **{k: float(x) for k, x in params.items()}})
+
+
+UAV_BASE_GEOMETRY = "generic-uav-v1"
+UAV_PARAM_NAMES = tuple(p.name for p in UAV_PARAMS)
+
+
+class UavMesher:
+    """Design parameters -> a NEW mesh.  Unlike the morph families every design has its own triangles and its own
+    number of unknowns."""
+
+    remesh = True
+
+    def __init__(self, edge_length_m: float):
+        self.edge = float(edge_length_m)
+
+    def param_vector(self, params: dict[str, float] | np.ndarray) -> np.ndarray:
+        if isinstance(params, dict):
+            base = UavSpec().to_dict()
+            unknown = set(params) - set(UAV_PARAM_NAMES)
+            if unknown:
+                raise KeyError(f"unknown UAV parameters: {sorted(unknown)}")
+            return np.array([float(params.get(n, base[n])) for n in UAV_PARAM_NAMES])
+        a = np.asarray(params, dtype=float).ravel()
+        if a.size != len(UAV_PARAMS):
+            raise ValueError(f"expected {len(UAV_PARAMS)} parameters, got {a.size}")
+        return a
+
+    def spec(self, params: dict[str, float] | np.ndarray) -> UavSpec:
+        return spec_from_params(dict(zip(UAV_PARAM_NAMES, self.param_vector(params))))
+
+    def mesh(self, params: dict[str, float] | np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return generic_uav(self.edge, self.spec(params))

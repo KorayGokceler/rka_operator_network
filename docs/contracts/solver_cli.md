@@ -31,6 +31,8 @@ rka_solve --config job.json --output result.h5 [--threads N]
                                      // auto: mom -> direct (LU, all excitations reuse one factorization);
                                      //       mlfma -> gmres
     "restart": 50, "tol": 1e-3, "max_iter": 1000,
+    "block_size": 1,                 // 8, 16, ... 64: MLFMA + GMRES solves that many excitations together (block GMRES;
+                                     // restart = block steps kept, 64 bytes x N each per 8 excitations); needs rka_solve >= 0.2
     "preconditioner": "auto",        // auto | none | block_jacobi | ilu0 | sai
     "initial_guess": "/abs/guess.h5" // optional: Krylov initial guess x0 per excitation (see below); ignored by `direct`
   },

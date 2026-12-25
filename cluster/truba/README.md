@@ -12,10 +12,40 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
-| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`, `ship1_v1.json`) |
+| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`, `ship1_v1.json`, `uav1_v1.json`) |
 | `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
 | `submit_dataset.sh`, `dataset.sbatch` | one dataset file for the UI: `pack` (every design, every label) / `subset` (a smaller file cut from it), see below |
 | `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
+
+## UAV family: `uav1` (N ~ 400k, a new mesh for every design)
+
+`uav1` is the parametric small UAV (`rka_py/geometry/uav.py`, 34 parameters, span 1.7-2.3 m) at 8.7-9.65 GHz, theta 85
+deg. No base mesh and no morph: every design is meshed from scratch at 3.1 mm, so every design has its own number of
+unknowns (N ~ 340-460k) and its own triangles in the shard. Per design: 3 frequencies x 20 random angles x 2
+polarizations = 120 solves (one random angle in each 9 deg sector, other angles at every frequency); every solved current
+is stored (~0.4 GB per design). `manifests/uav1_v1.json` holds 1024 designs in the order 32 test, 32 val, 960 train
+(Sobol order; the first 4 test designs have a full 0.5 deg phi sweep at 9.65 GHz), so **the first n designs are a
+complete smaller dataset**: `MAX_DESIGNS=256` now, `MAX_DESIGNS=512` later continues in the same folder.
+
+The solver treats 8 excitations together (`solver.block_size`, rka_solve >= 0.2), so the image must be rebuilt once.
+
+**Design queue** (`queue.sbatch`, `QUEUE=1`, default for `uav1`): a job of 56 (barbun: 20) cores runs 8 (3) processes
+pinned to ~7 cores each; every process takes the next free design from `shards/` until none is left. Compared with the
+fixed slices of `gen_shard.sbatch` no process waits for the slowest design of its job, a job queues once instead of
+once per task, and all cores are used on every partition. A dead process loses nothing: its claim expires after 15
+min and the next process continues at the finished frequency. Extra workers may be added at any time.
+
+```bash
+FORCE=1 bash cluster/truba/setup_env.sh                            # once: image with rka_solve 0.2
+PROFILE=uav1 bash cluster/truba/submit_datagen.sh scaling          # optional, ~15 min: best PROC_THREADS (4 / 7 / 14 / 28)
+PROFILE=uav1 bash cluster/truba/submit_datagen.sh pilot            # 8 train designs, one job (they count)
+PROFILE=uav1 bash cluster/truba/status.sh                          # finished designs, mean core-hours per design
+PROFILE=uav1 MAX_DESIGNS=256 bash cluster/truba/submit_datagen.sh run
+PROFILE=uav1 bash cluster/truba/submit_dataset.sh pack
+PROFILE=uav1 bash cluster/truba/submit_dataset.sh subset uav1_kucuk --coef count:60 --eval-coef count:30 --coef-dtype f16
+```
+
+Settings: `PROC_THREADS` (7), `PROC_MEM_GB` (10), `JOB_ROUNDS` (3: at most that many wall times are queued per slot).
 
 ## Ship family: `ship1` (generic frigate, N ~ 133k)
 

@@ -20,7 +20,7 @@ EXTRA_BIND=${EXTRA_BIND:-}             # more comma-separated host paths to moun
 BACKUP_DIR=${BACKUP_DIR:-$HOME/rka_surrogate_backup}   # collect.sh target (home: 2 TB quota, no purge)
 
 # ── which dataset ───────────────────────────────────────────────────────────
-PROFILE=${PROFILE:-large}              # pilot (18k MoM) | large / large2 (9 freq, MLFMA) | ship1 (frigate, N~133k) - datagen/profiles.py
+PROFILE=${PROFILE:-large}              # pilot (18k MoM) | large / large2 (9 freq, MLFMA) | ship1 (frigate, N~133k) | uav1 (UAV, N~400k, own mesh per design) - datagen/profiles.py
 MANIFEST_SRC=${MANIFEST_SRC:-$REPO_DIR/cluster/truba/manifests/${PROFILE}_v1.json}   # committed manifest (plan output)
 TEST_PILOT=${TEST_PILOT:-0}            # 1: "pilot of the large profile": 3 designs x 1 frequency x all excitations
 if [ -z "${TAG:-}" ]; then             # one TAG = one consistent dataset; change it when the manifest / profile changes
@@ -42,8 +42,15 @@ fi
 case "$PROFILE" in
   pilot) _P=barbun; _C=20; _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
   ship1) _P=barbun; _C=20; _MEM=48G; _T=1-00:00:00; _DPT=2 ;;   # generic frigate, MLFMA N~133k: 2 designs / task
+  uav1)  _P=orfoz; _C=56; _MEM=""; _T=0-12:00:00; _DPT=1; QUEUE=${QUEUE:-1} ;;   # UAV N~400k: design queue, see below
   *)     _P=barbun; _C=20; _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
 esac
+# QUEUE=1 (default for uav1): worker jobs on every partition of GEN_PARTITIONS; each job runs processes of ~PROC_THREADS
+# cores and every process takes the next free design until none is left (queue.sbatch).  MAX_DESIGNS=n: only the first n
+# designs of the manifest (raise it later and run again: the finished ones are kept).
+QUEUE=${QUEUE:-0}
+PROC_THREADS=${PROC_THREADS:-7}        # cores per process; `submit_datagen.sh scaling` measures the best value
+PROC_MEM_GB=${PROC_MEM_GB:-10}         # memory per process (N~450k, 8 excitations at once: ~7 GB)
 detect_core_limit() {   # prints the concurrent-core limit SLURM reports for $USER (empty: none found)
   command -v sacctmgr > /dev/null 2>&1 || return 0
   local v q

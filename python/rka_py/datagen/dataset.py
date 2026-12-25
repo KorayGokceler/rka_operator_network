@@ -20,6 +20,10 @@ labels).  A spec picks from the excitations that HAVE that label in the input:
 * ``phi:A,B,..[:pol]`` -- the excitations at these phi angles (degrees; nearest grid angle), both polarizations or
   only ``theta`` / ``phi``
 
+``--coef-dtype f16`` stores the currents in half precision (half the size; relative error ~2e-4, far below the solver
+tolerance; the readers convert to float32).  Designs whose frequencies were solved at different excitations: a spec picks
+from the union of the frequencies, rows that were never solved take no space.
+
 Frequencies (``--freqs``, indices of the grid) are cut from every per-frequency array.  Designs: ``--splits``,
 ``--designs`` (ids), ``--max-per-split`` (first N ids of each split).  A design id found in several inputs: the ok
 group of the highest round, then the one with more stored currents, then the later file.
@@ -151,7 +155,7 @@ def _choose(files: dict[str, h5py.File]) -> dict[str, str]:
 def build_dataset(inputs: Iterable[str], out: str, *, splits: Optional[list[str]] = None,
                   design_ids: Optional[list[str]] = None, max_per_split: Optional[int] = None,
                   freq_indices: Optional[list[int]] = None, coef: str = "all", eval_coef: Optional[str] = None,
-                  field: str = "all", seed: int = 0, include_failed: bool = False,
+                  field: str = "all", seed: int = 0, include_failed: bool = False, coef_dtype: str = "f32",
                   log: Callable[[str], None] = print) -> dict[str, Any]:
     """Write ONE dataset file from shards / packs (see the module doc).  Returns a report dict."""
     t0 = time.time()
@@ -205,9 +209,11 @@ def build_dataset(inputs: Iterable[str], out: str, *, splits: Optional[list[str]
                     kept.append(d)
                     cnt[sp] = cnt.get(sp, 0) + 1
             ids = kept
-        plain = all_f and sc.kind == "all" and se.kind == "all" and sf.kind == "all"
+        if coef_dtype not in ("f32", "f16"):
+            raise SystemExit("--coef-dtype is f32 or f16")
+        plain = coef_dtype == "f32" and all_f and sc.kind == "all" and se.kind == "all" and sf.kind == "all"
         spec = {"splits": splits, "design_ids": design_ids, "max_per_split": max_per_split, "freq_indices": fidx,
-                "coef": sc.text, "eval_coef": se.text, "field": sf.text, "seed": seed}
+                "coef": sc.text, "eval_coef": se.text, "field": sf.text, "seed": seed, "coef_dtype": coef_dtype}
         tmp = str(out) + ".tmp"
         Path(tmp).parent.mkdir(parents=True, exist_ok=True)
         if os.path.exists(tmp):
@@ -238,7 +244,7 @@ def build_dataset(inputs: Iterable[str], out: str, *, splits: Optional[list[str]
                 else:
                     d = dg.create_group(did)
                     _copy_selected(g, d, fidx, all_f, sc if sp not in ("test", "ood") else se, sf, phi_deg, pols, E,
-                                   seed, did)
+                                   seed, did, np.float16 if coef_dtype == "f16" else np.float32)
                 if "triangles" not in g and "topology" in f:
                     if p not in topo_of:
                         topo_of[p] = _topology(f["topology"])
@@ -284,7 +290,7 @@ def build_dataset(inputs: Iterable[str], out: str, *, splits: Optional[list[str]
 
 
 def _copy_selected(g: h5py.Group, d: h5py.Group, fidx: list[int], all_f: bool, sc: ExcSpec, sf: ExcSpec,
-                   phi_deg: np.ndarray, pols: list[str], E: int, seed: int, did: str) -> None:
+                   phi_deg: np.ndarray, pols: list[str], E: int, seed: int, did: str, dtype: Any = np.float32) -> None:
     """One ok design with the frequency cut, the current-label and the field-label selection."""
     for k, v in g.attrs.items():
         if k in FREQ_ATTRS and np.ndim(v) == 1 and not all_f:
@@ -322,10 +328,16 @@ def _copy_selected(g: h5py.Group, d: h5py.Group, fidx: list[int], all_f: bool, s
     if "coeff_re" not in g:
         return
     n = int(g["coeff_re"].shape[2])
-    kw = dict(shape=(len(fidx), len(slots), n), dtype=np.float32, chunks=(1, 1, n) if slots and n else None)
+    kw = dict(shape=(len(fidx), len(slots), n), dtype=dtype, fillvalue=np.nan, chunks=(1, 1, n) if slots and n else None)
     cre, cim = d.create_dataset("coeff_re", **kw), d.create_dataset("coeff_im", **kw)
     sre, sim = g["coeff_re"], g["coeff_im"]
     for j, s in enumerate(slots):
         for a, fi in enumerate(fidx):
-            cre[a, j] = sre[fi, s]
-            cim[a, j] = sim[fi, s]
+            re, im = sre[fi, s], sim[fi, s]
+            if not np.isfinite(re).any():                     # not solved at this frequency: takes no space
+                continue
+            if dtype == np.float16:
+                rms = float(np.sqrt(np.nanmean(np.square(re, dtype=np.float64) + np.square(im, dtype=np.float64))))
+                if not 1e-4 < rms < 1e2 or max(np.nanmax(np.abs(re)), np.nanmax(np.abs(im))) > 6e4:
+                    raise SystemExit(f"{did}: currents of rms {rms:.1e} do not fit half precision (use --coef-dtype f32)")
+            cre[a, j], cim[a, j] = re.astype(dtype), im.astype(dtype)

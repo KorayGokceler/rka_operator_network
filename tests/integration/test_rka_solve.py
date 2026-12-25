@@ -312,6 +312,28 @@ def test_mlfma_vs_dense_and_mie(run_solver, meshes):
         assert c["iterations"] > 3 and c["residuals"][-1] <= 1e-4 and c["residuals"][0] > c["residuals"][-1]
 
 
+def test_block_gmres_equals_single_solves(run_solver, meshes):
+    """solver.block_size 8: 11 angles x 2 polarizations (blocks of 8, 8 and 6) give the RCS of the one-by-one solves; two
+    equal angles make the right-hand sides of a block dependent (finished by plain GMRES)."""
+    if not _mlfma_available(run_solver, meshes):
+        pytest.skip("no MLFMA in this build")
+    for phis in ([float(x) for x in range(0, 110, 10)], [0.0, 1e-7, 40.0, 80.0]):
+        exc = {"mode": "monostatic", "theta_deg": 60.0, "phi_deg": phis, "polarizations": ["theta", "phi"]}
+        base = dict(method="mlfma", excitation=exc, outputs={"save_currents": "none", "save_coefficients": True})
+        one = run_solver(job(meshes["sphere_ka6"], solver={"type": "gmres", "tol": 1e-4}, **base))
+        blk = run_solver(job(meshes["sphere_ka6"], solver={"type": "gmres", "tol": 1e-4, "block_size": 8}, **base))
+        assert one.rc == 0 and blk.rc == 0, blk.stderr
+        done = blk.of("excitation_done")
+        assert [e["excitation"] for e in done] == list(range(2 * len(phis))) and max(e["residual"] for e in done) <= 1.05e-4
+        with ResultFile(one.output) as a, ResultFile(blk.output) as b:
+            assert np.allclose(a.sigma_m2(), b.sigma_m2(), rtol=1e-3, atol=1e-3 * a.sigma_m2().max())
+            for e in range(2 * len(phis)):
+                x, y = a.coefficients(e), b.coefficients(e)
+                assert np.linalg.norm(x - y) < 2e-3 * np.linalg.norm(x)
+    bad = run_solver(job(meshes["sphere_ka1"], solver={"block_size": 5}, excitation=mono(0.0)))
+    assert bad.rc == 2
+
+
 def test_mlfma_sigterm_cancellation(run_solver, solver_bin, meshes, tmp_path):
     if not _mlfma_available(run_solver, meshes):
         pytest.skip("rka_solve was built without MLFMA")
