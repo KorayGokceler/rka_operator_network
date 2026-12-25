@@ -64,7 +64,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         get_monitor().start()                    # CPU / GPU usage history of the training page
         if settings.dataset_dirs or settings.model_dirs:
             get_catalog(settings).ensure()       # scan the (Drive) dataset folders in the background right away
-        log.info("RKA backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
+        log.info("Crest Studio backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
         try:
             yield
         finally:
@@ -72,7 +72,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             await manager.stop()
             await geoms.stop()
 
-    app = FastAPI(title="RKA RCS Backend", version=settings.version, lifespan=lifespan)
+    app = FastAPI(title="Crest Studio API", version=settings.version, lifespan=lifespan)
     app.state.rka = AppState(settings=settings, store=store, manager=manager, geoms=geoms)
 
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,

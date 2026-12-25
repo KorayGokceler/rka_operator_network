@@ -7,7 +7,7 @@ const OUT = process.env.OUT_DIR || path.join(__dirname, '..', 'screenshots');
 
 (async () => {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'tr-TR' });
   const problems = [];
   page.on('console', (m) => {
     const t = m.text();
@@ -60,7 +60,7 @@ const OUT = process.env.OUT_DIR || path.join(__dirname, '..', 'screenshots');
 
   await page.selectOption('select[aria-label="Sonuç görmek için tamamlanmış bir iş seçin"]', { label: 'Plaka monostatik 1 GHz' });
   await page.waitForTimeout(800);
-  await page.getByRole('tab', { name: '3B RKA deseni' }).click();
+  await page.getByRole('tab', { name: '3B RCS deseni' }).click();
   await page.waitForSelector('[data-testid="colorbar"]', { timeout: 30000 });
   await shot('07-rka-deseni-3b', 3000);
 
