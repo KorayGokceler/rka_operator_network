@@ -1,4 +1,4 @@
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import { fetchResultFile, urls } from '../../api/client';
 import { downloadBlob } from '../../lib/format';
 import { toastError } from '../../store/ui';
@@ -11,7 +11,8 @@ import { countExcitations } from '../../lib/angles';
 const isMock = import.meta.env.VITE_MOCK === '1' || import.meta.env.VITE_MOCK === 'true';
 
 export function SummaryCard({ job }: { job: Job }) {
-  const s = tr.results.summary;
+  const i18n = useT();
+  const s = i18n.results.summary;
   const cfg = job.config;
   const N = job.mesh_info?.n_unknowns;
   return (
@@ -24,7 +25,7 @@ export function SummaryCard({ job }: { job: Job }) {
             [s.unknowns, N ? formatInt(N) : '—'],
             [s.method, job.setup_info ? (job.setup_info.method === 'mlfma' ? 'MLFMA' : 'MoM') : '—'],
             [s.formulation, job.setup_info?.formulation ?? '—'],
-            [s.mode, cfg.excitation.mode === 'monostatic' ? tr.setup.monostatic : tr.setup.bistatic],
+            [s.mode, cfg.excitation.mode === 'monostatic' ? i18n.setup.monostatic : i18n.setup.bistatic],
             [s.excitations, formatInt(countExcitations(cfg.excitation))],
             [s.totalTime, formatDuration(job.summary?.seconds)],
             [s.peakMemory, formatBytes(job.summary?.peak_memory_bytes)],

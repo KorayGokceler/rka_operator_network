@@ -9,6 +9,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError, parseMeshBin, requestArrayBuffer, requestJson } from './client';
 import type { MeshData, Polarization } from './types';
+import { getT } from '../i18n';
 
 export interface DemoParamSpec {
   name: string;
@@ -238,7 +239,7 @@ export function decodeF16(u16: Uint16Array, scale = 1): Float32Array {
 
 export function parseDemoPayload(buf: ArrayBuffer, clientMs = 0): DemoPayload {
   const magic = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
-  if (buf.byteLength < 8 || String.fromCharCode(...magic) !== 'RKAD') throw new Error('demo yanıtı bozuk');
+  if (buf.byteLength < 8 || String.fromCharCode(...magic) !== 'RKAD') throw new Error(getT().errors.demoCorrupt);
   const n = new DataView(buf).getUint32(4, true);
   const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, n))) as DemoMeta & {
     arrays: { name: string; dtype: 'f32' | 'f16'; offset: number; count: number }[];
@@ -246,7 +247,7 @@ export function parseDemoPayload(buf: ArrayBuffer, clientMs = 0): DemoPayload {
   const raw: Record<string, Float32Array | Uint16Array> = {};
   for (const a of meta.arrays) {
     const bytes = a.count * (a.dtype === 'f32' ? 4 : 2);
-    if (a.offset + bytes > buf.byteLength) throw new Error('demo yanıtı kısa');
+    if (a.offset + bytes > buf.byteLength) throw new Error(getT().errors.demoShort);
     const slice = buf.slice(a.offset, a.offset + bytes);
     raw[a.name] = a.dtype === 'f32' ? new Float32Array(slice) : new Uint16Array(slice);
   }
@@ -266,7 +267,7 @@ export const getDemoFamilies = (refresh = false) =>
 
 export async function getDemoBaseMesh(familyId: string): Promise<MeshData> {
   const buf = await requestArrayBuffer(`/demo/families/${encodeURIComponent(familyId)}/mesh.bin`);
-  if (!buf) throw new ApiError(500, 'taban ağ alınamadı');
+  if (!buf) throw new ApiError(500, getT().errors.baseMesh);
   return parseMeshBin(buf);
 }
 
@@ -302,7 +303,7 @@ async function postBinary(path: string, body: unknown, signal?: AbortSignal): Pr
     if (buf) return parseDemoPayload(buf, performance.now() - t0);
     if (signal?.aborted) break;
   }
-  throw new ApiError(499, 'istek yenisiyle değiştirildi');
+  throw new ApiError(499, getT().errors.superseded);
 }
 
 export const postDemoMorph = (family: string, params: Record<string, number>, signal?: AbortSignal) =>

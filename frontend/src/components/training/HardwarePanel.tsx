@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react';
-import { tr } from '../../i18n/tr';
+import { bt, useT } from '../../i18n';
 import type { Hardware, ModelSize, ProbeStatus, Tuned } from '../../api/training';
 import { formatBytes } from '../../lib/format';
 import { formatNum, formatParams, formatShortDuration, formatValue } from '../../lib/training';
 import { Check, KV, Panel, ProgressBar, Spinner } from '../ui';
 
-const t = tr.training;
 
 export function HardwareSummary({ hw }: { hw: Hardware }) {
+  const t = useT().training;
   const items: [string, ReactNode][] = [];
   if (hw.gpus.length) {
     hw.gpus.forEach((g) =>
@@ -55,6 +55,8 @@ export function HardwarePanel(props: {
   modelSize: ModelSize | null;
   maxSteps: number | null;
 }) {
+  const t = useT().training;
+  const i18n = useT();
   const { tuned, probe } = props;
   const [showTrials, setShowTrials] = useState(false);
   const reasons = tuned ? Object.entries(tuned.reasons) : [];
@@ -95,15 +97,15 @@ export function HardwarePanel(props: {
         {running && probe && (
           <div className="stack" style={{ gap: 4 }}>
             <ProgressBar fraction={probe.fraction || 0} />
-            <span className="small muted">{probe.message || t.probing}</span>
+            <span className="small muted">{bt(probe.message) || t.probing}</span>
           </div>
         )}
         {probe && (probe.status === 'failed' || probe.status === 'lost') && (
           <div className="alert err">
-            {t.probeFailed}: {probe.error || probe.message}
+            {t.probeFailed}: {bt(probe.error || probe.message)}
           </div>
         )}
-        {props.tuneError && <div className="alert err">{props.tuneError}</div>}
+        {props.tuneError && <div className="alert err">{bt(props.tuneError)}</div>}
 
         {props.autoOn && tuned && (
           <>
@@ -123,14 +125,14 @@ export function HardwarePanel(props: {
                     <td className="mono tr-ellipsis" title={formatValue(valueOf(k))}>
                       {formatValue(valueOf(k))}
                     </td>
-                    <td className="small muted">{why}</td>
+                    <td className="small muted">{bt(why)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             {tuned.notes.map((n, i) => (
               <div key={i} className="alert info">
-                {n}
+                {bt(n)}
               </div>
             ))}
           </>
@@ -145,14 +147,14 @@ export function HardwarePanel(props: {
                   {formatParams(props.modelSize.n_params)} {t.params} · {formatBytes(props.modelSize.weights_bytes)}
                 </span>
               ) : (
-                <span className="faint">{props.modelSize?.error ?? '—'}</span>
+                <span className="faint">{bt(props.modelSize?.error) ?? '—'}</span>
               ),
             ],
             ...(tuned?.estimate.peak_bytes
               ? [[t.estMem, `${formatBytes(tuned.estimate.peak_bytes)}${tuned.method === 'probe' ? '' : ' (±)'}`] as [string, string]]
               : []),
             ...(sps
-              ? [[t.stepTime, `${formatNum(1 / sps, 3)} sn (${formatNum(sps, 3)} ${t.stepsPerS})`] as [string, string]]
+              ? [[t.stepTime, `${formatNum(1 / sps, 3)} ${i18n.units.s} (${formatNum(sps, 3)} ${t.stepsPerS})`] as [string, string]]
               : []),
             ...(trainSec ? [[t.estTime, formatShortDuration(trainSec)] as [string, string]] : []),
           ]}
@@ -168,12 +170,12 @@ export function HardwarePanel(props: {
               <table className="table tr-table-compact">
                 <thead>
                   <tr>
-                    <th>batch</th>
-                    <th>exc</th>
-                    <th>chunk</th>
-                    <th>gc</th>
+                    <th>{t.trialCols.batch}</th>
+                    <th>{t.trialCols.exc}</th>
+                    <th>{t.trialCols.chunk}</th>
+                    <th>{t.trialCols.gc}</th>
                     <th>{t.peak}</th>
-                    <th>sn</th>
+                    <th>{i18n.units.s}</th>
                   </tr>
                 </thead>
                 <tbody>

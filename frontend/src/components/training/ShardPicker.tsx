@@ -1,19 +1,19 @@
 import { useMemo, useState } from 'react';
-import { tr } from '../../i18n/tr';
+import { getT, useT } from '../../i18n';
 import type { TrainingFile } from '../../api/training';
 import { formatBytes, formatInt } from '../../lib/format';
 
-const t = tr.training;
 
 /** One line of a `datagen subset` selection: frequencies, current / field label specs, splits. */
 function subsetText(spec: Record<string, unknown>): string {
+  const t = getT().training.subset;
   const parts: string[] = [];
   const fr = spec.freq_indices;
-  if (Array.isArray(fr)) parts.push(`frekans ${fr.join(',')}`);
-  if (spec.coef) parts.push(`akım ${String(spec.coef)}`);
-  if (spec.eval_coef && spec.eval_coef !== spec.coef) parts.push(`test/ood akım ${String(spec.eval_coef)}`);
-  if (spec.field) parts.push(`alan ${String(spec.field)}`);
-  if (Array.isArray(spec.splits)) parts.push(`bölüm ${spec.splits.join(',')}`);
+  if (Array.isArray(fr)) parts.push(t.freqs(fr.join(',')));
+  if (spec.coef) parts.push(t.coef(String(spec.coef)));
+  if (spec.eval_coef && spec.eval_coef !== spec.coef) parts.push(t.evalCoef(String(spec.eval_coef)));
+  if (spec.field) parts.push(t.field(String(spec.field)));
+  if (Array.isArray(spec.splits)) parts.push(t.splits(spec.splits.join(',')));
   return parts.join(' · ');
 }
 
@@ -30,6 +30,7 @@ export function ShardPicker(props: {
   onChange: (paths: string[]) => void;
   scanning: boolean;
 }) {
+  const t = useT().training;
   const [query, setQuery] = useState('');
   const sel = useMemo(() => new Set(props.selected), [props.selected]);
   const groups = useMemo(() => {

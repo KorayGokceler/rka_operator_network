@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Data, Layout } from 'plotly.js';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import { useConvergence } from '../../api/hooks';
 import { Field, Loading, Panel, Toggle } from '../../components/ui';
 import { PLOT_COLORS, PlotlyChart } from '../../charts/PlotlyChart';
@@ -12,6 +12,7 @@ import { polPairLabel } from '../../lib/rcs';
 import type { TabProps } from './common';
 
 export function ConvergenceTab({ job }: TabProps) {
+  const i18n = useT();
   const theme = useUi((s) => s.theme);
   const conv = useConvergence(job.id);
   const [mode, setMode] = useState<'all' | 'selected'>('all');
@@ -54,15 +55,15 @@ export function ConvergenceTab({ job }: TabProps) {
       }
     }
     const maxIt = Math.max(2, ...exs.map((e) => e.residuals.length));
-    data.push({ x: [1, maxIt], y: [tol, tol], type: 'scatter', mode: 'lines', name: tr.results.convergence.tolerance, line: { color: colors.ref, dash: 'dash', width: 1.5 }, hoverinfo: 'skip' });
+    data.push({ x: [1, maxIt], y: [tol, tol], type: 'scatter', mode: 'lines', name: i18n.results.convergence.tolerance, line: { color: colors.ref, dash: 'dash', width: 1.5 }, hoverinfo: 'skip' });
     const layout: Partial<Layout> = {
-      xaxis: { title: { text: tr.results.convergence.axisIter }, rangemode: 'tozero' },
-      yaxis: { title: { text: tr.results.convergence.axisRes }, type: 'log', exponentformat: 'power' },
+      xaxis: { title: { text: i18n.results.convergence.axisIter }, rangemode: 'tozero' },
+      yaxis: { title: { text: i18n.results.convergence.axisRes }, type: 'log', exponentformat: 'power' },
       showlegend: false,
     };
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exs, mode, sel, theme, tol]);
+  }, [exs, mode, sel, theme, tol, i18n]);
 
   const iterPlot = useMemo(() => {
     const axis = pickAxis(exs.map((e) => e.theta_deg), exs.map((e) => e.phi_deg));
@@ -85,12 +86,12 @@ export function ConvergenceTab({ job }: TabProps) {
       });
     }
     const layout: Partial<Layout> = {
-      xaxis: { title: { text: axis === 'phi' ? 'Gelme açısı φ (°)' : tr.results.convergence.axisAngle } },
-      yaxis: { title: { text: tr.results.convergence.axisIters }, rangemode: 'tozero' },
+      xaxis: { title: { text: axis === 'phi' ? i18n.results.convergence.axisPhi : i18n.results.convergence.axisAngle } },
+      yaxis: { title: { text: i18n.results.convergence.axisIters }, rangemode: 'tozero' },
     };
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exs, theme]);
+  }, [exs, theme, i18n]);
 
   const direct = useMemo(() => isDirectSolver(job, exs), [job, exs]);
 
@@ -114,9 +115,9 @@ export function ConvergenceTab({ job }: TabProps) {
       });
     }
     const layout: Partial<Layout> = {
-      xaxis: { title: { text: axis === 'phi' ? tr.results.convergence.axisPhi : tr.results.convergence.axisAngle } },
+      xaxis: { title: { text: axis === 'phi' ? i18n.results.convergence.axisPhi : i18n.results.convergence.axisAngle } },
       yaxis: {
-        title: { text: tr.results.convergence.axisFinalRes },
+        title: { text: i18n.results.convergence.axisFinalRes },
         type: 'log',
         exponentformat: 'power',
         automargin: true,
@@ -127,7 +128,7 @@ export function ConvergenceTab({ job }: TabProps) {
     };
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exs, theme]);
+  }, [exs, theme, i18n]);
 
   const directStats = useMemo(() => {
     const rs = exs.map(finalResidual).filter((r): r is number => r !== null);
@@ -141,7 +142,7 @@ export function ConvergenceTab({ job }: TabProps) {
     return { avg: its.reduce((a, b) => a + b, 0) / its.length, max: Math.max(...its) };
   }, [exs]);
 
-  if (conv.isLoading) return <Loading text={tr.results.convergence.loading} />;
+  if (conv.isLoading) return <Loading text={i18n.results.convergence.loading} />;
   if (!conv.data) return null;
 
   if (direct) {
@@ -150,17 +151,17 @@ export function ConvergenceTab({ job }: TabProps) {
         <div className="alert" role="note" data-testid="conv-direct-note" style={{ alignItems: 'center' }}>
           <span>ℹ</span>
           <span>
-            <strong>{tr.results.convergence.directNote}</strong>
+            <strong>{i18n.results.convergence.directNote}</strong>
             <br />
-            <span className="muted">{tr.results.convergence.directHint}</span>
+            <span className="muted">{i18n.results.convergence.directHint}</span>
           </span>
         </div>
         <Panel
-          title={tr.results.convergence.directResiduals}
+          title={i18n.results.convergence.directResiduals}
           actions={
             directStats && (
               <span className="small muted mono">
-                {tr.results.convergence.maxRes}: {formatNumber(directStats.max, 2)} · {tr.results.convergence.meanRes}: {formatNumber(directStats.mean, 2)}
+                {i18n.results.convergence.maxRes}: {formatNumber(directStats.max, 2)} · {i18n.results.convergence.meanRes}: {formatNumber(directStats.mean, 2)}
               </span>
             )
           }
@@ -179,26 +180,26 @@ export function ConvergenceTab({ job }: TabProps) {
     <div className="stack">
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <Panel
-          title={tr.results.convergence.residuals}
+          title={i18n.results.convergence.residuals}
           actions={
-            <Toggle value={mode} onChange={setMode} options={[{ value: 'all', label: tr.results.convergence.all }, { value: 'selected', label: tr.results.convergence.selected }]} />
+            <Toggle value={mode} onChange={setMode} options={[{ value: 'all', label: i18n.results.convergence.all }, { value: 'selected', label: i18n.results.convergence.selected }]} />
           }
         >
           <div className="stack" style={{ gap: 10 }}>
             {mode === 'selected' && (
-              <Field label={`${tr.results.convergence.excitation}: #${sel} — θ=${exs[sel]?.theta_deg}°, φ=${exs[sel]?.phi_deg}°, ${exs[sel]?.polarization}`}>
-                <input type="range" min={0} max={Math.max(0, exs.length - 1)} value={sel} onChange={(e) => setSel(Number(e.target.value))} aria-label={tr.results.convergence.excitation} />
+              <Field label={`${i18n.results.convergence.excitation}: #${sel} — θ=${exs[sel]?.theta_deg}°, φ=${exs[sel]?.phi_deg}°, ${exs[sel]?.polarization}`}>
+                <input type="range" min={0} max={Math.max(0, exs.length - 1)} value={sel} onChange={(e) => setSel(Number(e.target.value))} aria-label={i18n.results.convergence.excitation} />
               </Field>
             )}
             <PlotlyChart data={residualPlot.data} layout={residualPlot.layout} height={360} testId="conv-residuals" />
           </div>
         </Panel>
         <Panel
-          title={tr.results.convergence.iterations}
+          title={i18n.results.convergence.iterations}
           actions={
             stats && (
               <span className="small muted mono">
-                {tr.results.convergence.avg}: {stats.avg.toFixed(1)} · {tr.results.convergence.maxIters}: {stats.max}
+                {i18n.results.convergence.avg}: {stats.avg.toFixed(1)} · {i18n.results.convergence.maxIters}: {stats.max}
               </span>
             )
           }

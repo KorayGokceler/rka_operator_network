@@ -6,7 +6,7 @@ const OUT = process.env.SCRATCH || '/tmp';
 
 (async () => {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'tr-TR' });
   const problems = [];
   page.on('console', (m) => {
     const t = m.text();
@@ -50,7 +50,7 @@ const OUT = process.env.SCRATCH || '/tmp';
   await page.waitForSelector('[data-testid="diff-chart"][data-ready="1"]', { timeout: 15000 }).catch(() => console.log('diff chart not shown'));
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(OUT, 'real-4-results.png') });
-  for (const [tab, wait] of [['Yüzey akımı', '[data-testid="colorbar"]'], ['3B RKA deseni', '[data-testid="colorbar"], .empty'], ['Yakınsama', '[data-testid="conv-iters"][data-ready="1"]']]) {
+  for (const [tab, wait] of [['Yüzey akımı', '[data-testid="colorbar"]'], ['3B RCS deseni', '[data-testid="colorbar"], .empty'], ['Yakınsama', '[data-testid="conv-iters"][data-ready="1"]']]) {
     await page.getByRole('tab', { name: tab }).click();
     await page.waitForSelector(wait, { timeout: 20000 }).catch(() => console.log('timeout waiting on tab ' + tab));
     await page.waitForTimeout(1800);

@@ -1,4 +1,5 @@
 import type { CadReport } from '../api/types';
+import { bt, getT } from '../i18n';
 
 export const CAD_EXTENSIONS = ['.step', '.stp', '.iges', '.igs'] as const;
 export const MESH_EXTENSIONS = ['.msh', '.stl', '.obj'] as const;
@@ -12,15 +13,15 @@ export function isCadFile(name: string | undefined | null): boolean {
 export const UPLOAD_ACCEPT = [...MESH_EXTENSIONS, ...CAD_EXTENSIONS].join(',');
 
 /**
- * Warnings to show for a CAD report: the backend's (Turkish) warnings, with a guaranteed
+ * Warnings to show for a CAD report: the backend's (Turkish) warnings translated, with a guaranteed
  * "not closed" notice when the surface is open and the backend did not send one.
  */
 export function cadWarnings(r: CadReport): string[] {
   const w = [...(r.warnings ?? [])];
   if (!r.closed && !w.some((x) => /kapalı değil/i.test(x))) {
-    w.push(`Yüzey kapalı değil (${r.remaining_boundary_edges} sınır kenarı): CFIE kullanılamaz, EFIE seçilecek`);
+    w.push(getT().geometry.cad.notClosed(r.remaining_boundary_edges));
   }
-  return w;
+  return w.map((x) => bt(x));
 }
 
 /** Total perimeter of the holes the importer filled (m). */

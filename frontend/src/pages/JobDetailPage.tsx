@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { tr } from '../i18n/tr';
+import { bt, useT } from '../i18n';
 import { qk, useDeleteJob, useGeometries, useJob } from '../api/hooks';
 import { useJobStream } from '../api/useJobStream';
-import { STAGES } from '../lib/jobStream';
+import { logLine, STAGES } from '../lib/jobStream';
 import { overallFraction } from '../lib/jobProgress';
 import { Empty, KV, Loading, Panel, ProgressBar, StatusBadge } from '../components/ui';
 import { PlotlyChart } from '../charts/PlotlyChart';
@@ -21,6 +21,7 @@ import type { JobStatus } from '../api/types';
 const TERMINAL: JobStatus[] = ['completed', 'failed', 'cancelled'];
 
 export default function JobDetailPage() {
+  const i18n = useT();
   const { id } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -69,7 +70,7 @@ export default function JobDetailPage() {
     const res = state.history.map((h) => h.res);
     const tol = job?.config.solver.tol;
     const data: Data[] = [
-      { x: its, y: res, type: 'scatter', mode: 'lines+markers', name: tr.jobs.residual, line: { color: c.series[0], width: 2 }, marker: { size: 5 } },
+      { x: its, y: res, type: 'scatter', mode: 'lines+markers', name: i18n.jobs.residual, line: { color: c.series[0], width: 2 }, marker: { size: 5 } },
     ];
     if (tol && its.length > 0) {
       data.push({
@@ -83,12 +84,12 @@ export default function JobDetailPage() {
       });
     }
     const layout: Partial<Layout> = {
-      xaxis: { title: { text: tr.jobs.residualAxisX }, rangemode: 'tozero' },
-      yaxis: { title: { text: tr.jobs.residualAxisY }, type: 'log', exponentformat: 'power' },
+      xaxis: { title: { text: i18n.jobs.residualAxisX }, rangemode: 'tozero' },
+      yaxis: { title: { text: i18n.jobs.residualAxisY }, type: 'log', exponentformat: 'power' },
       showlegend: false,
     };
     return { data, layout };
-  }, [state.history, theme, job?.config.solver.tol]);
+  }, [state.history, theme, job?.config.solver.tol, i18n]);
 
   const direct =
     !!job &&
@@ -114,13 +115,13 @@ export default function JobDetailPage() {
         mode: 'markers',
         name: pol === 'theta' ? 'θ' : 'φ',
         marker: { size: 8, color: pol === 'theta' ? c.series[0] : c.series[1], symbol: pol === 'theta' ? 'circle' : 'diamond' },
-        hovertemplate: `${pol === 'theta' ? 'θ' : 'φ'} pol.: %{y:.2e}<extra></extra>`,
+        hovertemplate: `${i18n.jobs.polTrace(pol === 'theta' ? 'θ' : 'φ')}: %{y:.2e}<extra></extra>`,
       });
     }
     const layout: Partial<Layout> = {
-      xaxis: { title: { text: axis === 'phi' ? 'Gelme açısı φ (°)' : 'Gelme açısı θ (°)' } },
+      xaxis: { title: { text: axis === 'phi' ? i18n.results.convergence.axisPhi : i18n.results.convergence.axisAngle } },
       yaxis: {
-        title: { text: tr.jobs.directAxisRes },
+        title: { text: i18n.jobs.directAxisRes },
         type: 'log',
         exponentformat: 'power',
         automargin: true,
@@ -130,10 +131,10 @@ export default function JobDetailPage() {
       legend: { orientation: 'h', y: -0.25 },
     };
     return { data, layout };
-  }, [job, direct, state.completed, theme]);
+  }, [job, direct, state.completed, theme, i18n]);
 
   if (jobQ.isLoading) return <Loading />;
-  if (!job) return <Empty>{tr.jobs.notFound}</Empty>;
+  if (!job) return <Empty>{i18n.jobs.notFound}</Empty>;
 
   const geometryName = geoms.data?.find((g) => g.id === job.geometry_id)?.name ?? job.geometry_id;
   const doneSet = new Set(state.doneStages);
@@ -148,50 +149,50 @@ export default function JobDetailPage() {
     <>
       <div className="page-title">
         <Link to="/isler" className="muted">
-          {tr.jobs.back}
+          {i18n.jobs.back}
         </Link>
         <h1>{job.name}</h1>
         {status && <StatusBadge status={status} />}
         <span className="pill small" data-testid="ws-state" title="WebSocket">
           <span className={`dot ${connection === 'open' ? 'ok' : connection === 'closed' ? '' : 'warn'}`} />
-          {tr.jobs.ws[connection]}
+          {i18n.jobs.ws[connection]}
         </span>
         <span className="spacer" />
         {status === 'completed' && (
           <button className="btn primary" onClick={() => navigate(`/sonuclar/${job.id}`)}>
-            {tr.jobs.openResults} →
+            {i18n.jobs.openResults} →
           </button>
         )}
         {running && (
           <button
             className="btn danger"
             onClick={() => {
-              if (window.confirm(tr.jobs.cancelConfirm)) del.mutate(job.id);
+              if (window.confirm(i18n.jobs.cancelConfirm)) del.mutate(job.id);
             }}
           >
-            {tr.jobs.cancelJob}
+            {i18n.jobs.cancelJob}
           </button>
         )}
         {!running && (
           <button
             className="btn danger"
             onClick={() => {
-              if (window.confirm(tr.jobs.deleteConfirm)) del.mutate(job.id, { onSuccess: () => navigate('/isler') });
+              if (window.confirm(i18n.jobs.deleteConfirm)) del.mutate(job.id, { onSuccess: () => navigate('/isler') });
             }}
           >
-            {tr.jobs.deleteJob}
+            {i18n.jobs.deleteJob}
           </button>
         )}
       </div>
 
       {error && (
         <div className="alert err" role="alert" style={{ marginBottom: 14 }}>
-          <strong>{tr.jobs.error}:</strong> <span>{error}</span>
+          <strong>{i18n.jobs.error}:</strong> <span>{bt(error)}</span>
         </div>
       )}
 
       <div className="stack">
-        <Panel title={tr.jobs.stageStepper}>
+        <Panel title={i18n.jobs.stageStepper}>
           <div className="stack" style={{ gap: 18 }}>
             <div className="stepper" data-testid="stepper">
               {STAGES.map((s, i) => {
@@ -201,7 +202,7 @@ export default function JobDetailPage() {
                 return (
                   <div key={s} className={`step ${done ? 'done' : ''} ${active ? 'active' : ''} ${failed ? 'failed' : ''}`} data-stage={s}>
                     <div className="bubble">{done ? '✓' : failed ? '!' : i + 1}</div>
-                    <div>{tr.stages[s]}</div>
+                    <div>{i18n.stages[s]}</div>
                   </div>
                 );
               })}
@@ -209,17 +210,17 @@ export default function JobDetailPage() {
             <div className="grid-2" style={{ gap: 24 }}>
               <div className="stack" style={{ gap: 6 }}>
                 <div className="row small muted">
-                  <span>{tr.jobs.stageProgress}{stage ? ` — ${tr.stages[stage]}` : ''}</span>
+                  <span>{i18n.jobs.stageProgress}{stage ? ` — ${i18n.stages[stage]}` : ''}</span>
                   <span className="spacer" />
                   <span className="mono">{Math.round(overall * 100)}%</span>
                 </div>
                 <ProgressBar fraction={overall} large ok={status === 'completed'} />
-                {state.stageMessage && running && <div className="faint small">{state.stageMessage}</div>}
+                {state.stageMessage && running && <div className="faint small">{bt(state.stageMessage)}</div>}
               </div>
               <div className="stack" style={{ gap: 6 }}>
                 <div className="row small muted">
                   <span>
-                    {tr.jobs.excitation}{' '}
+                    {i18n.jobs.excitation}{' '}
                     <span className="mono" data-testid="exc-counter">
                       {status === 'completed' ? nExc : excitation !== null ? Math.min(excitation + 1, nExc) : 0} / {formatInt(nExc)}
                     </span>
@@ -230,14 +231,14 @@ export default function JobDetailPage() {
                 <ProgressBar fraction={status === 'completed' ? 1 : excFraction} large ok={status === 'completed'} />
                 <div className="row small muted" style={{ gap: 18 }}>
                   <span>
-                    {tr.jobs.iteration}: <span className="mono">{state.iteration ?? job.progress?.iteration ?? '—'}</span>
+                    {i18n.jobs.iteration}: <span className="mono">{state.iteration ?? job.progress?.iteration ?? '—'}</span>
                   </span>
                   <span>
-                    {tr.jobs.residual}: <span className="mono">{formatNumber(state.residual ?? job.progress?.residual ?? null, 3)}</span>
+                    {i18n.jobs.residual}: <span className="mono">{formatNumber(state.residual ?? job.progress?.residual ?? null, 3)}</span>
                   </span>
                   <span className="spacer" />
                   <span>
-                    {tr.jobs.elapsed}: <span className="mono" data-testid="elapsed">{formatDuration(elapsed)}</span>
+                    {i18n.jobs.elapsed}: <span className="mono" data-testid="elapsed">{formatDuration(elapsed)}</span>
                   </span>
                 </div>
               </div>
@@ -246,20 +247,20 @@ export default function JobDetailPage() {
         </Panel>
 
         <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', alignItems: 'start' }}>
-          <Panel title={direct ? tr.jobs.directLiveTitle : tr.jobs.liveResidual}>
+          <Panel title={direct ? i18n.jobs.directLiveTitle : i18n.jobs.liveResidual}>
             {direct ? (
               <div className="stack" style={{ gap: 10 }} data-testid="live-direct">
                 <div className="alert" role="note" style={{ alignItems: 'center' }}>
                   <span>ℹ</span>
-                  <strong>{tr.jobs.directNote}</strong>
+                  <strong>{i18n.jobs.directNote}</strong>
                 </div>
                 <div className="small muted" data-testid="live-direct-status">
                   {status === 'completed' || state.result
-                    ? `${tr.jobs.directDone}: ${formatInt(nExc)} / ${formatInt(nExc)}`
+                    ? `${i18n.jobs.directDone}: ${formatInt(nExc)} / ${formatInt(nExc)}`
                     : state.completed.length > 0
-                      ? `${tr.jobs.directSolving}: ${formatInt(state.completed.length)} / ${formatInt(nExc)}`
+                      ? `${i18n.jobs.directSolving}: ${formatInt(state.completed.length)} / ${formatInt(nExc)}`
                       : running
-                        ? tr.jobs.directPrep
+                        ? i18n.jobs.directPrep
                         : '—'}
                 </div>
                 {directChart && directChart.data.length > 0 && (
@@ -268,52 +269,52 @@ export default function JobDetailPage() {
               </div>
             ) : state.history.length === 0 ? (
               <div className="empty" style={{ minHeight: 300 }}>
-                {running ? tr.jobs.waitingSolve : '—'}
+                {running ? i18n.jobs.waitingSolve : '—'}
               </div>
             ) : (
               <PlotlyChart data={chart.data} layout={chart.layout} height={320} testId="live-residual" />
             )}
           </Panel>
           <div className="stack">
-            <Panel title={tr.jobs.meshInfo}>
+            <Panel title={i18n.jobs.meshInfo}>
               {mesh ? (
                 <KV
                   items={[
-                    [tr.jobs.triangles, formatInt(mesh.n_triangles)],
-                    [tr.jobs.unknowns, formatInt(mesh.n_unknowns)],
-                    [tr.jobs.closed, mesh.closed ? tr.common.yes : tr.common.no],
-                    [tr.jobs.maxEdge, formatNumber(mesh.max_edge_wavelengths, 3)],
+                    [i18n.jobs.triangles, formatInt(mesh.n_triangles)],
+                    [i18n.jobs.unknowns, formatInt(mesh.n_unknowns)],
+                    [i18n.jobs.closed, mesh.closed ? i18n.common.yes : i18n.common.no],
+                    [i18n.jobs.maxEdge, formatNumber(mesh.max_edge_wavelengths, 3)],
                   ]}
                 />
               ) : (
                 <span className="muted">—</span>
               )}
             </Panel>
-            <Panel title={tr.jobs.setupInfo}>
+            <Panel title={i18n.jobs.setupInfo}>
               {setup ? (
                 <KV
                   items={[
-                    [tr.jobs.method, setup.method === 'mlfma' ? 'MLFMA' : 'MoM'],
-                    [tr.jobs.formulation, setup.formulation],
-                    ...(setup.levels ? ([[tr.jobs.levels, setup.levels]] as [string, number][]) : []),
-                    [tr.jobs.memory, formatBytes(setup.memory_bytes)],
+                    [i18n.jobs.method, setup.method === 'mlfma' ? 'MLFMA' : 'MoM'],
+                    [i18n.jobs.formulation, setup.formulation],
+                    ...(setup.levels ? ([[i18n.jobs.levels, setup.levels]] as [string, number][]) : []),
+                    [i18n.jobs.memory, formatBytes(setup.memory_bytes)],
                   ]}
                 />
               ) : (
                 <span className="muted">—</span>
               )}
             </Panel>
-            <Panel title={tr.jobs.config}>
+            <Panel title={i18n.jobs.config}>
               <KV
                 items={[
-                  [tr.jobs.geometry, geometryName],
-                  [tr.jobs.frequency, formatFrequency(job.config.frequency_hz)],
-                  [tr.jobs.mode, job.config.excitation.mode === 'monostatic' ? tr.setup.monostatic : tr.setup.bistatic],
-                  [tr.jobs.excitationsCount, formatInt(nExc)],
+                  [i18n.jobs.geometry, geometryName],
+                  [i18n.jobs.frequency, formatFrequency(job.config.frequency_hz)],
+                  [i18n.jobs.mode, job.config.excitation.mode === 'monostatic' ? i18n.setup.monostatic : i18n.setup.bistatic],
+                  [i18n.jobs.excitationsCount, formatInt(nExc)],
                   ...(state.result || job.summary
                     ? ([
-                        [tr.jobs.totalTime, formatDuration((state.result ?? job.summary)!.seconds)],
-                        [tr.jobs.peakMemory, formatBytes((state.result ?? job.summary)!.peak_memory_bytes)],
+                        [i18n.jobs.totalTime, formatDuration((state.result ?? job.summary)!.seconds)],
+                        [i18n.jobs.peakMemory, formatBytes((state.result ?? job.summary)!.peak_memory_bytes)],
                       ] as [string, string][])
                     : []),
                 ]}
@@ -322,9 +323,9 @@ export default function JobDetailPage() {
           </div>
         </div>
 
-        <Panel title={tr.jobs.log}>
+        <Panel title={i18n.jobs.log}>
           <div className="logbox mono" data-testid="event-log">
-            {state.log.length === 0 ? '—' : state.log.slice(-40).map((l, i) => <div key={i}>{l}</div>)}
+            {state.log.length === 0 ? '—' : state.log.slice(-40).map((l, i) => <div key={i}>{logLine(l)}</div>)}
           </div>
         </Panel>
       </div>

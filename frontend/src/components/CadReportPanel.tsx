@@ -1,4 +1,4 @@
-import { tr } from '../i18n/tr';
+import { bt, useT } from '../i18n';
 import type { CadReport } from '../api/types';
 import { cadWarnings, filledPerimeter } from '../lib/cad';
 import { formatLength, formatNumber } from '../lib/format';
@@ -6,10 +6,11 @@ import { KV, Panel } from './ui';
 
 /** Summary of the STEP/IGES import: healing tolerance, filled holes, closed/open, warnings. */
 export function CadReportPanel({ report }: { report: CadReport }) {
-  const c = tr.geometry.cad;
+  const i18n = useT();
+  const c = i18n.geometry.cad;
   const warnings = cadWarnings(report);
   const items: [string, React.ReactNode][] = [
-    [c.format, `${report.format} · ${report.units_note}`],
+    [c.format, `${report.format} · ${bt(report.units_note)}`],
     [c.tolerance, report.tolerance_mm == null ? c.plain : `${formatNumber(report.tolerance_mm, 3)} ${c.mm}`],
     [c.attempts, String(report.attempts.length)],
     [c.solids, String(report.n_solids)],
@@ -29,15 +30,15 @@ export function CadReportPanel({ report }: { report: CadReport }) {
       {report.closed ? c.closed : c.open}
     </span>,
   ]);
-  items.push([c.seconds, `${formatNumber(report.seconds, 3)} ${tr.common.seconds}`]);
+  items.push([c.seconds, `${formatNumber(report.seconds, 3)} ${i18n.common.seconds}`]);
   const tm = report.timings;
   if (tm) {
     const parts = (['import', 'heal', 'mesh', 'repair'] as const)
       .filter((k) => typeof tm[k] === 'number')
-      .map((k) => `${tr.geometry.cad.stageNames[k]} ${formatNumber(tm[k]!, 3)}`);
-    if (parts.length) items.push([c.timings, <span key="t" className="mono" data-testid="cad-timings">{parts.join(' · ')} {tr.common.seconds}</span>]);
+      .map((k) => `${i18n.geometry.cad.stageNames[k]} ${formatNumber(tm[k]!, 3)}`);
+    if (parts.length) items.push([c.timings, <span key="t" className="mono" data-testid="cad-timings">{parts.join(' · ')} {i18n.common.seconds}</span>]);
   }
-  if (report.from_cache) items.push([c.fromCache, tr.common.yes]);
+  if (report.from_cache) items.push([c.fromCache, i18n.common.yes]);
   return (
     <Panel title={c.title}>
       <div className="stack" style={{ gap: 10 }} data-testid="cad-report">

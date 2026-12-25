@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { tr } from '../i18n/tr';
+import { useT } from '../i18n';
 import type { JobStatus } from '../api/types';
 import { FREQ_UNIT_FACTOR, bestFreqUnit, fromHz, toHz, type FreqUnit } from '../lib/format';
 
@@ -26,14 +26,16 @@ export function Panel(props: {
 }
 
 export function Spinner() {
-  return <span className="spinner" role="status" aria-label={tr.common.loading} />;
+  const i18n = useT();
+  return <span className="spinner" role="status" aria-label={i18n.common.loading} />;
 }
 
-export function Loading({ text = tr.common.loading }: { text?: string }) {
+export function Loading({ text }: { text?: string }) {
+  const i18n = useT();
   return (
     <div className="loading-box">
       <Spinner />
-      <span>{text}</span>
+      <span>{text ?? i18n.common.loading}</span>
     </div>
   );
 }
@@ -43,10 +45,11 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 export function StatusBadge({ status }: { status: JobStatus }) {
+  const i18n = useT();
   return (
     <span className={`badge ${status}`}>
       {status === 'running' && <span className="dot" />}
-      {tr.status[status]}
+      {i18n.status[status]}
     </span>
   );
 }
@@ -138,6 +141,7 @@ export function NumInput(props: {
  * Changing the unit re-interprets the typed number ("1" + MHz -> GHz = 1 GHz); it does not convert it.
  */
 export function FreqInput(props: { valueHz: number; onChange: (hz: number) => void; label?: string }) {
+  const i18n = useT();
   const [unit, setUnit] = useState<FreqUnit>(() => bestFreqUnit(props.valueHz));
   const emitted = useRef<number | null>(null);
   // an externally changed value (other geometry, reset) picks the best unit again; own edits keep the unit
@@ -153,13 +157,13 @@ export function FreqInput(props: { valueHz: number; onChange: (hz: number) => vo
   return (
     <div className="input-unit">
       <NumInput
-        aria-label={props.label ?? tr.setup.frequency}
+        aria-label={props.label ?? i18n.setup.frequency}
         value={shown}
         onChange={(v) => emit(toHz(v, unit))}
         min={0}
       />
       <select
-        aria-label="Birim"
+        aria-label={i18n.common.unit}
         value={unit}
         onChange={(e) => {
           const next = e.target.value as FreqUnit;

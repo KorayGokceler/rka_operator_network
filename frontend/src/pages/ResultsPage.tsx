@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { tr } from '../i18n/tr';
+import { useT } from '../i18n';
 import { useGeometries, useJob, useJobs } from '../api/hooks';
 import { Empty, Loading, Panel, Tabs } from '../components/ui';
 import { SummaryCard } from './results/SummaryCard';
@@ -12,6 +12,7 @@ import { ConvergenceTab } from './results/ConvergenceTab';
 type TabId = 'rcs' | 'currents' | 'pattern' | 'convergence';
 
 export default function ResultsPage() {
+  const i18n = useT();
   const { id } = useParams();
   const navigate = useNavigate();
   const jobs = useJobs();
@@ -26,7 +27,7 @@ export default function ResultsPage() {
     if (completed.length > 0) return <Navigate to={`/sonuclar/${completed[0].id}`} replace />;
     return (
       <Panel>
-        <Empty>{tr.results.noCompleted}</Empty>
+        <Empty>{i18n.results.noCompleted}</Empty>
       </Panel>
     );
   }
@@ -37,9 +38,9 @@ export default function ResultsPage() {
   return (
     <>
       <div className="page-title">
-        <h1>{tr.results.title}</h1>
+        <h1>{i18n.results.title}</h1>
         <select
-          aria-label={tr.results.pickJob}
+          aria-label={i18n.results.pickJob}
           value={id}
           onChange={(e) => navigate(`/sonuclar/${e.target.value}`)}
           style={{ width: 'auto', minWidth: 260 }}
@@ -56,7 +57,7 @@ export default function ResultsPage() {
       {job && job.status !== 'completed' && (
         <Panel>
           <Empty>
-            {tr.results.notCompleted} <Link to={`/isler/${job.id}`}>{tr.jobs.detail} →</Link>
+            {i18n.results.notCompleted} <Link to={`/isler/${job.id}`}>{i18n.jobs.detail} →</Link>
           </Empty>
         </Panel>
       )}
@@ -70,10 +71,10 @@ export default function ResultsPage() {
               value={tab}
               onChange={setTab}
               tabs={[
-                { value: 'rcs', label: tr.results.tabs.rcs },
-                { value: 'currents', label: tr.results.tabs.currents },
-                { value: 'pattern', label: tr.results.tabs.pattern },
-                { value: 'convergence', label: tr.results.tabs.convergence },
+                { value: 'rcs', label: i18n.results.tabs.rcs },
+                { value: 'currents', label: i18n.results.tabs.currents },
+                { value: 'pattern', label: i18n.results.tabs.pattern },
+                { value: 'convergence', label: i18n.results.tabs.convergence },
               ]}
             />
             {tab === 'rcs' && <RcsTab key={job.id} job={job} geometry={geometry} />}

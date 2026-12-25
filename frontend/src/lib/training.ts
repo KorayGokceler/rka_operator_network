@@ -1,5 +1,6 @@
 /** Pure helpers of the training page (config flattening, value parsing, curve selection, formatting). */
 import type { CurveColumns, Flat, NestedConfig, RunStatus, SchemaEntry } from '../api/training';
+import { getT } from '../i18n';
 
 /** Mapping-valued keys edited as one value (as in backend/app/train_config.py DICT_KEYS). */
 export const DICT_KEYS = new Set(['train.trainer_kwargs']);
@@ -63,24 +64,25 @@ export function parseInput(entry: Pick<SchemaEntry, 'type' | 'nullable' | 'min' 
   value: unknown;
   error: string | null;
 } {
+  const msg = getT().training.input;
   const t = text.trim();
   if (t === '' || t === 'null') {
     if (entry.nullable || entry.type === 'any') return { value: null, error: null };
     if (entry.type === 'str') return { value: '', error: null };
-    return { value: null, error: 'boş bırakılamaz' };
+    return { value: null, error: msg.empty };
   }
   if (entry.type === 'int' || entry.type === 'float') {
     const n = Number(t.replace(',', '.'));
-    if (!Number.isFinite(n)) return { value: t, error: 'sayı olmalı' };
-    if (entry.type === 'int' && !Number.isInteger(n)) return { value: n, error: 'tam sayı olmalı' };
-    if (entry.min != null && n < entry.min) return { value: n, error: `en az ${entry.min}` };
-    if (entry.max != null && n > entry.max) return { value: n, error: `en çok ${entry.max}` };
+    if (!Number.isFinite(n)) return { value: t, error: msg.number };
+    if (entry.type === 'int' && !Number.isInteger(n)) return { value: n, error: msg.integer };
+    if (entry.min != null && n < entry.min) return { value: n, error: msg.min(entry.min) };
+    if (entry.max != null && n > entry.max) return { value: n, error: msg.max(entry.max) };
     return { value: n, error: null };
   }
   if (entry.type === 'list' || entry.type === 'dict' || entry.type === 'any') {
     try {
       const v = JSON.parse(t);
-      if (entry.type === 'list' && !Array.isArray(v)) return { value: v, error: 'liste olmalı, ör. [0, 1]' };
+      if (entry.type === 'list' && !Array.isArray(v)) return { value: v, error: msg.list };
       return { value: v, error: null };
     } catch {
       if (entry.type === 'any') return { value: t, error: null };
@@ -157,7 +159,7 @@ export function statusClass(s: RunStatus): string {
 
 export function formatPercent(x: number | null | undefined, digits = 1): string {
   if (x == null || !Number.isFinite(x)) return '—';
-  return `%${(100 * x).toFixed(digits)}`;
+  return getT().percent((100 * x).toFixed(digits));
 }
 
 export function formatNum(x: number | null | undefined, digits = 4): string {
@@ -177,13 +179,14 @@ export function formatParams(n: number | null | undefined): string {
 /** Short duration: "2 sa 05 dk", "4 dk 10 sn", "12 sn". */
 export function formatShortDuration(s: number | null | undefined): string {
   if (s == null || !Number.isFinite(s) || s < 0) return '—';
+  const u = getT().units;
   const r = Math.round(s);
   const h = Math.floor(r / 3600);
   const m = Math.floor((r % 3600) / 60);
   const sec = r % 60;
-  if (h > 0) return `${h} sa ${String(m).padStart(2, '0')} dk`;
-  if (m > 0) return `${m} dk ${String(sec).padStart(2, '0')} sn`;
-  return `${sec} sn`;
+  if (h > 0) return `${h} ${u.h} ${String(m).padStart(2, '0')} ${u.min}`;
+  if (m > 0) return `${m} ${u.min} ${String(sec).padStart(2, '0')} ${u.s}`;
+  return `${sec} ${u.s}`;
 }
 
 /** Name of a new run: preset + local time (the backend accepts [A-Za-z0-9._-]). */

@@ -6,7 +6,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { useUi } from '../store/ui';
 import type { Bounds } from './meshUtils';
 
-const BG = { dark: '#0a1018', light: '#e3e9f2' } as const;
+const BG = { dark: '#0b0e11', light: '#eceae5' } as const;
 
 /** Directional light that follows the camera so the model is always lit from the viewer's side. */
 function HeadLight() {

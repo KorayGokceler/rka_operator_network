@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo } from 'react';
 import type { Data, Layout } from 'plotly.js';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import { useSystemUsage, type SystemUsage as Usage } from '../../api/training';
 import { formatBytes } from '../../lib/format';
 import { Loading, Panel } from '../ui';
@@ -8,7 +8,6 @@ import { useUi } from '../../store/ui';
 import { PLOT_COLORS } from '../../charts/PlotlyChart';
 
 const PlotlyChart = lazy(() => import('../../charts/PlotlyChart').then((m) => ({ default: m.PlotlyChart })));
-const t = tr.training;
 
 function level(p: number | null | undefined): string {
   if (p == null) return '';
@@ -16,12 +15,13 @@ function level(p: number | null | undefined): string {
 }
 
 export function Meter(props: { label: string; percent: number | null | undefined; detail?: string; testId?: string }) {
+  const i18n = useT();
   const p = props.percent;
   return (
     <div className="tr-meter" data-testid={props.testId}>
       <div className="tr-meter-head">
         <span className="small muted">{props.label}</span>
-        <span className="mono tr-meter-val">{p == null ? '—' : `%${p.toFixed(0)}`}</span>
+        <span className="mono tr-meter-val">{p == null ? '—' : i18n.percent(p.toFixed(0))}</span>
       </div>
       <div className={`tr-meter-bar ${level(p)}`}>
         <div style={{ width: `${Math.max(0, Math.min(100, p ?? 0))}%` }} />
@@ -32,6 +32,7 @@ export function Meter(props: { label: string; percent: number | null | undefined
 }
 
 function HistoryChart({ u }: { u: Usage }) {
+  const t = useT().training;
   const theme = useUi((s) => s.theme);
   const c = PLOT_COLORS[theme];
   const data = useMemo<Data[]>(() => {
@@ -51,15 +52,15 @@ function HistoryChart({ u }: { u: Usage }) {
         type: 'scatter', mode: 'lines', line: { color: c.series[3], width: 1.5, dash: 'dot' } });
     }
     return out;
-  }, [u.history, c]);
+  }, [u.history, c, t]);
   const layout = useMemo<Partial<Layout>>(
     () => ({
       margin: { l: 40, r: 10, t: 6, b: 34 },
       xaxis: { title: { text: t.secondsAgo }, range: [-300, 0] },
       yaxis: { range: [0, 100], ticksuffix: '%' },
-      legend: { orientation: 'h', y: -0.35 },
+      legend: { orientation: 'h', y: -0.55 },
     }),
-    [],
+    [t],
   );
   if (!data.length) return null;
   return (
@@ -71,6 +72,8 @@ function HistoryChart({ u }: { u: Usage }) {
 
 /** Server CPU / RAM / GPU usage, polled every ~2 s while the page is visible. */
 export function SystemUsagePanel() {
+  const t = useT().training;
+  const i18n = useT();
   const q = useSystemUsage();
   const u = q.data;
   return (
@@ -80,9 +83,9 @@ export function SystemUsagePanel() {
         <div className="tr-usage">
           <div className="tr-usage-meters">
             <Meter
-              label={`${t.cpuTotal} · ${tr.training.hwCores(u.cpu_count)}`}
+              label={`${t.cpuTotal} · ${i18n.training.hwCores(u.cpu_count)}`}
               percent={u.cpu_percent}
-              detail={u.load_avg ? `load ${u.load_avg.map((x) => x.toFixed(1)).join(' ')}` : undefined}
+              detail={u.load_avg ? `${t.load} ${u.load_avg.map((x) => x.toFixed(1)).join(' ')}` : undefined}
               testId="usage-cpu"
             />
             <Meter

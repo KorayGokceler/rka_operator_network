@@ -1,3 +1,5 @@
+import { getLocale, getT, useLang } from '../i18n';
+
 export type FreqUnit = 'Hz' | 'kHz' | 'MHz' | 'GHz';
 
 export const FREQ_UNIT_FACTOR: Record<FreqUnit, number> = {
@@ -46,14 +48,15 @@ export function formatBytes(bytes: number | null | undefined): string {
 
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds)) return '—';
-  if (seconds < 1) return `${(seconds * 1000).toFixed(0)} ms`;
-  if (seconds < 60) return `${seconds.toFixed(1)} sn`;
+  const u = getT().units;
+  if (seconds < 1) return `${(seconds * 1000).toFixed(0)} ${u.ms}`;
+  if (seconds < 60) return `${seconds.toFixed(1)} ${u.s}`;
   const s = Math.round(seconds);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const r = s % 60;
-  if (h > 0) return `${h} sa ${m} dk ${r} sn`;
-  return `${m} dk ${r} sn`;
+  if (h > 0) return `${h} ${u.h} ${m} ${u.min} ${r} ${u.s}`;
+  return `${m} ${u.min} ${r} ${u.s}`;
 }
 
 export function formatInt(n: number | null | undefined): string {
@@ -74,7 +77,7 @@ export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'medium' });
+  return d.toLocaleString(getLocale(), { dateStyle: useLang.getState().lang === 'tr' ? 'short' : 'medium', timeStyle: 'medium' });
 }
 
 export function formatLength(m: number): string {

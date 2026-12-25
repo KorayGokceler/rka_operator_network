@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { tr } from '../i18n/tr';
+import { useT } from '../i18n';
 import { useDeleteJob, useGeometries, useJobs } from '../api/hooks';
 import { Empty, Loading, Panel, ProgressBar, StatusBadge } from '../components/ui';
 import { formatDateTime, formatDuration, formatFrequency } from '../lib/format';
@@ -7,6 +7,7 @@ import { jobFraction, jobSeconds } from '../lib/jobProgress';
 import { useNow } from '../components/useNow';
 
 export default function JobsPage() {
+  const i18n = useT();
   const navigate = useNavigate();
   const jobs = useJobs();
   const geoms = useGeometries();
@@ -18,27 +19,27 @@ export default function JobsPage() {
   return (
     <>
       <div className="page-title">
-        <h1>{tr.jobs.title}</h1>
+        <h1>{i18n.jobs.title}</h1>
         <span className="spacer" />
         <button className="btn primary" onClick={() => navigate('/analiz')}>
-          + {tr.jobs.newJob}
+          + {i18n.jobs.newJob}
         </button>
       </div>
       <Panel noBody>
         {jobs.isLoading && <Loading />}
-        {jobs.data && jobs.data.length === 0 && <Empty>{tr.jobs.empty}</Empty>}
+        {jobs.data && jobs.data.length === 0 && <Empty>{i18n.jobs.empty}</Empty>}
         {jobs.data && jobs.data.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
             <table className="table" data-testid="jobs-table">
               <thead>
                 <tr>
-                  <th>{tr.jobs.name}</th>
-                  <th>{tr.jobs.geometry}</th>
-                  <th>{tr.jobs.frequency}</th>
-                  <th>{tr.jobs.status}</th>
-                  <th style={{ width: 200 }}>{tr.jobs.progress}</th>
-                  <th>{tr.jobs.created}</th>
-                  <th>{tr.jobs.duration}</th>
+                  <th>{i18n.jobs.name}</th>
+                  <th>{i18n.jobs.geometry}</th>
+                  <th>{i18n.jobs.frequency}</th>
+                  <th>{i18n.jobs.status}</th>
+                  <th style={{ width: 200 }}>{i18n.jobs.progress}</th>
+                  <th>{i18n.jobs.created}</th>
+                  <th>{i18n.jobs.duration}</th>
                   <th />
                 </tr>
               </thead>
@@ -75,16 +76,16 @@ export default function JobsPage() {
                       <td className="mono">{formatDuration(jobSeconds(j, now))}</td>
                       <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                         <button className="btn sm" onClick={() => navigate(`/isler/${j.id}`)}>
-                          {tr.jobs.detail}
+                          {i18n.jobs.detail}
                         </button>{' '}
                         <button
                           className="btn sm danger"
                           disabled={del.isPending}
                           onClick={() => {
-                            if (window.confirm(running ? tr.jobs.cancelConfirm : tr.jobs.deleteConfirm)) del.mutate(j.id);
+                            if (window.confirm(running ? i18n.jobs.cancelConfirm : i18n.jobs.deleteConfirm)) del.mutate(j.id);
                           }}
                         >
-                          {running ? tr.jobs.cancelJob : tr.jobs.deleteJob}
+                          {running ? i18n.jobs.cancelJob : i18n.jobs.deleteJob}
                         </button>
                       </td>
                     </tr>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import { useCurrents, useMesh } from '../../api/hooks';
 import { Field, Loading, NumInput, Panel, Toggle } from '../../components/ui';
 import { Colorbar } from '../../components/Colorbar';
@@ -12,6 +12,7 @@ import { polPairLabel } from '../../lib/rcs';
 import type { TabProps } from './common';
 
 export function CurrentsTab({ job, geometry }: TabProps) {
+  const i18n = useT();
   const [exc, setExc] = useState(0);
   const [cmap, setCmap] = useState<ColormapName>('jet');
   const [mode, setMode] = useState<ScaleMode>('linear');
@@ -41,11 +42,11 @@ export function CurrentsTab({ job, geometry }: TabProps) {
 
   return (
     <div className="grid-results" style={{ gridTemplateColumns: '280px minmax(0, 1fr)' }}>
-      <Panel title={tr.results.tabs.currents}>
+      <Panel title={i18n.results.tabs.currents}>
         <div className="stack" style={{ gap: 14 }}>
-          <Field label={tr.results.currents.excitation}>
+          <Field label={i18n.results.currents.excitation}>
             {available.length <= 400 ? (
-              <select aria-label={tr.results.currents.excitation} value={exc} onChange={(e) => setExc(Number(e.target.value))}>
+              <select aria-label={i18n.results.currents.excitation} value={exc} onChange={(e) => setExc(Number(e.target.value))}>
                 {available.map((e) => (
                   <option key={e} value={e}>
                     {label(e)}
@@ -53,27 +54,27 @@ export function CurrentsTab({ job, geometry }: TabProps) {
                 ))}
               </select>
             ) : (
-              <NumInput aria-label={tr.results.currents.excitation} value={exc} onChange={(v) => setExc(Math.max(0, Math.round(v)))} />
+              <NumInput aria-label={i18n.results.currents.excitation} value={exc} onChange={(v) => setExc(Math.max(0, Math.round(v)))} />
             )}
           </Field>
-          <Field group label={tr.results.currents.colormap}>
+          <Field group label={i18n.results.currents.colormap}>
             <Toggle value={cmap} onChange={setCmap} options={[{ value: 'jet', label: 'Jet' }, { value: 'viridis', label: 'Viridis' }]} />
           </Field>
-          <Field group label={tr.results.currents.scale}>
-            <Toggle value={mode} onChange={setMode} options={[{ value: 'linear', label: tr.results.currents.linear }, { value: 'db', label: tr.results.currents.db }]} />
+          <Field group label={i18n.results.currents.scale}>
+            <Toggle value={mode} onChange={setMode} options={[{ value: 'linear', label: i18n.results.currents.linear }, { value: 'db', label: i18n.results.currents.db }]} />
           </Field>
           {mode === 'db' && (
-            <Field label={`${tr.results.currents.range}: ${range}`}>
-              <input type="range" min={10} max={80} step={5} value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label={tr.results.currents.range} />
+            <Field label={`${i18n.results.currents.range}: ${range}`}>
+              <input type="range" min={10} max={80} step={5} value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label={i18n.results.currents.range} />
             </Field>
           )}
           {cur.data && (
             <dl className="kv small">
-              <dt>{tr.results.currents.min}</dt>
+              <dt>{i18n.results.currents.min}</dt>
               <dd className="mono">{cur.data.min.toExponential(3)} A/m</dd>
-              <dt>{tr.results.currents.max}</dt>
+              <dt>{i18n.results.currents.max}</dt>
               <dd className="mono">{cur.data.max.toExponential(3)} A/m</dd>
-              <dt>{tr.results.currents.available}</dt>
+              <dt>{i18n.results.currents.available}</dt>
               <dd className="mono">{cur.data.available.length}</dd>
             </dl>
           )}
@@ -82,7 +83,7 @@ export function CurrentsTab({ job, geometry }: TabProps) {
       <div className="stack">
         {noData ? (
           <Panel>
-            <div className="empty">{tr.results.currents.none}</div>
+            <div className="empty">{i18n.results.currents.none}</div>
           </Panel>
         ) : (
           <Scene3D
@@ -92,7 +93,7 @@ export function CurrentsTab({ job, geometry }: TabProps) {
               <>
                 {(cur.isLoading || mesh.isLoading) && (
                   <div className="overlay-tl" style={{ top: '45%', left: '40%' }}>
-                    <Loading text={tr.results.currents.loading} />
+                    <Loading text={i18n.results.currents.loading} />
                   </div>
                 )}
                 {norm && (
@@ -101,7 +102,7 @@ export function CurrentsTab({ job, geometry }: TabProps) {
                       colormap={cmap}
                       lo={mode === 'db' ? norm.scale.lo : cur.data!.min}
                       hi={mode === 'db' ? 0 : cur.data!.max}
-                      title={mode === 'db' ? tr.results.currents.legendDb : tr.results.currents.legend}
+                      title={mode === 'db' ? i18n.results.currents.legendDb : i18n.results.currents.legend}
                     />
                   </div>
                 )}

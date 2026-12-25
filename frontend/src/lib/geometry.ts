@@ -1,4 +1,5 @@
 import type { Geometry, GeometryProgress, GeometryStatus } from '../api/types';
+import { getT } from '../i18n';
 
 /** Status of a geometry; backends without async processing never send it (= ready). */
 export function geometryStatus(g: Pick<Geometry, 'status'> | null | undefined): GeometryStatus {
@@ -15,21 +16,11 @@ export function canRemesh(g: Pick<Geometry, 'source' | 'filename' | 'shape' | 'c
   return !!g.cad_report || /\.(step|stp|iges|igs)$/i.test(g.filename ?? '');
 }
 
-const STAGE_LABELS: Record<string, string> = {
-  queued: 'Sırada bekliyor',
-  import: 'CAD okunuyor',
-  heal: 'Onarım',
-  mesh: 'Ağ üretiliyor',
-  repair: 'Ağ onarılıyor',
-  stats: 'İstatistikler',
-  done: 'Hazır',
-  failed: 'Başarısız',
-};
-
-/** Short Turkish stage text, e.g. "Onarım 2/6". */
+/** Short stage text, e.g. "Onarım 2/6". */
 export function stageText(p: GeometryProgress | null | undefined): string {
-  if (!p) return STAGE_LABELS.queued;
-  const base = STAGE_LABELS[p.stage] ?? p.stage;
+  const labels: Record<string, string> = getT().geometry.stages;
+  if (!p) return labels.queued;
+  const base = labels[p.stage] ?? p.stage;
   if (p.stage === 'heal' && p.attempt && p.n_attempts) return `${base} ${p.attempt}/${p.n_attempts}`;
   return base;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { tr } from '../../i18n/tr';
+import { bt, useT } from '../../i18n';
 import {
   isActive,
   useResumeRun,
@@ -16,9 +16,9 @@ import { KV, Loading, Panel, ProgressBar } from '../ui';
 import { ConfigDiffTable } from './ConfigEditor';
 import { RunCharts } from './RunCharts';
 
-const t = tr.training;
 
 export function RunStatusBadge({ s }: { s: RunSummary['status'] }) {
+  const t = useT().training;
   return (
     <span className={`badge ${statusClass(s)}`} data-testid="run-status">
       {isActive(s) && <span className="dot" />}
@@ -38,8 +38,9 @@ function Tile(props: { label: string; value: ReactNode; sub?: ReactNode; testId?
 }
 
 function EvalTable({ ev }: { ev: EvalResult }) {
+  const t = useT().training;
   const splits = Object.entries(ev.splits ?? {});
-  if (!splits.length) return <div className="small faint">{ev.error ?? t.evalRunning}</div>;
+  if (!splits.length) return <div className="small faint">{bt(ev.error) ?? t.evalRunning}</div>;
   const freqKeys = Array.from(
     new Set(splits.flatMap(([, s]) => Object.keys(s.coef_rel_l2_per_frequency ?? {}))),
   ).sort((a, b) => Number(a) - Number(b));
@@ -105,13 +106,14 @@ function EvalTable({ ev }: { ev: EvalResult }) {
           </table>
         </>
       )}
-      {ev.error && <div className="alert err">{ev.error}</div>}
+      {ev.error && <div className="alert err">{bt(ev.error)}</div>}
     </div>
   );
 }
 
 /** Status, actions, live curves, evaluation, auto-tuning record, config and log of one run. */
 export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void }) {
+  const t = useT().training;
   const { run } = props;
   const active = isActive(run.status);
   const metrics = useRunMetrics(run.id, active);
@@ -185,7 +187,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
         }
       >
         <div className="stack" style={{ gap: 12 }}>
-          {r.error && <div className="alert err">{r.error}</div>}
+          {r.error && <div className="alert err">{bt(r.error)}</div>}
           {r.status === 'staging' && ph.total_bytes != null && (
             <div className="stack" style={{ gap: 4 }}>
               <ProgressBar fraction={ph.total_bytes ? (ph.copied_bytes ?? 0) / ph.total_bytes : 0} />
@@ -198,7 +200,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
           {r.status === 'evaluating' && ph.split && (
             <div className="small muted">{t.evalProgress(ph.split, ph.split_index ?? 0, ph.n_splits ?? 1)}</div>
           )}
-          {r.status === 'preparing' && ph.message && <div className="small muted">{ph.message}</div>}
+          {r.status === 'preparing' && ph.message && <div className="small muted">{bt(ph.message)}</div>}
           <div className="tr-tiles">
             <Tile
               label={t.step}
@@ -235,7 +237,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
       </Panel>
 
       <Panel
-        title={t.lossChart.split(' (')[0]}
+        title={t.lossPanel}
         actions={
           <label className="check small">
             <input type="checkbox" checked={logY} onChange={(e) => setLogY(e.target.checked)} />
@@ -265,7 +267,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
                         : (rc.data?.autotune?.values as Record<string, unknown> | undefined)?.[k],
                     )}
                   </td>
-                  <td className="small muted">{why}</td>
+                  <td className="small muted">{bt(why)}</td>
                 </tr>
               ))}
             </tbody>
@@ -313,7 +315,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
             <div className="small faint">—</div>
           )
         ) : (
-          <div className="small faint mono">{r.path}/train.log</div>
+          <div className="small faint mono" style={{ overflowWrap: 'anywhere' }}>{r.path}/train.log</div>
         )}
       </Panel>
     </div>

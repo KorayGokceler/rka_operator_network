@@ -1,9 +1,10 @@
 /// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { BRAND_TITLE } from './src/lib/brand';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), { name: 'brand-title', transformIndexHtml: (html) => html.replace('%BRAND_TITLE%', BRAND_TITLE) }],
   base: './',
   server: {
     port: 5173,

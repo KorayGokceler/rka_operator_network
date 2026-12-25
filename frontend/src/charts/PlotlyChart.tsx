@@ -15,18 +15,18 @@ export function loadPlotly(): Promise<PlotlyModule> {
 
 export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: string; grid: string; series: string[]; ref: string }> = {
   dark: {
-    paper: '#141c2d',
-    text: '#dde6f3',
-    dim: '#8b9cb5',
-    grid: 'rgba(139,156,181,0.18)',
+    paper: '#171b20',
+    text: '#e6e4df',
+    dim: '#a0a5ab',
+    grid: 'rgba(160,165,171,0.18)',
     series: ['#4fb3ff', '#ff9f43', '#3ecf8e', '#c58bff'],
     ref: '#ff6b81',
   },
   light: {
     paper: '#ffffff',
-    text: '#17233a',
-    dim: '#566a88',
-    grid: 'rgba(60,80,120,0.15)',
+    text: '#13161a',
+    dim: '#5b6066',
+    grid: 'rgba(91,96,102,0.18)',
     series: ['#1a73d9', '#e07b12', '#17935f', '#8b4fd8'],
     ref: '#d6334f',
   },

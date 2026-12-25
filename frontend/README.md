@@ -1,8 +1,8 @@
-# RKA Çözücü — web arayüzü
+# Crest Studio — web arayüzü
 
-Vite + React 18 + TypeScript (strict) arayüzü: PEC hedefler için 3B tam dalga RKA (RCS) çözücüsünün
-geometri / analiz kurulumu / iş izleme / sonuç görselleştirme ekranları. Arayüz metinleri Türkçedir ve
-tek dosyadadır (`src/i18n/tr.ts`).
+Crest Physics'in web arayüzü (Vite + React 18 + TypeScript strict): PEC hedefler için 3B tam dalga RCS
+çözücüsünün geometri / analiz kurulumu / iş izleme / sonuç, veri seti, eğitim ve canlı demo ekranları.
+Arayüz Türkçe ve İngilizcedir (üst çubuktaki TR | EN düğmesi).
 
 Stack: React Router (HashRouter), zustand (UI/tercihler), TanStack Query (REST önbelleği),
 three.js (`@react-three/fiber` + `drei`), Plotly (`plotly.js-dist-min`, ilk kullanımda tembel yüklenir),
@@ -33,6 +33,26 @@ cd frontend && npm run dev
 `HashRouter` ile yapıldığı için backend'de SPA fallback'i gerekmez (`/#/isler/j_ab12`). API adresleri
 göreli (`/api/...`) olduğundan ek ayar gerekmez.
 
+## Marka
+
+Şirket ve ürün adı yalnız `src/lib/brand.ts` içindedir (`BRAND.company`, `BRAND.product`); sayfa başlığı, üst çubuk
+ve PNG dışa aktarımı buradan okur. Logo: `src/components/Brand.tsx` (`CrestMark`, `BrandLogo`; çizgi `currentColor`,
+kare sabit turuncu) ve aynı çizimle `public/favicon.svg`. Yazı tipi IBM Plex Sans 600 paketle gelir
+(`@fontsource/ibm-plex-sans`, CDN yok). Depodaki `rka_*` kod, paket, komut, ortam değişkeni ve `localStorage`
+anahtarı adları bilerek değiştirilmedi.
+
+## Diller (TR / EN)
+
+* Metinler `src/i18n/tr.ts` ve `src/i18n/en.ts` sözlüklerindedir. `tr.ts` tipi belirler (`Strings`); bir anahtar
+  `en.ts` içinde eksikse `tsc` hata verir.
+* **Yeni metin eklemek**: anahtarı iki dosyaya da yazın, bileşende `const i18n = useT();` ile okuyun
+  (`i18n.jobs.title`). Bileşen dışındaki yardımcılar `getT()` çağırır; modül düzeyinde sabite atamayın, yoksa dil
+  değişince güncellenmez. `useMemo` içinde kullanıyorsanız `i18n`'i bağımlılıklara ekleyin.
+* **Backend ve çözücü metinleri** Türkçe gelir ve gösterilirken `bt(metin)` ile çevrilir; kurallar
+  `src/i18n/backend.ts` içindedir (`['İş bulunamadı: {}', 'Job not found: {}']`). Kuralı olmayan metin olduğu gibi
+  gösterilir. Backend'e yeni bir mesaj eklenince buraya da bir satır ekleyin.
+* Seçim `localStorage` `crest.lang` anahtarında saklanır; kayıt yoksa tarayıcı dili kullanılır (Türkçe → TR, diğer → EN).
+
 ## Mock modu (`VITE_MOCK=1`)
 
 `src/api/mock/` tüm REST + WebSocket sözleşmesini tarayıcı içinde taklit eder
@@ -60,11 +80,11 @@ frontend/
                     colormap.ts (jet/viridis, doğrusal/dB), jobForm.ts, jobStream.ts (olay indirgeyici),
                     rcsSeries.ts (seriler, CSV, fark), format.ts
     three/          Scene3D (kamera, ışık, gizmo), MeshObjects (indeksli ağ, tel kafes, kenarlar,
-                    üçgen başına renkli ağ), SetupPreview (ok önizlemesi), RcsLobe (3B RKA deseni)
+                    üçgen başına renkli ağ), SetupPreview (ok önizlemesi), RcsLobe (3B RCS deseni)
     charts/         PlotlyChart (tembel yükleme, tema, PNG dışa aktarım)
     components/     Layout/Header, ui.tsx (form/rozet/sekme), GeometryViewer, EstimatePanel, ...
     pages/          GeometryPage, JobSetupPage, JobsPage, JobDetailPage, ResultsPage (+ results/*Tab)
-    i18n/tr.ts      tüm arayüz metinleri
+    i18n/           tr.ts, en.ts (metinler), backend.ts (backend metinlerinin çevirisi), lang.ts (dil seçimi)
     store/ui.ts     tema, toast, kalıcı tercihler (seçili geometri, frekans)
   scripts/          Playwright betikleri (screenshots.cjs, smoke.cjs, real.cjs)
   screenshots/      mock modunda alınmış ekran görüntüleri (1440x900)

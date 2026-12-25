@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Data, Layout } from 'plotly.js';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import { rcsQueryOptions } from '../../api/hooks';
 import { getMieBistatic, getMieMonostatic } from '../../api/client';
 import type { Polarization, RcsResponse } from '../../api/types';
@@ -42,6 +42,7 @@ function useRcsSeries(props: TabProps, selected: string[], cutQuery: { excitatio
 }
 
 export function RcsTab(props: TabProps) {
+  const i18n = useT();
   const { job, geometry } = props;
   const cfg = job.config;
   const theme = useUi((s) => s.theme);
@@ -97,8 +98,8 @@ export function RcsTab(props: TabProps) {
     [data, mono, axis, kind, obsPhiCut, obsThetaCut],
   );
   const xLabel = mono
-    ? axis === 'phi' ? tr.results.rcs.axisIncAnglePhi : tr.results.rcs.axisIncAngle
-    : axis === 'phi' ? tr.results.rcs.axisObsAnglePhi : tr.results.rcs.axisObsAngle;
+    ? axis === 'phi' ? i18n.results.rcs.axisIncAnglePhi : i18n.results.rcs.axisIncAngle
+    : axis === 'phi' ? i18n.results.rcs.axisObsAnglePhi : i18n.results.rcs.axisObsAngle;
 
   /* ---- Mie reference ---- */
   const xs = useMemo(() => series[0]?.x ?? [], [series]);
@@ -125,15 +126,15 @@ export function RcsTab(props: TabProps) {
     const m = mie.data;
     const out: { key: string; label: string; x: number[]; dbsm: number[] }[] = [];
     if (m.kind === 'mono') {
-      out.push({ key: 'mie', label: tr.results.rcs.reference.label, x: xs, dbsm: xs.map(() => m.db) });
+      out.push({ key: 'mie', label: i18n.results.rcs.reference.label, x: xs, dbsm: xs.map(() => m.db) });
     } else {
       for (const s of series) {
-        if (s.rx === 'theta' && s.tx === 'theta') out.push({ key: s.key, label: `${tr.results.rcs.reference.label} θθ`, x: m.theta, dbsm: m.tt });
-        if (s.rx === 'phi' && s.tx === 'phi') out.push({ key: s.key, label: `${tr.results.rcs.reference.label} φφ`, x: m.theta, dbsm: m.pp });
+        if (s.rx === 'theta' && s.tx === 'theta') out.push({ key: s.key, label: `${i18n.results.rcs.reference.label} θθ`, x: m.theta, dbsm: m.tt });
+        if (s.rx === 'phi' && s.tx === 'phi') out.push({ key: s.key, label: `${i18n.results.rcs.reference.label} φφ`, x: m.theta, dbsm: m.pp });
       }
     }
     return out;
-  }, [refEnabled, mie.data, series, xs]);
+  }, [refEnabled, mie.data, series, xs, i18n]);
 
   const diffs = useMemo(() => {
     if (!refSeries.length) return [];
@@ -176,7 +177,7 @@ export function RcsTab(props: TabProps) {
     if (view === 'cartesian') {
       layout = {
         xaxis: { title: { text: xLabel }, zeroline: false },
-        yaxis: { title: { text: tr.results.rcs.axisDbsm }, range: [lo, hi], zeroline: false },
+        yaxis: { title: { text: i18n.results.rcs.axisDbsm }, range: [lo, hi], zeroline: false },
         hovermode: 'x unified',
       };
     } else {
@@ -198,7 +199,7 @@ export function RcsTab(props: TabProps) {
     }
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, refSeries, view, theme, xLabel, axis]);
+  }, [series, refSeries, view, theme, xLabel, axis, i18n]);
 
   const diffPlot = useMemo(() => {
     const data: Data[] = diffs.map((d) => ({
@@ -206,20 +207,20 @@ export function RcsTab(props: TabProps) {
       y: d.stats.diff,
       type: 'scatter',
       mode: 'lines',
-      name: `${tr.results.rcs.reference.diff} ${d.label}`,
+      name: `${i18n.results.rcs.reference.diff} ${d.label}`,
       line: { color: colors.series[d.color % colors.series.length], width: 1.6 },
     }));
     const all = diffs.flatMap((d) => d.stats.diff.filter((v) => Number.isFinite(v)));
     const lim = Math.max(0.5, ...all.map((v) => Math.abs(v)) , 0) * 1.15;
     const layout: Partial<Layout> = {
       xaxis: { title: { text: xLabel } },
-      yaxis: { title: { text: tr.results.rcs.reference.diffAxis }, zeroline: true, range: [-lim, lim] },
+      yaxis: { title: { text: i18n.results.rcs.reference.diffAxis }, zeroline: true, range: [-lim, lim] },
       margin: { l: 62, r: 18, t: 10, b: 44 },
       showlegend: false,
     };
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diffs, theme, xLabel]);
+  }, [diffs, theme, xLabel, i18n]);
 
   const toggleCombo = (k: string) =>
     setSelected((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
@@ -236,14 +237,14 @@ export function RcsTab(props: TabProps) {
     <div className="stack">
       <Panel>
         <div className="row wrap" style={{ gap: 18, alignItems: 'flex-end' }}>
-          <Field group label={tr.results.rcs.polarization}>
+          <Field group label={i18n.results.rcs.polarization}>
             <div className="chips" data-testid="pol-chips">
               {COMBOS.map((c) => {
                 const k = comboKey(c.rx, c.tx);
                 const ok = txPols.includes(c.tx);
                 const on = selected.includes(k);
                 return (
-                  <button key={k} className={`chip ${on ? 'on' : ''}`} disabled={!ok} onClick={() => toggleCombo(k)} aria-pressed={on} title={tr.results.rcs.polarizationHint}>
+                  <button key={k} className={`chip ${on ? 'on' : ''}`} disabled={!ok} onClick={() => toggleCombo(k)} aria-pressed={on} title={i18n.results.rcs.polarizationHint}>
                     <span className="sw" style={{ background: on ? colorOf(k) : undefined }} />
                     σ {polPairLabel(c.rx, c.tx)}
                   </button>
@@ -251,17 +252,17 @@ export function RcsTab(props: TabProps) {
               })}
             </div>
           </Field>
-          <Field group label={tr.results.rcs.view}>
-            <Toggle value={view} onChange={setView} options={[{ value: 'cartesian', label: tr.results.rcs.cartesian }, { value: 'polar', label: tr.results.rcs.polar }]} />
+          <Field group label={i18n.results.rcs.view}>
+            <Toggle value={view} onChange={setView} options={[{ value: 'cartesian', label: i18n.results.rcs.cartesian }, { value: 'polar', label: i18n.results.rcs.polar }]} />
           </Field>
           {kind === 'grid' && (
-            <Field group label={tr.results.rcs.sweepAxis}>
+            <Field group label={i18n.results.rcs.sweepAxis}>
               <Toggle value={axisPref} onChange={setAxisPref} options={[{ value: 'theta', label: 'θ' }, { value: 'phi', label: 'φ' }]} />
             </Field>
           )}
           {mono && kind === 'grid' && axis === 'theta' && (
-            <Field label={tr.results.rcs.phiCut}>
-              <select value={phiCut} aria-label={tr.results.rcs.phiCut} onChange={(e) => setPhiCut(Number(e.target.value))}>
+            <Field label={i18n.results.rcs.phiCut}>
+              <select value={phiCut} aria-label={i18n.results.rcs.phiCut} onChange={(e) => setPhiCut(Number(e.target.value))}>
                 {phis.map((p) => (
                   <option key={p} value={p}>
                     φ = {p}°
@@ -271,8 +272,8 @@ export function RcsTab(props: TabProps) {
             </Field>
           )}
           {mono && kind === 'grid' && axis === 'phi' && (
-            <Field label={tr.results.rcs.thetaCut}>
-              <select value={thetaCut} aria-label={tr.results.rcs.thetaCut} onChange={(e) => setThetaCut(Number(e.target.value))}>
+            <Field label={i18n.results.rcs.thetaCut}>
+              <select value={thetaCut} aria-label={i18n.results.rcs.thetaCut} onChange={(e) => setThetaCut(Number(e.target.value))}>
                 {thetas.map((t) => (
                   <option key={t} value={t}>
                     θ = {t}°
@@ -282,8 +283,8 @@ export function RcsTab(props: TabProps) {
             </Field>
           )}
           {!mono && incs.length > 1 && (
-            <Field label={tr.results.rcs.incidence}>
-              <select value={incIdx} aria-label={tr.results.rcs.incidence} onChange={(e) => setIncIdx(Number(e.target.value))}>
+            <Field label={i18n.results.rcs.incidence}>
+              <select value={incIdx} aria-label={i18n.results.rcs.incidence} onChange={(e) => setIncIdx(Number(e.target.value))}>
                 {incs.slice(0, 500).map((a) => (
                   <option key={a.index} value={a.index}>
                     θi={a.theta_deg}°, φi={a.phi_deg}°
@@ -293,8 +294,8 @@ export function RcsTab(props: TabProps) {
             </Field>
           )}
           {!mono && kind === 'grid' && axis === 'theta' && (
-            <Field label={tr.results.rcs.phiCut}>
-              <select value={obsPhiCut} aria-label={tr.results.rcs.phiCut} onChange={(e) => setObsPhiCut(Number(e.target.value))}>
+            <Field label={i18n.results.rcs.phiCut}>
+              <select value={obsPhiCut} aria-label={i18n.results.rcs.phiCut} onChange={(e) => setObsPhiCut(Number(e.target.value))}>
                 {obsPhis.map((p) => (
                   <option key={p} value={p}>
                     φ = {p}°
@@ -304,8 +305,8 @@ export function RcsTab(props: TabProps) {
             </Field>
           )}
           {!mono && kind === 'grid' && axis === 'phi' && (
-            <Field label={tr.results.rcs.thetaCut}>
-              <select value={obsThetaCut} aria-label={tr.results.rcs.thetaCut} onChange={(e) => setObsThetaCut(Number(e.target.value))}>
+            <Field label={i18n.results.rcs.thetaCut}>
+              <select value={obsThetaCut} aria-label={i18n.results.rcs.thetaCut} onChange={(e) => setObsThetaCut(Number(e.target.value))}>
                 {obsThetas.map((t) => (
                   <option key={t} value={t}>
                     θ = {t}°
@@ -316,10 +317,10 @@ export function RcsTab(props: TabProps) {
           )}
           <span className="spacer" />
           <button className="btn" onClick={exportCsv} disabled={!series.length}>
-            {tr.results.rcs.exportCsv}
+            {i18n.results.rcs.exportCsv}
           </button>
           <button className="btn" onClick={() => void chartRef.current?.toPng(`rcs_${job.id}`)} disabled={!series.length}>
-            {tr.results.rcs.exportPng}
+            {i18n.results.rcs.exportPng}
           </button>
         </div>
       </Panel>
@@ -327,17 +328,17 @@ export function RcsTab(props: TabProps) {
       <Panel noBody>
         <div className="panel-body tight">
           {selected.length === 0 ? (
-            <div className="empty">{tr.results.rcs.noSeries}</div>
+            <div className="empty">{i18n.results.rcs.noSeries}</div>
           ) : loading && series.length === 0 ? (
-            <Loading text={tr.results.rcs.loading} />
+            <Loading text={i18n.results.rcs.loading} />
           ) : (
             <PlotlyChart ref={chartRef} data={plot.data} layout={plot.layout} height={view === 'polar' ? 470 : 400} onHover={(h) => setHover(h ? h.x : null)} testId="rcs-chart" />
           )}
         </div>
         <div className="panel-body row wrap small" style={{ borderTop: '1px solid var(--border)', minHeight: 44, gap: 18 }} data-testid="rcs-readout">
-          <span className="muted">{tr.results.rcs.hover}:</span>
+          <span className="muted">{i18n.results.rcs.hover}:</span>
           {hover === null ? (
-            <span className="faint">{tr.results.rcs.hoverEmpty}</span>
+            <span className="faint">{i18n.results.rcs.hoverEmpty}</span>
           ) : (
             <>
               <span className="mono">
@@ -353,28 +354,28 @@ export function RcsTab(props: TabProps) {
         </div>
       </Panel>
 
-      <Panel title={tr.results.rcs.reference.title} actions={<Check checked={refOn} onChange={setRefOn}>{tr.results.rcs.reference.mie}</Check>}>
+      <Panel title={i18n.results.rcs.reference.title} actions={<Check checked={refOn} onChange={setRefOn}>{i18n.results.rcs.reference.mie}</Check>}>
         <div className="stack" style={{ gap: 12 }}>
           <div className="row wrap" style={{ gap: 18, alignItems: 'flex-end' }}>
-            <Field label={tr.results.rcs.reference.radius} hint={geoRadius ? `${tr.results.rcs.reference.fromGeometry}: ${geoRadius} m` : undefined}>
+            <Field label={i18n.results.rcs.reference.radius} hint={geoRadius ? `${i18n.results.rcs.reference.fromGeometry}: ${geoRadius} m` : undefined}>
               <div style={{ width: 140 }}>
-                <NumInput aria-label={tr.results.rcs.reference.radius} value={radius} onChange={setRadius} step={0.1} min={0} disabled={!refOn} />
+                <NumInput aria-label={i18n.results.rcs.reference.radius} value={radius} onChange={setRadius} step={0.1} min={0} disabled={!refOn} />
               </div>
             </Field>
             {refOn && diffs.length > 0 && (
               <div className="row wrap small" style={{ gap: 18 }} data-testid="diff-stats">
                 {diffs.map((d) => (
                   <span key={d.label} className="mono">
-                    {d.label}: {tr.results.rcs.reference.rmse} {d.stats.rms.toFixed(2)} dB · {tr.results.rcs.reference.maxdiff} {d.stats.maxAbs.toFixed(2)} dB
+                    {d.label}: {i18n.results.rcs.reference.rmse} {d.stats.rms.toFixed(2)} dB · {i18n.results.rcs.reference.maxdiff} {d.stats.maxAbs.toFixed(2)} dB
                   </span>
                 ))}
               </div>
             )}
           </div>
-          {refOn && !mono && (incs[incIdx]?.theta_deg ?? 0) !== 0 && <div className="alert">{tr.results.rcs.reference.noteBistatic}</div>}
-          {refOn && !mono && axis === 'phi' && <div className="alert">{tr.results.rcs.reference.noPhiAxis}</div>}
-          {refOn && series.some((s) => s.rx !== s.tx) && !series.some((s) => s.rx === s.tx) && <div className="alert info">{tr.results.rcs.reference.onlyCo}</div>}
-          {refOn && mie.isLoading && <Loading text={tr.results.rcs.reference.loading} />}
+          {refOn && !mono && (incs[incIdx]?.theta_deg ?? 0) !== 0 && <div className="alert">{i18n.results.rcs.reference.noteBistatic}</div>}
+          {refOn && !mono && axis === 'phi' && <div className="alert">{i18n.results.rcs.reference.noPhiAxis}</div>}
+          {refOn && series.some((s) => s.rx !== s.tx) && !series.some((s) => s.rx === s.tx) && <div className="alert info">{i18n.results.rcs.reference.onlyCo}</div>}
+          {refOn && mie.isLoading && <Loading text={i18n.results.rcs.reference.loading} />}
           {refOn && diffs.length > 0 && <PlotlyChart data={diffPlot.data} layout={diffPlot.layout} height={200} testId="diff-chart" />}
         </div>
       </Panel>

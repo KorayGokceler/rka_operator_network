@@ -4,6 +4,7 @@
  * canvases (rendered with preserveDrawingBuffer) and a Plotly image.
  */
 import { colormapCss, type ColormapName } from './colormap';
+import { getT } from '../i18n';
 
 export interface SnapshotPanel {
   canvas: HTMLCanvasElement;
@@ -27,7 +28,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('grafik görüntüsü yüklenemedi'));
+    img.onerror = () => reject(new Error(getT().errors.chartImage));
     img.src = url;
   });
 }
@@ -83,7 +84,7 @@ export async function composeSnapshot(spec: SnapshotSpec, scale: number): Promis
   const chartH = chart ? Math.round((chart.height / chart.width) * chartW) : 0;
 
   const probe = document.createElement('canvas').getContext('2d');
-  if (!probe) throw new Error('2-D canvas yok');
+  if (!probe) throw new Error(getT().errors.canvas2d);
   probe.font = `${Math.round(13 * s)}px ${FONT}`;
   const capLines = spec.caption.flatMap((c) => wrap(probe, c, panelsW));
   const lineH = Math.round(19 * s);
@@ -94,7 +95,7 @@ export async function composeSnapshot(spec: SnapshotSpec, scale: number): Promis
   cv.width = W;
   cv.height = H;
   const ctx = cv.getContext('2d');
-  if (!ctx) throw new Error('2-D canvas yok');
+  if (!ctx) throw new Error(getT().errors.canvas2d);
   ctx.fillStyle = spec.colors.bg;
   ctx.fillRect(0, 0, W, H);
   ctx.textBaseline = 'middle';
@@ -161,7 +162,7 @@ export async function composeSnapshot(spec: SnapshotSpec, scale: number): Promis
     capLines.forEach((l, i) => ctx.fillText(l, pad, y + i * lineH + lineH / 2));
   }
   return new Promise((resolve, reject) =>
-    cv.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG oluşturulamadı'))), 'image/png'),
+    cv.toBlob((b) => (b ? resolve(b) : reject(new Error(getT().errors.pngEncode))), 'image/png'),
   );
 }
 
