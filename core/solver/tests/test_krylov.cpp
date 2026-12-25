@@ -317,3 +317,86 @@ TEST(Krylov, SolverFactoryAndStringParsing) {
   EXPECT_THROW(parse_solver_type("bogus"), std::invalid_argument);
   EXPECT_EQ(parse_precond_type("block_jacobi"), PrecondType::BlockJacobi);
 }
+
+// ---- block GMRES (8 right-hand sides per SIMD block)
+namespace {
+class BlockDense final : public LinearOperator {  // dense operator with apply_block
+public:
+  explicit BlockDense(MatrixXc A) : A_(std::move(A)) {}
+  index_t size() const override { return A_.rows(); }
+  void apply(const VectorXc& x, VectorXc& y) const override { y = A_ * x; }
+  bool has_block() const override { return true; }
+  void apply_block(const float* x, float* y) const override {
+    const index_t n = size();
+    MatrixXc X(n, 8);
+    for (index_t i = 0; i < n; ++i)
+      for (int r = 0; r < 8; ++r) X(i, r) = cplx(x[16 * i + r], x[16 * i + 8 + r]);
+    const MatrixXc Y = A_ * X;
+    for (index_t i = 0; i < n; ++i)
+      for (int r = 0; r < 8; ++r) { y[16 * i + r] = float(Y(i, r).real()); y[16 * i + 8 + r] = float(Y(i, r).imag()); }
+  }
+private:
+  MatrixXc A_;
+};
+}  // namespace
+
+TEST(BlockGmres, MatchesDirectForAnyNumberOfRhs) {
+  const index_t n = 700;
+  const MatrixXc A = test::complex_symmetric(n);
+  const BlockDense op(A);
+  const Eigen::PartialPivLU<MatrixXc> lu(A);
+  for (int nb : {1, 5, 8, 13, 16}) {
+    MatrixXc B(n, nb), X;
+    for (int c = 0; c < nb; ++c) B.col(c) = (1.0 + c) * test::random_vec(n, 50u + static_cast<unsigned>(c));
+    if (nb == 5) B.col(2).setZero();
+    solver::SolverOptions o;
+    o.tol = 1e-4;
+    o.restart = nb == 13 ? 4 : 50;      // 13: restarted cycles
+    const auto r = solver::block_gmres(op, B, X, o);
+    for (int c = 0; c < nb; ++c) {
+      EXPECT_TRUE(r.converged[static_cast<std::size_t>(c)]) << nb << " " << c;
+      const double bn = B.col(c).norm();
+      if (bn == 0) { EXPECT_EQ(X.col(c).norm(), 0.0); continue; }
+      EXPECT_LT((B.col(c) - A * X.col(c)).norm() / bn, 1.1e-4) << nb << " " << c;
+      EXPECT_LT((X.col(c) - lu.solve(B.col(c))).norm() / X.col(c).norm(), 1e-3);
+    }
+  }
+}
+
+TEST(BlockGmres, SaiPreconditionedAndDependentRhs) {
+  const test::SpMat H = test::helmholtz2d(60, 50, 0.6, 0.3);
+  const index_t n = H.rows();
+  const test::SpMatF Hf = H.cast<cplxf>();
+  const solver::SAIPreconditioner<cplxf> M(Hf);
+  ASSERT_TRUE(M.has_block());
+  // block product of the preconditioner = 8 single products
+  solver::AlignedBuf x(static_cast<std::size_t>(16 * n)), y(static_cast<std::size_t>(16 * n));
+  MatrixXc V(n, 8);
+  for (int r = 0; r < 8; ++r) V.col(r) = test::random_vec(n, 90u + static_cast<unsigned>(r));
+  for (index_t i = 0; i < n; ++i)
+    for (int r = 0; r < 8; ++r) { x.data()[16 * i + r] = float(V(i, r).real()); x.data()[16 * i + 8 + r] = float(V(i, r).imag()); }
+  M.apply_block(x.data(), y.data());
+  for (int r = 0; r < 8; ++r) {
+    VectorXc z;
+    M.apply(V.col(r), z);
+    double e = 0;
+    for (index_t i = 0; i < n; ++i) e += std::norm(z[i] - cplx(y.data()[16 * i + r], y.data()[16 * i + 8 + r]));
+    EXPECT_LT(std::sqrt(e) / z.norm(), 1e-5);
+  }
+  const BlockDense op{MatrixXc(H)};
+  MatrixXc X;
+  solver::SolverOptions o;
+  o.tol = 1e-3;
+  o.max_iter = 200;
+  auto r = solver::block_gmres(op, V, X, o, &M);
+  for (int c = 0; c < 8; ++c) EXPECT_TRUE(r.converged[static_cast<std::size_t>(c)]);
+  // two identical right-hand sides: no NaN, no false claim (the caller falls back to gmres)
+  V.col(3) = V.col(0);
+  r = solver::block_gmres(op, V, X, o, &M);
+  EXPECT_TRUE(X.allFinite());
+  for (int c = 0; c < 8; ++c) {
+    const double t = (V.col(c) - H * X.col(c)).norm() / V.col(c).norm();
+    EXPECT_NEAR(t, r.final_rel_residual[static_cast<std::size_t>(c)], 2e-4);
+    EXPECT_EQ(static_cast<bool>(r.converged[static_cast<std::size_t>(c)]), r.final_rel_residual[static_cast<std::size_t>(c)] <= 1.05e-3);
+  }
+}

@@ -17,6 +17,7 @@
 #include <Eigen/Dense>
 #include <Eigen/SparseCore>
 #include "rka/linear_operator.hpp"
+#include "rka/solver/block_vec.hpp"
 #include "rka/solver/common.hpp"
 #include "rka/solver/sparse_utils.hpp"
 
@@ -58,6 +59,11 @@ public:
 
   index_t size() const override { return n_; }
   void apply(const VectorXc& r, VectorXc& z) const override { M_.spmv(r, z); }
+  bool has_block() const override { return std::is_same_v<Scalar, cplxf>; }
+  void apply_block(const float* r, float* z) const override {
+    if constexpr (std::is_same_v<Scalar, cplxf>) detail::csr_spmm(n_, M_.rowptr.data(), M_.col.data(), M_.val.data(), r, z);
+    else Preconditioner::apply_block(r, z);
+  }
 
   index_t nnz() const { return M_.nnz(); }
   double nnz_per_row() const { return n_ ? double(M_.nnz()) / double(n_) : 0.0; }
@@ -158,7 +164,8 @@ private:
       std::vector<std::pair<double, std::int64_t>> scr;
       std::vector<std::int32_t> mark(n_, -1);
       std::vector<std::int32_t> I, J;
-      MatrixXc B;
+      MatrixXc B, G;
+      Eigen::LLT<MatrixXc> llt;
       VectorXc e, m;
 #pragma omp for schedule(dynamic, 32)
       for (index_t k = 0; k < n_; ++k) {
@@ -185,7 +192,24 @@ private:
         e.setZero(ni);
         e[0] = 1.0;
         bool use_rr = ni < nj;
-        if (!use_rr) {
+        bool solved = false;
+        if (!use_rr) {   // normal equations (about 3x cheaper than QR) for the well conditioned rows
+          G.noalias() = B.adjoint() * B;
+          llt.compute(G);
+          if (llt.info() == Eigen::Success) {
+            double lmin = std::numeric_limits<double>::infinity(), lmax = 0.0;
+            for (index_t d = 0; d < nj; ++d) {
+              const double a = std::abs(llt.matrixLLT()(d, d));
+              lmin = std::min(lmin, a);
+              lmax = std::max(lmax, a);
+            }
+            if (lmin > 1e-4 * lmax) {
+              m = llt.solve(B.row(0).adjoint());
+              solved = true;
+            }
+          }
+        }
+        if (!use_rr && !solved) {
           Eigen::HouseholderQR<MatrixXc> qr(B);
           const auto& R = qr.matrixQR();
           double dmin = std::numeric_limits<double>::infinity(), dmax = 0.0;

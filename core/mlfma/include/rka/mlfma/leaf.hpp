@@ -52,4 +52,10 @@ template <class R>
 void leaf_receive(const LeafData& d, const SphereGrid& g, int nd, const R* islab, int u0, int u1, double ce, double ch, double scale,
                   std::complex<double>* yout, LeafScratch& sc);
 
+// The same two kernels for a block vector (rka/linear_operator.hpp, internal order): the patterns of the basis functions are
+// evaluated once and applied to all kLanes vectors.  Block slabs: [sample][4 planes][kLanes] float.
+void leaf_aggregate_block(const LeafData& d, const SphereGrid& g, int nd, const float* x, int u0, int u1, float* slab, LeafScratch& sc);
+void leaf_receive_block(const LeafData& d, const SphereGrid& g, int nd, const float* islab, int u0, int u1, double ce, double ch, double scale,
+                        float* yout, LeafScratch& sc);
+
 }  // namespace rka::mlfma

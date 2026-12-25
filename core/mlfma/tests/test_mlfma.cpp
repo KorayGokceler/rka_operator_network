@@ -390,3 +390,30 @@ TEST(Mlfma, TinyObjectAllNear) {
   op.apply(x, y);
   EXPECT_LT(rel_err(y, VectorXc(Z * x)), 2e-6);  // single precision near field
 }
+
+// The product of a block of 8 vectors is the 8 single products (CFIE and EFIE, several levels).
+TEST(Matvec, BlockEqualsSingleProducts) {
+  for (const auto form : {mom::Formulation::CFIE, mom::Formulation::EFIE}) {
+    const auto pm = sphere_pm(24);
+    const MlfmaOperator op(pm, 2 * PI, form, 0.5, MlfmaOptions{});
+    ASSERT_TRUE(op.has_block());
+    const index_t n = op.size();
+    solver::AlignedBuf x(static_cast<std::size_t>(16 * n)), y(static_cast<std::size_t>(16 * n));
+    MatrixXc V(n, 8);
+    for (int r = 0; r < 8; ++r) V.col(r) = random_vector(n, 20u + static_cast<unsigned>(r));
+    for (index_t i = 0; i < n; ++i)
+      for (int r = 0; r < 8; ++r) { x.data()[16 * i + r] = float(V(i, r).real()); x.data()[16 * i + 8 + r] = float(V(i, r).imag()); }
+    op.apply_block(x.data(), y.data());
+    op.apply_block(x.data(), y.data());      // the buffers of the first call are reused
+    for (int r = 0; r < 8; ++r) {
+      VectorXc z(n), w(n);
+      op.apply(V.col(r), z);
+      for (index_t i = 0; i < n; ++i) w[i] = cplx(y.data()[16 * i + r], y.data()[16 * i + 8 + r]);
+      EXPECT_LT(rel_err(w, z), 2e-5) << r;
+    }
+  }
+  MlfmaOptions dbl;
+  dbl.near_field_single = false;
+  const MlfmaOperator op(sphere_pm(6), 2 * PI, mom::Formulation::EFIE, 0.5, dbl);
+  EXPECT_FALSE(op.has_block());
+}

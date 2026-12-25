@@ -204,6 +204,9 @@ JobConfig parse_job_config(const std::string& text) {
                                 {"auto", "none", "block_jacobi", "ilu0", "sai"}, "solver.preconditioner");
       c.initial_guess = get_string(*s, "initial_guess", "solver", "");
       if (const json* g = find(*s, "initial_guess"); g && c.initial_guess.empty()) fail("solver.initial_guess boş olamaz");
+      c.block_size = get_int(*s, "block_size", "solver", 1);
+      if (c.block_size != 1 && (c.block_size < 8 || c.block_size > 64 || c.block_size % 8 != 0))
+        fail("solver.block_size 1 ya da 8'in katı (en çok 64) olmalı");
       if (c.restart < 1 || c.restart > 10000) fail("solver.restart [1,10000] aralığında olmalı");
       if (!(c.tol > 0.0) || !(c.tol < 1.0)) fail("solver.tol (0,1) aralığında olmalı");
       if (c.max_iter < 1 || c.max_iter > 1000000) fail("solver.max_iter [1,1e6] aralığında olmalı");

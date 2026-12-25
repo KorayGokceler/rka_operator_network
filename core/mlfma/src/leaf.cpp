@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "rka/mom/basis_quadrature.hpp"
+#include "rka/solver/block_vec.hpp"
 
 namespace rka::mlfma {
 
@@ -273,7 +274,121 @@ void rcv_impl(const LeafData& d, const SphereGrid& g, const R* islab, int u0, in
     yout[u] = std::complex<double>(scale * yr, scale * yi);
   }
 }
+
+using solver::v8f;
+constexpr int kBatch = 4;   // basis functions whose patterns are held at once
+
+// Pattern of one basis function, planes re/im theta, re/im phi (Sp samples each).
+//   receive = false:  sum_q (wf_q . e) exp(+jk khat.rho_q),   e = theta-hat, phi-hat
+//   receive = true :  omega sum_p (g_p . e) exp(-jk khat.rho_p),   g_p = (ce - ch n.khat) wf_p + ch (wf_p.khat) n
+template <int ND, bool Receive>
+void basis_pattern(const LeafData& d, const GridTab<float>& G, int Sp, int u, float ce, float ch, float* out) {
+  float* __restrict a0 = out;
+  float* __restrict a1 = out + Sp;
+  float* __restrict a2 = out + 2 * Sp;
+  float* __restrict a3 = out + 3 * Sp;
+  const float *__restrict kx = G.kx.data(), *__restrict ky = G.ky.data(), *__restrict kz = G.kz.data();
+  const float *__restrict thx = G.thx.data(), *__restrict thy = G.thy.data(), *__restrict thz = G.thz.data();
+  const float *__restrict phx = G.phx.data(), *__restrict phy = G.phy.data(), *__restrict om = G.omega.data();
+  std::fill(out, out + 4 * Sp, 0.0f);
+  const int np = d.np;
+  const float* P = d.pts.data() + static_cast<std::size_t>(u) * static_cast<std::size_t>(12 * np);
+  const bool mfie = Receive && ch != 0.0f;
+  for (int q = 0; q < 2 * np; ++q, P += 6) {
+    const float r0 = P[0], r1 = P[1], r2 = P[2], wx = P[3], wy = P[4], wz = P[5];
+    if (mfie) {
+      const float* n = d.nrm.data() + static_cast<std::size_t>(u) * 6 + (q < np ? 0 : 3);
+      const float nx = n[0], ny = n[1], nz = n[2];
+#pragma omp simd
+      for (int s = 0; s < Sp; ++s) {
+        float sn, cs;
+        sincos_poly<float, ND>(r0 * kx[s] + r1 * ky[s] + r2 * kz[s], sn, cs);
+        const float A = ce - ch * (nx * kx[s] + ny * ky[s] + nz * kz[s]), B = ch * (wx * kx[s] + wy * ky[s] + wz * kz[s]);
+        const float gx = A * wx + B * nx, gy = A * wy + B * ny, gz = A * wz + B * nz;
+        const float gt = gx * thx[s] + gy * thy[s] + gz * thz[s], gp = gx * phx[s] + gy * phy[s];
+        a0[s] += gt * cs; a1[s] -= gt * sn; a2[s] += gp * cs; a3[s] -= gp * sn;
+      }
+    } else {
+      const float sg = Receive ? -1.0f : 1.0f, w = Receive ? ce : 1.0f;
+#pragma omp simd
+      for (int s = 0; s < Sp; ++s) {
+        float sn, cs;
+        sincos_poly<float, ND>(r0 * kx[s] + r1 * ky[s] + r2 * kz[s], sn, cs);
+        const float gt = w * (wx * thx[s] + wy * thy[s] + wz * thz[s]), gp = w * (wx * phx[s] + wy * phy[s]);
+        a0[s] += gt * cs; a1[s] += sg * gt * sn; a2[s] += gp * cs; a3[s] += sg * gp * sn;
+      }
+    }
+  }
+  if (Receive)
+#pragma omp simd
+    for (int s = 0; s < Sp; ++s) { a0[s] *= om[s]; a1[s] *= om[s]; a2[s] *= om[s]; a3[s] *= om[s]; }
+}
+
+template <int ND>
+void agg_block(const LeafData& d, const SphereGrid& g, const float* x, int u0, int u1, float* slab, LeafScratch& scr) {
+  const int Sp = static_cast<int>(g.Sp), S = static_cast<int>(g.S);
+  if (scr.fa.size() < static_cast<std::size_t>(4 * kBatch * Sp)) scr.fa.resize(static_cast<std::size_t>(4 * kBatch * Sp));
+  std::fill(slab, slab + static_cast<std::size_t>(S) * 32, 0.0f);
+  for (int u = u0; u < u1; u += kBatch) {
+    const int nb = std::min(kBatch, u1 - u);
+    for (int b = 0; b < nb; ++b) basis_pattern<ND, false>(d, g.f, Sp, u + b, 1.0f, 0.0f, scr.fa.data() + 4 * b * Sp);
+    for (int s = 0; s < S; ++s) {
+      v8f* o = reinterpret_cast<v8f*>(slab + 32 * static_cast<std::size_t>(s));
+      v8f p0 = o[0], p1 = o[1], p2 = o[2], p3 = o[3], m0{}, m1{}, m2{}, m3{};
+      for (int b = 0; b < nb; ++b) {
+        const float* F = scr.fa.data() + 4 * b * Sp + s;
+        const v8f* X = reinterpret_cast<const v8f*>(x + 16 * static_cast<std::size_t>(u + b));
+        p0 += F[0] * X[0]; m0 += F[Sp] * X[1]; p1 += F[0] * X[1]; m1 += F[Sp] * X[0];
+        p2 += F[2 * Sp] * X[0]; m2 += F[3 * Sp] * X[1]; p3 += F[2 * Sp] * X[1]; m3 += F[3 * Sp] * X[0];
+      }
+      o[0] = p0 - m0; o[1] = p1 + m1; o[2] = p2 - m2; o[3] = p3 + m3;
+    }
+  }
+}
+
+template <int ND>
+void rcv_block(const LeafData& d, const SphereGrid& g, const float* islab, int u0, int u1, double ce, double ch, double scale, float* yout,
+               LeafScratch& scr) {
+  const int Sp = static_cast<int>(g.Sp), S = static_cast<int>(g.S);
+  if (scr.fa.size() < static_cast<std::size_t>(4 * Sp)) scr.fa.resize(static_cast<std::size_t>(4 * Sp));
+  const float sc = static_cast<float>(scale);
+  for (int u = u0; u < u1; ++u) {
+    basis_pattern<ND, true>(d, g.f, Sp, u, static_cast<float>(ce), static_cast<float>(ch), scr.fa.data());
+    const float* F = scr.fa.data();
+    v8f r0{}, r1{}, r2{}, r3{}, i0{}, i1{}, i2{}, i3{};
+    for (int s = 0; s < S; ++s, ++F) {
+      const v8f* I = reinterpret_cast<const v8f*>(islab + 32 * static_cast<std::size_t>(s));
+      const float a = F[0], b = F[Sp], c = F[2 * Sp], e = F[3 * Sp];
+      r0 += a * I[0]; r1 += b * I[1]; i0 += a * I[1]; i1 += b * I[0];
+      r2 += c * I[2]; r3 += e * I[3]; i2 += c * I[3]; i3 += e * I[2];
+    }
+    v8f* Y = reinterpret_cast<v8f*>(yout + 16 * static_cast<std::size_t>(u));
+    Y[0] = sc * ((r0 + r2) - (r1 + r3));
+    Y[1] = sc * ((i0 + i2) + (i1 + i3));
+  }
+}
 }  // namespace
+
+void leaf_aggregate_block(const LeafData& d, const SphereGrid& g, int nd, const float* x, int u0, int u1, float* slab, LeafScratch& sc) {
+  switch (nd) {
+    case 2: agg_block<2>(d, g, x, u0, u1, slab, sc); break;
+    case 3: agg_block<3>(d, g, x, u0, u1, slab, sc); break;
+    case 4: agg_block<4>(d, g, x, u0, u1, slab, sc); break;
+    case 5: agg_block<5>(d, g, x, u0, u1, slab, sc); break;
+    default: agg_block<6>(d, g, x, u0, u1, slab, sc); break;
+  }
+}
+
+void leaf_receive_block(const LeafData& d, const SphereGrid& g, int nd, const float* islab, int u0, int u1, double ce, double ch, double scale,
+                        float* yout, LeafScratch& sc) {
+  switch (nd) {
+    case 2: rcv_block<2>(d, g, islab, u0, u1, ce, ch, scale, yout, sc); break;
+    case 3: rcv_block<3>(d, g, islab, u0, u1, ce, ch, scale, yout, sc); break;
+    case 4: rcv_block<4>(d, g, islab, u0, u1, ce, ch, scale, yout, sc); break;
+    case 5: rcv_block<5>(d, g, islab, u0, u1, ce, ch, scale, yout, sc); break;
+    default: rcv_block<6>(d, g, islab, u0, u1, ce, ch, scale, yout, sc); break;
+  }
+}
 
 template <class R>
 void leaf_aggregate(const LeafData& d, const SphereGrid& g, int nd, const std::complex<float>* x, int u0, int u1, R* slab, LeafScratch& sc) {

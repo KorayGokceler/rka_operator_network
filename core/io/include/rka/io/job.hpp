@@ -49,6 +49,7 @@ struct JobConfig {
   double tol = 1e-3;
   int max_iter = 1000;
   std::string preconditioner = "auto";
+  int block_size = 1;  // > 1 (multiple of 8): MLFMA + GMRES solves this many excitations together (block GMRES)
   // solver.initial_guess: HDF5 file with complex RWG coefficients used as the Krylov initial guess x0
   // (datasets coeff_re / coeff_im (Nexc, N), excitation_index (Nexc,)); empty = none.
   std::string initial_guess;

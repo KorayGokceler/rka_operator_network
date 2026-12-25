@@ -91,6 +91,12 @@ public:
   // y = Z x  (thread-parallel inside; not safe to call concurrently on the same object: the pattern buffers are shared).
   void apply(const VectorXc& x, VectorXc& y) const override;
 
+  // y = Z x for kLanes = 8 vectors at once (block vectors, rka/linear_operator.hpp).  Available when the near field and all
+  // levels are single precision (digits <= 3 on 0.25 lambda boxes).  The pattern buffers of the block path (8 x patterns_in/out of
+  // memory_report()) are allocated by the first call.  Not safe to call concurrently.
+  bool has_block() const override;
+  void apply_block(const float* x, float* y) const override;
+
   // Same Assembler (same k, formulation, alpha, quadrature) used for near-field entries: use it
   // for plane_wave_rhs() so RHS and operator scaling match.
   const mom::Assembler& assembler() const;

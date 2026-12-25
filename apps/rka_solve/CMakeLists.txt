@@ -10,7 +10,8 @@ add_executable(rka_solve
   spatial.cpp)
 target_link_libraries(rka_solve PRIVATE rka::io rka::geometry rka::mom rka::solver rka::common)
 target_compile_features(rka_solve PRIVATE cxx_std_20)
-target_compile_definitions(rka_solve PRIVATE RKA_SOLVER_VERSION="${PROJECT_VERSION}")
+# 0.2.0: solver.block_size (block GMRES); cluster/truba checks it before the UAV profile runs
+target_compile_definitions(rka_solve PRIVATE RKA_SOLVER_VERSION="0.2.0")
 if(OpenMP_CXX_FOUND)
   target_link_libraries(rka_solve PRIVATE OpenMP::OpenMP_CXX)
 endif()

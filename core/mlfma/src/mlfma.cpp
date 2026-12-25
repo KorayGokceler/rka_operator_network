@@ -18,6 +18,7 @@
 #include "rka/mlfma/octree.hpp"
 #include "rka/mlfma/sampling.hpp"
 #include "rka/mlfma/translation.hpp"
+#include "rka/solver/block_vec.hpp"
 
 namespace rka::mlfma {
 
@@ -506,6 +507,167 @@ public:
     at.total = now() - t0;
   }
 
+  // ------------------------------------------------------------------ apply to a block vector (8 right-hand sides)
+  mutable std::vector<solver::AlignedBuf> blkO, blkI;
+  mutable solver::AlignedBuf blkX, blkY;
+
+  bool has_block() const {
+    if (!single) return false;
+    for (const auto& V : lv)
+      if (V.active && V.dbl) return false;
+    return true;
+  }
+
+  void translate_block(int l) const {
+    const Lvl& V = lv[static_cast<std::size_t>(l)];
+    const OctreeLevel& TL = tree.lev[static_cast<std::size_t>(l)];
+    const std::vector<std::int32_t>& grp = tree.lev[static_cast<std::size_t>(l) - 1].child_ptr;   // siblings share most sources
+    constexpr std::size_t CH = 32, SUPER = 1024;    // samples per cache block / per task
+    const std::size_t S = V.S, ngrp = grp.size() - 1, nsup = (S + SUPER - 1) / SUPER, slab = 32 * S;
+    const float* T = V.T.get<float>();
+    const float* O = blkO[static_cast<std::size_t>(l)].data();
+    float* I = blkI[static_cast<std::size_t>(l)].data();
+    using solver::v8f;
+#pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
+    for (std::ptrdiff_t task = 0; task < static_cast<std::ptrdiff_t>(ngrp * nsup); ++task) {
+      const std::size_t gi = static_cast<std::size_t>(task) / nsup, c0 = static_cast<std::size_t>(task) % nsup * SUPER, c1 = std::min(S, c0 + SUPER);
+      for (std::size_t s0 = c0; s0 < c1; s0 += CH) {
+        const int n = static_cast<int>(std::min(CH, c1 - s0));
+        for (std::int32_t b = grp[gi]; b < grp[gi + 1]; ++b) {
+          v8f acc[4 * CH] = {};
+          std::int32_t e = TL.il_ptr[static_cast<std::size_t>(b)];
+          const std::int32_t e1 = TL.il_ptr[static_cast<std::size_t>(b) + 1];
+          auto src = [&](std::int32_t q) { return reinterpret_cast<const v8f*>(O + static_cast<std::size_t>(TL.il_idx[static_cast<std::size_t>(q)]) * slab + 32 * s0); };
+          auto tab = [&](std::int32_t q) { return T + static_cast<std::size_t>(TL.vec_slot[TL.il_vec[static_cast<std::size_t>(q)]]) * 2 * S + s0; };
+          for (; e + 1 < e1; e += 2) {
+            const v8f *x = src(e), *u = src(e + 1);
+            const float *t = tab(e), *w = tab(e + 1);
+            v8f* a = acc;
+            for (int s = 0; s < n; ++s, a += 4, x += 4, u += 4) {
+              const float tr = t[s], ti = t[S + static_cast<std::size_t>(s)], wr = w[s], wi = w[S + static_cast<std::size_t>(s)];
+              a[0] += tr * x[0] - ti * x[1] + wr * u[0] - wi * u[1];
+              a[1] += tr * x[1] + ti * x[0] + wr * u[1] + wi * u[0];
+              a[2] += tr * x[2] - ti * x[3] + wr * u[2] - wi * u[3];
+              a[3] += tr * x[3] + ti * x[2] + wr * u[3] + wi * u[2];
+            }
+          }
+          if (e < e1) {
+            const v8f* x = src(e);
+            const float* t = tab(e);
+            v8f* a = acc;
+            for (int s = 0; s < n; ++s, a += 4, x += 4) {
+              const float tr = t[s], ti = t[S + static_cast<std::size_t>(s)];
+              a[0] += tr * x[0] - ti * x[1];
+              a[1] += tr * x[1] + ti * x[0];
+              a[2] += tr * x[2] - ti * x[3];
+              a[3] += tr * x[3] + ti * x[2];
+            }
+          }
+          std::copy(acc, acc + 4 * n, reinterpret_cast<v8f*>(I + static_cast<std::size_t>(b) * slab + 32 * s0));
+        }
+      }
+    }
+  }
+
+  void apply_block(const float* x, float* y) const {
+    const double t00 = now();
+    at = ApplyTimings{};
+    const std::size_t N = static_cast<std::size_t>(asmb->size());
+    double t0 = now(), t1;
+    auto lap = [&](double& acc) { t1 = now(); acc += t1 - t0; t0 = t1; };
+    solver::detail::csr_spmm(static_cast<index_t>(N), nearS.outerIndexPtr(), nearS.innerIndexPtr(), nearS.valuePtr(), x, y);
+    lap(at.near);
+    if (ltop < 0) { at.total = now() - t00; return; }
+    if (blkO.empty()) {
+      blkO.resize(lv.size());
+      blkI.resize(lv.size());
+      for (int l = ltop; l <= lleaf; ++l) {
+        const Lvl& V = lv[static_cast<std::size_t>(l)];
+        blkO[static_cast<std::size_t>(l)].reset(V.nbox * V.S * 32);
+        blkI[static_cast<std::size_t>(l)].reset(V.nbox * V.S * 32);
+      }
+      blkX.reset(16 * N);
+      blkY.reset(16 * N);
+    }
+#pragma omp parallel for num_threads(nt) schedule(static)
+    for (std::ptrdiff_t u = 0; u < static_cast<std::ptrdiff_t>(N); ++u)
+      std::copy_n(x + 16 * static_cast<std::size_t>(tree.perm[static_cast<std::size_t>(u)]), 16, blkX.data() + 16 * u);
+    lap(at.permute);
+    {
+      const Lvl& V = lv[static_cast<std::size_t>(lleaf)];
+#pragma omp parallel num_threads(nt)
+      {
+        LeafScratch sc;
+#pragma omp for schedule(dynamic, 4)
+        for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(V.nbox); ++b)
+          leaf_aggregate_block(leaf, V.g, nd, blkX.data(), tree.leaf_start[static_cast<std::size_t>(b)], tree.leaf_start[static_cast<std::size_t>(b) + 1],
+                               blkO[static_cast<std::size_t>(lleaf)].data() + static_cast<std::size_t>(b) * V.S * 32, sc);
+      }
+    }
+    lap(at.leaf_aggregate);
+    for (int l = lleaf - 1; l >= ltop; --l) {
+      const Lvl& P = lv[static_cast<std::size_t>(l)];
+      const Lvl& C = lv[static_cast<std::size_t>(l) + 1];
+      const OctreeLevel& TP = tree.lev[static_cast<std::size_t>(l)];
+      const OctreeLevel& TC = tree.lev[static_cast<std::size_t>(l) + 1];
+#pragma omp parallel num_threads(nt)
+      {
+        solver::AlignedBuf sc;
+#pragma omp for schedule(dynamic, 1)
+        for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(P.nbox); ++b) {
+          float* out = blkO[static_cast<std::size_t>(l)].data() + static_cast<std::size_t>(b) * P.S * 32;
+          std::fill(out, out + P.S * 32, 0.0f);
+          for (std::int32_t c = TP.child_ptr[static_cast<std::size_t>(b)]; c < TP.child_ptr[static_cast<std::size_t>(b) + 1]; ++c)
+            interp_accumulate_block(P.interp, C.g, P.g, blkO[static_cast<std::size_t>(l) + 1].data() + static_cast<std::size_t>(c) * C.S * 32,
+                                    P.phase.get<float>() + static_cast<std::size_t>(TC.code[static_cast<std::size_t>(c)] & 7) * 2 * P.S, out, sc);
+        }
+      }
+    }
+    lap(at.upward);
+    for (int l = ltop; l <= lleaf; ++l) {
+      translate_block(l);
+      lap(at.translate);
+      if (l > ltop) {
+        const Lvl& P = lv[static_cast<std::size_t>(l) - 1];
+        const Lvl& C = lv[static_cast<std::size_t>(l)];
+        const OctreeLevel& TP = tree.lev[static_cast<std::size_t>(l) - 1];
+        const OctreeLevel& TC = tree.lev[static_cast<std::size_t>(l)];
+#pragma omp parallel num_threads(nt)
+        {
+          solver::AlignedBuf sc;
+#pragma omp for schedule(dynamic, 1)
+          for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(P.nbox); ++b)
+            for (std::int32_t c = TP.child_ptr[static_cast<std::size_t>(b)]; c < TP.child_ptr[static_cast<std::size_t>(b) + 1]; ++c)
+              anterp_accumulate_block(P.interp, C.g, P.g, blkI[static_cast<std::size_t>(l) - 1].data() + static_cast<std::size_t>(b) * P.S * 32,
+                                      P.phase.get<float>() + static_cast<std::size_t>(TC.code[static_cast<std::size_t>(c)] & 7) * 2 * P.S,
+                                      blkI[static_cast<std::size_t>(l)].data() + static_cast<std::size_t>(c) * C.S * 32, sc);
+        }
+        lap(at.downward);
+      }
+    }
+    {
+      const Lvl& V = lv[static_cast<std::size_t>(lleaf)];
+#pragma omp parallel num_threads(nt)
+      {
+        LeafScratch sc;
+#pragma omp for schedule(dynamic, 4)
+        for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(V.nbox); ++b)
+          leaf_receive_block(leaf, V.g, nd, blkI[static_cast<std::size_t>(lleaf)].data() + static_cast<std::size_t>(b) * V.S * 32,
+                             tree.leaf_start[static_cast<std::size_t>(b)], tree.leaf_start[static_cast<std::size_t>(b) + 1], ce, ch, scale, blkY.data(), sc);
+      }
+    }
+    lap(at.leaf_receive);
+#pragma omp parallel for num_threads(nt) schedule(static)
+    for (std::ptrdiff_t u = 0; u < static_cast<std::ptrdiff_t>(N); ++u) {
+      float* d = y + 16 * static_cast<std::size_t>(tree.perm[static_cast<std::size_t>(u)]);
+      const float* s = blkY.data() + 16 * u;
+#pragma omp simd
+      for (int r = 0; r < 16; ++r) d[r] += s[r];
+    }
+    lap(at.permute);
+    at.total = now() - t00;
+  }
+
   void apply_far(const VectorXc& x, VectorXc& y) const {
     const std::size_t N = static_cast<std::size_t>(asmb->size());
     at = ApplyTimings{};
@@ -525,6 +687,11 @@ MlfmaOperator::MlfmaOperator(const geometry::PreparedMesh& pm, double k, mom::Fo
 MlfmaOperator::~MlfmaOperator() = default;
 index_t MlfmaOperator::size() const { return impl_->asmb->size(); }
 void MlfmaOperator::apply(const VectorXc& x, VectorXc& y) const { impl_->apply(x, y); }
+bool MlfmaOperator::has_block() const { return impl_->has_block(); }
+void MlfmaOperator::apply_block(const float* x, float* y) const {
+  if (!impl_->has_block()) throw std::logic_error("MlfmaOperator::apply_block: needs a single precision operator");
+  impl_->apply_block(x, y);
+}
 const mom::Assembler& MlfmaOperator::assembler() const { return *impl_->asmb; }
 mom::Formulation MlfmaOperator::formulation() const { return impl_->asmb->formulation(); }
 const Eigen::SparseMatrix<cplxf, Eigen::RowMajor>* MlfmaOperator::near_field_single() const { return impl_->single ? &impl_->nearS : nullptr; }

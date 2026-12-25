@@ -286,6 +286,54 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
   VectorXc b, x;
   int n_unconverged = 0;
 
+  // Block GMRES (solver.block_size > 1): the excitations are solved in groups.  Every right-hand side that a group leaves
+  // above the tolerance (nearly dependent right-hand sides, stagnation) is finished below by plain GMRES from the block solution.
+  const std::size_t bs = static_cast<std::size_t>(c.cfg.block_size);
+  if (bs > 1 && n_exc > 1 && !c.guess && st == solver::SolverType::GMRES && A.has_block() && M && M->has_block()) {
+    for (std::size_t e0 = 0; e0 < n_exc; e0 += bs) {
+      c.check_stop();
+      const auto te = Clock::now();
+      const std::size_t ne = std::min(bs, n_exc - e0);
+      const MatrixXc B = mom::plane_wave_rhs(asmb, std::vector<mom::PlaneWave>(c.waves.begin() + static_cast<std::ptrdiff_t>(e0),
+                                                                                c.waves.begin() + static_cast<std::ptrdiff_t>(e0 + ne)));
+      MatrixXc X;
+      auto prog = [&](int it, const std::vector<double>& r) {
+        c.ev.iteration(static_cast<long>(e0), static_cast<long>(n_exc), it, *std::max_element(r.begin(), r.end()), it == 1 && e0 == 0);
+        return !c.stop.flag.load();
+      };
+      const solver::BlockSolverResult br = solver::block_gmres(A, B, X, opt, M, prog);
+      if (br.cancelled || c.stop.flag.load()) throw Cancelled{};
+      const double share = seconds_since(te) / static_cast<double>(ne);
+      for (std::size_t i = 0; i < ne; ++i) {
+        const auto tf = Clock::now();
+        const index_t col_i = static_cast<index_t>(i);
+        std::vector<double> hist = br.residual_history[i];
+        int its = br.iterations[i];
+        double resid = br.final_rel_residual[i];
+        x = X.col(col_i);
+        if (!br.converged[i]) {
+          opt.callback = [&](int, double) { return !c.stop.flag.load(); };
+          const solver::SolverResult res = solver::solve(st, A, VectorXc(B.col(col_i)), x, opt, M);
+          if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
+          hist.insert(hist.end(), res.residual_history.begin(), res.residual_history.end());
+          its = br.block_steps + res.iterations;
+          resid = res.final_rel_residual;
+          if (!res.converged) {
+            ++n_unconverged;
+            std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations\n", e0 + i, resid, its);
+          }
+        }
+        if (hist.empty()) hist.push_back(resid);
+        hist.back() = resid;  // the true residual
+        col.process(e0 + i, x, std::move(hist), its);
+        emit_excitation_done(c, e0 + i, its, resid, share + seconds_since(tf));
+      }
+    }
+    if (n_unconverged)
+      std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
+    return;
+  }
+
   for (std::size_t e = 0; e < n_exc; ++e) {
     c.check_stop();
     const std::size_t ip = e % np;

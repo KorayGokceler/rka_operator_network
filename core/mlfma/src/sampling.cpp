@@ -349,6 +349,102 @@ void anterp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereG
   }
 }
 
+namespace {
+using solver::v8f;
+inline const v8f* smp(const float* s, int row, int mc, int j) { return reinterpret_cast<const v8f*>(s + 32 * (static_cast<std::size_t>(row) * static_cast<std::size_t>(mc) + static_cast<std::size_t>(j))); }
+inline v8f* smp(float* s, int row, int mc, int j) { return reinterpret_cast<v8f*>(s + 32 * (static_cast<std::size_t>(row) * static_cast<std::size_t>(mc) + static_cast<std::size_t>(j))); }
+// dst[0..4n) += w src[0..4n) (n samples)
+inline void add_samples(v8f* __restrict dst, const v8f* __restrict src, float w, int n) {
+  for (int q = 0; q < 4 * n; ++q) dst[q] += w * src[q];
+}
+}  // namespace
+
+void interp_accumulate_block(const InterpTables& t, const SphereGrid&, const SphereGrid&, const float* child, const float* phase, float* parent,
+                             solver::AlignedBuf& sc) {
+  const int p = t.p, pp = t.pp, Mc = t.mc, Mp = t.mp, half = Mc / 2, pad = pp / 2 - 1;
+  const std::size_t need = 32 * static_cast<std::size_t>(Mc + pp + 8);
+  if (sc.size() < need) sc.reset(need);
+  float* ext = sc.data();
+  const std::size_t Sp = static_cast<std::size_t>(t.nthp) * static_cast<std::size_t>(Mp);
+  for (int i = 0; i < t.nthp; ++i) {
+    v8f* row = smp(ext, 0, 0, pad);
+    std::fill(ext + 32 * pad, ext + 32 * (pad + Mc), 0.0f);
+    for (int k = 0; k < p; ++k) {
+      const std::size_t e = static_cast<std::size_t>(i * p + k);
+      const float w = static_cast<float>(t.th_w[e]);
+      const int r = t.th_src[e];
+      if (!t.th_flip[e]) add_samples(row, smp(child, r, Mc, 0), w, Mc);
+      else {
+        add_samples(row, smp(child, r, Mc, half), w, Mc - half);
+        add_samples(row + 4 * (Mc - half), smp(child, r, Mc, 0), w, half);
+      }
+    }
+    std::copy(ext + 32 * Mc, ext + 32 * (Mc + pad), ext);                                       // periodic extension
+    std::copy(ext + 32 * pad, ext + 32 * pp, ext + 32 * (pad + Mc));
+    for (int j = 0; j < Mp; ++j) {
+      const v8f* E = smp(ext, 0, 0, t.ph_start[static_cast<std::size_t>(j)]);
+      const double* w = t.ph_w.data() + j;
+      v8f a0{}, a1{}, a2{}, a3{}, b0{}, b1{}, b2{}, b3{};
+      for (int k = 0; k < pp; k += 2) {
+        const float w0 = static_cast<float>(w[static_cast<std::size_t>(k) * static_cast<std::size_t>(Mp)]), w1 = static_cast<float>(w[static_cast<std::size_t>(k + 1) * static_cast<std::size_t>(Mp)]);
+        const v8f* X = E + 4 * k;
+        a0 += w0 * X[0]; a1 += w0 * X[1]; a2 += w0 * X[2]; a3 += w0 * X[3];
+        b0 += w1 * X[4]; b1 += w1 * X[5]; b2 += w1 * X[6]; b3 += w1 * X[7];
+      }
+      a0 += b0; a1 += b1; a2 += b2; a3 += b3;
+      const std::size_t q = static_cast<std::size_t>(i) * static_cast<std::size_t>(Mp) + static_cast<std::size_t>(j);
+      const float c = phase[q], s = phase[Sp + q];
+      v8f* P = reinterpret_cast<v8f*>(parent + 32 * q);
+      P[0] += c * a0 - s * a1;
+      P[1] += s * a0 + c * a1;
+      P[2] += c * a2 - s * a3;
+      P[3] += s * a2 + c * a3;
+    }
+  }
+}
+
+void anterp_accumulate_block(const InterpTables& t, const SphereGrid& cg, const SphereGrid& pg, const float* parent, const float* phase, float* child,
+                             solver::AlignedBuf& sc) {
+  const int pp = t.pp, Mc = t.mc, Mp = t.mp, half = Mc / 2, pad = pp / 2 - 1;
+  const std::size_t next = 32 * static_cast<std::size_t>(Mc + pp + 8), need = next + 32 * static_cast<std::size_t>(t.nthp) * static_cast<std::size_t>(Mc);
+  if (sc.size() < need) sc.reset(need);
+  float *ext = sc.data(), *tmp = ext + next;
+  const std::size_t Sp = static_cast<std::size_t>(t.nthp) * static_cast<std::size_t>(Mp);
+  for (int i = 0; i < t.nthp; ++i) {
+    const float om = static_cast<float>(pg.ring_omega(i));
+    std::fill(ext, ext + 32 * (Mc + pp), 0.0f);
+    for (int j = 0; j < Mp; ++j) {
+      const std::size_t q = static_cast<std::size_t>(i) * static_cast<std::size_t>(Mp) + static_cast<std::size_t>(j);
+      const float c = om * phase[q], s = om * phase[Sp + q];
+      const v8f* P = reinterpret_cast<const v8f*>(parent + 32 * q);
+      const v8f z0 = c * P[0] + s * P[1], z1 = c * P[1] - s * P[0], z2 = c * P[2] + s * P[3], z3 = c * P[3] - s * P[2];
+      v8f* E = smp(ext, 0, 0, t.ph_start[static_cast<std::size_t>(j)]);
+      const double* w = t.ph_w.data() + j;
+      for (int k = 0; k < pp; ++k, E += 4) {
+        const float wk = static_cast<float>(w[static_cast<std::size_t>(k) * static_cast<std::size_t>(Mp)]);
+        E[0] += wk * z0; E[1] += wk * z1; E[2] += wk * z2; E[3] += wk * z3;
+      }
+    }
+    v8f* row = smp(tmp, i, Mc, 0);                       // fold the periodic extension: column (q - pad) mod Mc
+    std::copy(ext + 32 * pad, ext + 32 * (pad + Mc), reinterpret_cast<float*>(row));
+    add_samples(row + 4 * (Mc - pad), smp(ext, 0, 0, 0), 1.0f, pad);
+    add_samples(row, smp(ext, 0, 0, pad + Mc), 1.0f, pp - pad);
+  }
+  for (int r = 0; r < t.nthc; ++r) {
+    const double inv = 1.0 / cg.ring_omega(r);
+    v8f* dst = smp(child, r, Mc, 0);
+    for (std::int32_t e = t.tr_ptr[static_cast<std::size_t>(r)]; e < t.tr_ptr[static_cast<std::size_t>(r) + 1]; ++e) {
+      const float w = static_cast<float>(t.tr_w[static_cast<std::size_t>(e)] * inv);
+      const int ring = t.tr_ring[static_cast<std::size_t>(e)];
+      if (!t.tr_flip[static_cast<std::size_t>(e)]) add_samples(dst, smp(tmp, ring, Mc, 0), w, Mc);
+      else {
+        add_samples(dst, smp(tmp, ring, Mc, half), w, Mc - half);
+        add_samples(dst + 4 * (Mc - half), smp(tmp, ring, Mc, 0), w, half);
+      }
+    }
+  }
+}
+
 #define RKA_INST(Rc, Rp)                                                                                                                         \
   template void interp_accumulate<Rc, Rp>(const InterpTables&, const SphereGrid&, const SphereGrid&, const Rc*, const Rp*, Rp*, InterpScratch&); \
   template void anterp_accumulate<Rc, Rp>(const InterpTables&, const SphereGrid&, const SphereGrid&, const Rp*, const Rp*, Rc*, InterpScratch&);

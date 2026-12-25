@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "rka/solver/block_vec.hpp"
 #include "rka/types.hpp"
 
 namespace rka::mlfma {
@@ -84,5 +85,11 @@ void interp_accumulate(const InterpTables& t, const SphereGrid& child, const Sph
 template <class Rc, class Rp>
 void anterp_accumulate(const InterpTables& t, const SphereGrid& child, const SphereGrid& parent, const Rp* parent_slab,
                        const Rp* phase, Rc* child_slab, InterpScratch& sc);
+
+// interp_accumulate / anterp_accumulate for block slabs [sample][4 planes][kLanes] (single precision).
+void interp_accumulate_block(const InterpTables& t, const SphereGrid& child, const SphereGrid& parent, const float* child_slab,
+                             const float* phase, float* parent_slab, solver::AlignedBuf& scratch);
+void anterp_accumulate_block(const InterpTables& t, const SphereGrid& child, const SphereGrid& parent, const float* parent_slab,
+                             const float* phase, float* child_slab, solver::AlignedBuf& scratch);
 
 }  // namespace rka::mlfma

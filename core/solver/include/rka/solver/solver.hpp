@@ -1,6 +1,7 @@
 #pragma once
 // Umbrella header of core/solver.
 #include "rka/solver/bicgstab.hpp"
+#include "rka/solver/block_gmres.hpp"
 #include "rka/solver/block_jacobi.hpp"
 #include "rka/solver/common.hpp"
 #include "rka/solver/diagonal.hpp"
