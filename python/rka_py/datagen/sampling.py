@@ -16,7 +16,7 @@ import json
 import math
 import warnings
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import numpy as np
 from scipy.stats import qmc
@@ -68,7 +68,7 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
                  seed: int = 0, ood_margin: float = 0.15, test_seed: int | None = None, frac_exc: float = 1.0, frac_freq: float = 1.0,
                  n_test_full: int | None = None, validate: Callable[[dict[str, float]], bool] | None = None,
                  id_offset: int = 0, n_angles: int | None = None, sweep_freqs: list[int] | None = None,
-                 eval_first: bool = False) -> dict[str, Any]:
+                 eval_first: bool = False, sweep_splits: Sequence[str] = ()) -> dict[str, Any]:
     """Build the manifest dict.
 
     Pool (train/val): scrambled Sobol (``seed``) over the box [lo, hi]^P, split by design with a seeded permutation.
@@ -81,7 +81,8 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
     geometries; rejected points are listed in ``rejected`` and skipped (the Sobol sequence continues).
     ``n_angles``: every design gets that many random angles per frequency (other angles at every frequency, both
     polarizations) instead of ``frac_exc``; the first ``n_test_full`` test designs (default 0 then) are full phi sweeps at
-    the frequencies ``sweep_freqs`` and random angles at the others.  ``eval_first`` orders the manifest test, ood, val,
+    the frequencies ``sweep_freqs`` and random angles at the others; ``sweep_splits`` (e.g. val, test):
+    every design of these splits is a full phi sweep at one frequency, 0, 1, 2, 0, ... in turn.  ``eval_first`` orders the manifest test, ood, val,
     train (Sobol order), so that running only the first n designs gives a complete smaller dataset.
     """
     PARAMS = params_of(profile.base_geometry)
@@ -164,12 +165,18 @@ def plan_designs(profile: Profile, n_train: int = 210, n_val: int = 45, n_test: 
         designs.sort(key=lambda d: order[d["split"]])                 # stable: Sobol order within a split
         for k, d in enumerate(designs):
             d["id"] = f"d{id_offset + k:06d}"
+    for split in sweep_splits:
+        if not n_angles:
+            raise ValueError("sweep_splits needs n_angles")
+        for k, d in enumerate(d for d in designs if d["split"] == split):
+            d["labels"][str(k % profile.n_freq)] = full_exc
     per_design_sampling(designs, profile, seed)
     return {
         "format": MANIFEST_FORMAT, "format_version": 1, "profile": profile.to_dict(),
         "param_names": list(PARAM_NAMES), "param_lo": lo.tolist(), "param_hi": hi.tolist(),
         "seed": seed, "test_seed": seed + 1000 if test_seed is None else test_seed, "ood_margin": ood_margin,
         "policy": {"frac_exc": frac_exc, "frac_freq": frac_freq, "n_test_full": n_test_full, "n_angles": n_angles, "sweep_freqs": sweep_freqs,
+                   "sweep_splits": list(sweep_splits),
                    "coeff_rotate": bool(profile.coeff_rotate), "freq_jitter": float(profile.freq_jitter),
                    "freq_grid_splits": list(profile.freq_grid_splits)},
         "n_rejected": len(rejected), "rejected": rejected[:200],

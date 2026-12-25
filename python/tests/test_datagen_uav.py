@@ -76,6 +76,10 @@ def test_committed_manifest_and_truba_commands(tmp_path):
     p = get_profile("uav1")
     assert m["profile"] == json.loads(json.dumps(p.to_dict())) and len(m["designs"]) == 1024
     assert sum(1 for ln in f.read_text().splitlines() if '"id": "d' in ln) == 1024          # the scripts count with grep
+    for k, d in enumerate(m["designs"][:64]):                          # test and val: one full sweep each, frequencies in turn
+        assert d["split"] == ("test" if k < 32 else "val")
+        assert [len(d["labels"][str(f)]) for f in range(3)] == [p.n_exc if f == k % 32 % 3 else 40 for f in range(3)]
+    assert all(len(v) == 40 for d in m["designs"][64:] for v in d["labels"].values())
     env = {k: v for k, v in os.environ.items() if k not in ("PARTITION", "CORE_LIMIT", "GEN_PARTITIONS")}
     env.update(PROFILE="uav1", CORE_LIMIT="224", MAX_DESIGNS="256", DATA_ROOT=str(tmp_path))
 
@@ -165,8 +169,9 @@ def test_end_to_end_two_processes(tmp_path):
         for did in a.design_ids():
             x, y = a.read_design(did, with_coeff=True), b.read_design(did, with_coeff=True)
             ia = np.searchsorted(x.coeff_exc_index, y.coeff_exc_index)
-            assert y.coeff_exc_index.size == 9 or y.coeff_exc_index.size == x.coeff_exc_index.size
             u, w = x.coeff[:, ia], y.coeff
+            n_all, n_kept = np.isfinite(x.coeff).all(2).sum(1), np.isfinite(w).all(2).sum(1)
+            assert np.all(n_kept >= np.minimum(n_all, 9))                 # count:9 holds at every frequency
             ok = np.isfinite(u).all(2)
             assert np.array_equal(ok, np.isfinite(w).all(2)) and ok.any()
             assert np.linalg.norm(u[ok] - w[ok]) < 1e-3 * np.linalg.norm(u[ok]) and np.array_equal(x.sigma, y.sigma, equal_nan=True)

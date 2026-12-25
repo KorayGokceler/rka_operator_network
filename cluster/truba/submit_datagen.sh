@@ -48,7 +48,7 @@ prepare() {
   [ "$DRY" = 1 ] && { echo "[dry-run] would: mkdir $OUT_DIR/{shards,work,logs}, copy $MANIFEST_SRC -> $MANIFEST, build the base mesh in $CACHE_DIR (srun -p debug)"; return; }
   mkdir -p "$SHARD_DIR" "$WORK_ROOT" "$LOG_DIR" "$CACHE_DIR"
   [ -f "$MANIFEST_SRC" ] || { echo "manifest $MANIFEST_SRC not found (python -m rka_py.datagen plan ...)" >&2; exit 1; }
-  cp -n "$MANIFEST_SRC" "$MANIFEST"
+  if [ "$QUEUE" = 1 ]; then cp "$MANIFEST_SRC" "$MANIFEST"; else cp -n "$MANIFEST_SRC" "$MANIFEST"; fi   # queue: finished designs are skipped anyway
   container_prefix
   if [ "$PROFILE" = uav1 ]; then                             # every design has its own mesh: no base mesh
     local v; v=$("${CX[@]}" rka_solve --version 2> /dev/null | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1 || true)

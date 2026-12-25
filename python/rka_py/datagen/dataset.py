@@ -22,7 +22,7 @@ labels).  A spec picks from the excitations that HAVE that label in the input:
 
 ``--coef-dtype f16`` stores the currents in half precision (half the size; relative error ~2e-4, far below the solver
 tolerance; the readers convert to float32).  Designs whose frequencies were solved at different excitations: a spec picks
-from the union of the frequencies, rows that were never solved take no space.
+among the solved ones of each frequency (count:N = N per frequency), rows that were never solved take no space.
 
 Frequencies (``--freqs``, indices of the grid) are cut from every per-frequency array.  Designs: ``--splits``,
 ``--designs`` (ids), ``--max-per-split`` (first N ids of each split).  A design id found in several inputs: the ok
@@ -322,7 +322,10 @@ def _copy_selected(g: h5py.Group, d: h5py.Group, fidx: list[int], all_f: bool, s
     if "coeff_exc_index" not in g:
         return
     cidx = np.asarray(g["coeff_exc_index"], dtype=np.int64)
-    keep = sc.select(cidx, did, phi_deg, pols, seed)
+    # per frequency among the currents solved there (the same choice everywhere when all frequencies have the same ones)
+    solved = np.asarray(g["n_iterations"])[fidx].reshape(len(fidx), E)[:, cidx] >= 0 if "n_iterations" in g else np.zeros((1, 0), bool)
+    sets = [cidx[s] for s in solved if s.any()] or [cidx]
+    keep = np.unique(np.concatenate([np.asarray(sc.select(s, did, phi_deg, pols, seed), dtype=np.int64) for s in sets]))
     slots = [int(np.flatnonzero(cidx == e)[0]) for e in keep]
     d.create_dataset("coeff_exc_index", data=keep.astype(np.int32))
     if "coeff_re" not in g:

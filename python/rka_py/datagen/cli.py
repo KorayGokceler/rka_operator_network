@@ -86,7 +86,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
                      frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
                      validate=validate, id_offset=args.id_offset, n_angles=args.angles,
                      sweep_freqs=[int(f) for f in args.sweep_freqs.split(",")] if args.sweep_freqs else None,
-                     eval_first=args.eval_first)
+                     eval_first=args.eval_first,
+                     sweep_splits=args.sweep_splits.split(",") if args.sweep_splits else ())
     from .sampling import write_manifest as _w
     _w(args.out, m)
     n = len(m["designs"])
@@ -307,6 +308,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--id-offset", type=int, default=0,
                     help="first design number (d{offset:06d}): a new manifest that extends an existing dataset")
     sp.add_argument("--angles", type=int, default=None, help="random angles per design and frequency (both polarizations)")
+    sp.add_argument("--sweep-splits", default=None, help="with --angles: splits (e.g. val,test) whose designs all get a "
+                    "full phi sweep at one frequency, the frequencies in turn")
     sp.add_argument("--sweep-freqs", default=None, help="with --angles: frequency indices of the full phi sweeps of the "
                     "first --n-test-full test designs (default all)")
     sp.add_argument("--eval-first", action="store_true", help="order test, ood, val, train: the first n designs are a dataset")

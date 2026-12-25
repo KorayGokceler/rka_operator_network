@@ -24,7 +24,9 @@ deg. No base mesh and no morph: every design is meshed from scratch at 3.1 mm, s
 unknowns (N ~ 340-460k) and its own triangles in the shard. Per design: 3 frequencies x 20 random angles x 2
 polarizations = 120 solves (one random angle in each 9 deg sector, other angles at every frequency); every solved current
 is stored (~0.4 GB per design). `manifests/uav1_v1.json` holds 1024 designs in the order 32 test, 32 val, 960 train
-(Sobol order; the first 4 test designs have a full 0.5 deg phi sweep at 9.65 GHz), so **the first n designs are a
+(Sobol order). Train designs are solved only at the angles used for training; every test and val design has a full 0.5
+deg phi sweep (722 solves) at one of its frequencies, the three frequencies in turn, and 20 angles at the others. So
+**the first n designs are a
 complete smaller dataset**: `MAX_DESIGNS=256` now, `MAX_DESIGNS=512` later continues in the same folder.
 
 The solver treats 8 excitations together (`solver.block_size`, rka_solve >= 0.2), so the image must be rebuilt once.
@@ -42,7 +44,7 @@ PROFILE=uav1 bash cluster/truba/submit_datagen.sh pilot            # 8 train des
 PROFILE=uav1 bash cluster/truba/status.sh                          # finished designs, mean core-hours per design
 PROFILE=uav1 MAX_DESIGNS=256 bash cluster/truba/submit_datagen.sh run
 PROFILE=uav1 bash cluster/truba/submit_dataset.sh pack
-PROFILE=uav1 bash cluster/truba/submit_dataset.sh subset uav1_kucuk --coef count:60 --eval-coef count:30 --coef-dtype f16
+PROFILE=uav1 bash cluster/truba/submit_dataset.sh subset uav1_egitim --coef all --eval-coef count:20 --coef-dtype f16
 ```
 
 Settings: `PROC_THREADS` (7), `PROC_MEM_GB` (10), `JOB_ROUNDS` (3: at most that many wall times are queued per slot).

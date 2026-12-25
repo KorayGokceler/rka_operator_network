@@ -1,5 +1,5 @@
 # UAV family (uav1: N ~ 340-460k, every design has its own mesh; 3 frequencies, 20 random angles x 2 pol each).
-# Data: one file made with   submit_dataset.sh subset uav1_kucuk --coef count:60 --eval-coef count:30 --coef-dtype f16
+# Data: one file made with   submit_dataset.sh subset uav1_egitim --coef all --eval-coef count:20 --coef-dtype f16
 #   TRUBA:  SWEEP=surrogate/configs/sweeps/uav.yaml bash cluster/truba/submit_sweep.sh   (data.shards / --shards: the file)
 # The batch size stays 1: an item is one design at one frequency with 8 currents, drawn from the 40 solved there.
 # data.cache_dir must be on a local disk: ~55 MB of features per design, dropped from RAM when they do not fit.
