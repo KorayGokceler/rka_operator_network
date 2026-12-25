@@ -39,8 +39,8 @@ DEFAULT_DATA = dict(
     prepare_workers=None,    # processes that build the missing per-design feature caches in parallel before training
                              # (needs cache_dir); None: CPU count - 1, 0 / 1: in this process, one design after another
     max_cache_gb=None,       # RAM for the per-design features (~55 MB per design at N = 365k); the least recently used
-                             # design is dropped and read back from cache_dir. None: half of the free memory, shared by
-                             # the loader processes
+                             # design is dropped and read back from cache_dir. None: no limit while all designs fit in
+                             # 70 % of the free memory (the loader processes share these pages)
     val_fraction=0.0,        # move this fraction of the "train" designs to "val" (deterministic hash of the design id);
                              # for shards generated without a val split (TRUBA large_v1: train / test / ood only)
     n_query=4096,            # random query RWGs per training item, resampled every __getitem__ (model.decoder=query);
@@ -355,8 +355,10 @@ class RcsDataset(torch.utils.data.Dataset):
         self._caches: dict[int, DesignCache] = {}      # insertion order = least recently used first
         self._cache_bytes = 0
         gb = c.get("max_cache_gb")
-        self._cache_limit = (float(gb) * 2 ** 30 if gb is not None
-                             else 0.5 * _free_memory() / (1 + int(c.get("num_workers") or 0)))
+        free = _free_memory()
+        self._cache_limit = float(gb) * 2 ** 30 if gb is not None else 0.7 * free
+        # once designs are exchanged, every loader process fills its own copy: smaller share each
+        self._cache_limit_full = self._cache_limit if gb is not None else 0.7 * free / (1 + int(c.get("num_workers") or 0))
         self.info = read_shard_info(self.files[0])
         for path in self.files:
             self._index_shard(path)
@@ -488,6 +490,8 @@ class RcsDataset(torch.utils.data.Dataset):
                 _save_cache(p, dc)
         self._caches[d] = dc
         self._cache_bytes += _nbytes(dc)
+        if self._cache_bytes > self._cache_limit:
+            self._cache_limit = self._cache_limit_full
         while self._cache_bytes > self._cache_limit and len(self._caches) > 1:
             self._cache_bytes -= _nbytes(self._caches.pop(next(iter(self._caches))))
         return dc
