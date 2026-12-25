@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import { rcsQueryOptions, useMesh } from '../../api/hooks';
 import type { Polarization } from '../../api/types';
 import { Check, Field, Loading, Panel } from '../../components/ui';
@@ -17,6 +17,7 @@ import { formatNumber } from '../../lib/format';
 import type { TabProps } from './common';
 
 export function PatternTab({ job, geometry }: TabProps) {
+  const i18n = useT();
   const cfg = job.config;
   const mono = cfg.excitation.mode === 'monostatic';
   const txPols = cfg.excitation.polarizations;
@@ -61,16 +62,16 @@ export function PatternTab({ job, geometry }: TabProps) {
   if (!mono) {
     return (
       <Panel>
-        <div className="empty">{tr.results.pattern.monoOnly}</div>
+        <div className="empty">{i18n.results.pattern.monoOnly}</div>
       </Panel>
     );
   }
 
   return (
     <div className="grid-results" style={{ gridTemplateColumns: '280px minmax(0, 1fr)' }}>
-      <Panel title={tr.results.tabs.pattern}>
+      <Panel title={i18n.results.tabs.pattern}>
         <div className="stack" style={{ gap: 14 }}>
-          <Field group label={tr.results.pattern.pol}>
+          <Field group label={i18n.results.pattern.pol}>
             <div className="chips">
               {COMBOS.map((c) => {
                 const k = comboKey(c.rx, c.tx);
@@ -82,20 +83,20 @@ export function PatternTab({ job, geometry }: TabProps) {
               })}
             </div>
           </Field>
-          <Field label={`${tr.results.pattern.floor}: ${formatNumber(floorDb, 4)} (${rangeDb} dB)`}>
-            <input type="range" min={10} max={80} step={5} value={rangeDb} onChange={(e) => setRangeDb(Number(e.target.value))} aria-label={tr.results.pattern.floor} />
+          <Field label={`${i18n.results.pattern.floor}: ${formatNumber(floorDb, 4)} (${rangeDb} dB)`}>
+            <input type="range" min={10} max={80} step={5} value={rangeDb} onChange={(e) => setRangeDb(Number(e.target.value))} aria-label={i18n.results.pattern.floor} />
           </Field>
-          <Field label={`${tr.results.pattern.scale}: ${scale.toFixed(1)}×`}>
-            <input type="range" min={0.4} max={3} step={0.1} value={scale} onChange={(e) => setScale(Number(e.target.value))} aria-label={tr.results.pattern.scale} />
+          <Field label={`${i18n.results.pattern.scale}: ${scale.toFixed(1)}×`}>
+            <input type="range" min={0.4} max={3} step={0.1} value={scale} onChange={(e) => setScale(Number(e.target.value))} aria-label={i18n.results.pattern.scale} />
           </Field>
           <Check checked={showMesh} onChange={setShowMesh}>
-            {tr.results.pattern.showMesh}
+            {i18n.results.pattern.showMesh}
           </Check>
           <dl className="kv small">
-            <dt>{tr.results.pattern.max}</dt>
+            <dt>{i18n.results.pattern.max}</dt>
             <dd className="mono">{grid ? `${maxDb.toFixed(1)} dBsm` : '—'}</dd>
-            <dt>{tr.results.pattern.phiCut}</dt>
-            <dd className="mono">{phis.length} ({phis.length > 1 ? tr.results.pattern.surface : tr.results.pattern.cut})</dd>
+            <dt>{i18n.results.pattern.phiCut}</dt>
+            <dd className="mono">{phis.length} ({phis.length > 1 ? i18n.results.pattern.surface : i18n.results.pattern.cut})</dd>
             <dt>θ</dt>
             <dd className="mono">{thetas.length}</dd>
           </dl>
@@ -108,12 +109,12 @@ export function PatternTab({ job, geometry }: TabProps) {
           <>
             {(loading || mesh.isLoading) && (
               <div className="overlay-tl" style={{ top: '45%', left: '40%' }}>
-                <Loading text={tr.results.pattern.loading} />
+                <Loading text={i18n.results.pattern.loading} />
               </div>
             )}
             {grid && (
               <div className="overlay-bl">
-                <Colorbar colormap={cmap} lo={floorDb} hi={maxDb} title={tr.results.pattern.colorbar} digits={3} />
+                <Colorbar colormap={cmap} lo={floorDb} hi={maxDb} title={i18n.results.pattern.colorbar} digits={3} />
               </div>
             )}
           </>

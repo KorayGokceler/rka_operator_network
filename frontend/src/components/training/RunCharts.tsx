@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo } from 'react';
 import type { Data, Layout } from 'plotly.js';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import type { RunMetrics } from '../../api/training';
 import { lossComponents, points } from '../../lib/training';
 import { useUi } from '../../store/ui';
@@ -8,7 +8,6 @@ import { PLOT_COLORS } from '../../charts/PlotlyChart';
 import { Loading } from '../ui';
 
 const PlotlyChart = lazy(() => import('../../charts/PlotlyChart').then((m) => ({ default: m.PlotlyChart })));
-const t = tr.training;
 
 const EXTRA = ['#e8c547', '#ff6b81', '#7fd1d1', '#b0b0b0'];
 
@@ -28,6 +27,7 @@ function Chart(props: { data: Data[]; layout: Partial<Layout>; height?: number; 
 
 /** Loss (train vs val), per-component breakdown, validation metrics and learning rate of one run. */
 export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
+  const t = useT().training;
   const theme = useUi((s) => s.theme);
   const colors = useMemo(() => [...PLOT_COLORS[theme].series, ...EXTRA], [theme]);
 
@@ -39,7 +39,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
         legend: { orientation: 'h', y: -0.28 },
         hovermode: 'x unified',
     }),
-    [logY],
+    [logY, t],
   );
 
   const loss = useMemo<Data[]>(() => {
@@ -70,7 +70,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
         marker: { size: 6, color: colors[1], symbol: 'circle-open' },
       });
     return out;
-  }, [m, colors]);
+  }, [m, colors, t]);
 
   const comps = useMemo(() => lossComponents(m.train, m.val), [m]);
   const compData = useMemo<Data[]>(() => {
@@ -94,7 +94,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
         });
     });
     return out;
-  }, [comps, m, colors]);
+  }, [comps, m, colors, t]);
 
   const cr = useMemo(() => points(m.val.step, m.val.series.coef_rel), [m]);
   const ct = useMemo(() => points(m.train.step, m.train.series.coef_rel), [m]);
@@ -132,7 +132,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
         line: { color: colors[3], width: 2 },
       });
     return out;
-  }, [cr, ct, rd, colors]);
+  }, [cr, ct, rd, colors, t]);
   const valLayout = useMemo<Partial<Layout>>(() => {
     const hasBoth = cr.x.length > 0 && rd.x.length > 0;
     const title = cr.x.length ? t.metric.coef_rel : t.metric.rms_db;
@@ -147,7 +147,7 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
           }
         : {}),
     } as Partial<Layout>;
-  }, [lay, cr, rd, colors]);
+  }, [lay, cr, rd, colors, t]);
 
   const lrData = useMemo<Data[]>(
     () =>
@@ -157,8 +157,8 @@ export function RunCharts({ m, logY }: { m: RunMetrics; logY: boolean }) {
     [m, colors],
   );
 
-  const lossLayout = useMemo(() => lay(t.axisLoss), [lay]);
-  const compLayout = useMemo(() => lay(t.axisLoss), [lay]);
+  const lossLayout = useMemo(() => lay(t.axisLoss), [lay, t]);
+  const compLayout = useMemo(() => lay(t.axisLoss), [lay, t]);
   const lrLayout = useMemo(() => ({ ...lay('lr', false), showlegend: false }), [lay]);
 
   if (!loss.length && !valData.length) return <div className="empty">{t.noMetrics}</div>;

@@ -1,4 +1,5 @@
 import type { JobStatus, MeshEvent, SetupEvent, SolverEvent, SolverStage } from '../api/types';
+import { bt, getT } from '../i18n';
 
 export const STAGES: SolverStage[] = ['mesh', 'fill', 'precondition', 'solve', 'farfield', 'write'];
 
@@ -30,7 +31,8 @@ export interface JobStreamState {
   error: string | null;
   result: { output: string; seconds: number; peak_memory_bytes: number } | null;
   eventCount: number;
-  log: string[];
+  /** the events shown in the log; `logLine` writes them in the language of the interface */
+  log: SolverEvent[];
 }
 
 export const initialJobStream: JobStreamState = {
@@ -57,9 +59,9 @@ export const initialJobStream: JobStreamState = {
 
 const MAX_LOG = 200;
 
-function pushLog(state: JobStreamState, line: string): string[] {
+function pushLog(state: JobStreamState, ev: SolverEvent): SolverEvent[] {
   const log = state.log.length >= MAX_LOG ? state.log.slice(state.log.length - MAX_LOG + 1) : state.log.slice();
-  log.push(line);
+  log.push(ev);
   return log;
 }
 
@@ -67,6 +69,30 @@ function enterStage(stage: SolverStage): Partial<JobStreamState> {
   const idx = STAGES.indexOf(stage);
   const done = STAGES.slice(0, Math.max(idx, 0));
   return { stage, doneStages: done, stageFraction: 0 };
+}
+
+/** Text of one log entry in the current language. */
+export function logLine(ev: SolverEvent): string {
+  const i18n = getT();
+  const t = i18n.jobLog;
+  switch (ev.event) {
+    case 'start':
+      return t.started(ev.version, ev.threads);
+    case 'mesh':
+      return t.mesh(ev.n_triangles, ev.n_unknowns);
+    case 'setup':
+      return t.setup(ev.method, ev.formulation);
+    case 'stage':
+      return ev.message ? `[${ev.stage}] ${bt(ev.message)}` : `[${ev.stage}]`;
+    case 'done':
+      return t.done(ev.seconds.toFixed(1));
+    case 'error':
+      return t.error(bt(ev.message));
+    case 'status':
+      return t.status(i18n.status[ev.status] ?? ev.status);
+    default:
+      return '';
+  }
 }
 
 /** Pure reducer folding one solver/WebSocket event into the stream state. */
@@ -79,7 +105,7 @@ export function reduceJobEvent(state: JobStreamState, ev: SolverEvent): JobStrea
         version: ev.version,
         threads: ev.threads,
         stage: 'mesh',
-        log: pushLog(state, `Çözücü başladı (v${ev.version}, ${ev.threads} iş parçacığı)`),
+        log: pushLog(state, ev),
       };
     case 'mesh':
       return {
@@ -87,13 +113,13 @@ export function reduceJobEvent(state: JobStreamState, ev: SolverEvent): JobStrea
         mesh: ev,
         doneStages: ['mesh'],
         stage: 'mesh',
-        log: pushLog(state, `Ağ: ${ev.n_triangles} üçgen, N=${ev.n_unknowns}`),
+        log: pushLog(state, ev),
       };
     case 'setup':
       return {
         ...base,
         setup: ev,
-        log: pushLog(state, `Kurulum: ${ev.method} / ${ev.formulation}`),
+        log: pushLog(state, ev),
       };
     case 'stage': {
       return {
@@ -101,7 +127,7 @@ export function reduceJobEvent(state: JobStreamState, ev: SolverEvent): JobStrea
         ...enterStage(ev.stage),
         stageMessage: ev.message ?? null,
         history: ev.stage === 'solve' ? [] : state.history,
-        log: pushLog(state, ev.message ? `[${ev.stage}] ${ev.message}` : `[${ev.stage}]`),
+        log: pushLog(state, ev),
       };
     }
     case 'progress':
@@ -141,12 +167,12 @@ export function reduceJobEvent(state: JobStreamState, ev: SolverEvent): JobStrea
         doneStages: [...STAGES],
         stage: 'write',
         stageFraction: 1,
-        log: pushLog(state, `Bitti (${ev.seconds.toFixed(1)} sn)`),
+        log: pushLog(state, ev),
       };
     case 'error':
-      return { ...base, error: ev.message, log: pushLog(state, `HATA: ${ev.message}`) };
+      return { ...base, error: ev.message, log: pushLog(state, ev) };
     case 'status':
-      return { ...base, status: ev.status, log: pushLog(state, `Durum: ${ev.status}`) };
+      return { ...base, status: ev.status, log: pushLog(state, ev) };
     default:
       return base;
   }

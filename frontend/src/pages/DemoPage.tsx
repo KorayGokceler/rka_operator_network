@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { tr } from '../i18n/tr';
+import { bt, getLocale, useT } from '../i18n';
+import { BRAND } from '../lib/brand';
 import { ApiError } from '../api/client';
 import type { Polarization } from '../api/types';
 import {
@@ -28,7 +29,8 @@ import { useUi } from '../store/ui';
 import { chartSize, composeSnapshot, downloadBlob, fileStem, type SnapshotPanel } from '../lib/snapshot';
 import { RcsCutChart } from './demo/RcsCutChart';
 
-const T = tr.demo;
+/** background of the exported PNG (= --bg of the theme) */
+const SNAPSHOT_BG = { dark: '#0f1215', light: '#f5f4f0' } as const;
 const MORPH_DEBOUNCE_MS = 15;
 const PREDICT_DEBOUNCE_MS = 120;
 const RCS_DEBOUNCE_MS = 220;
@@ -62,7 +64,7 @@ function percentile(values: Float32Array, q: number): number {
 function errorText(e: unknown): string | null {
   if (!e) return null;
   if (e instanceof ApiError && e.status === 499) return null;
-  return e instanceof Error ? e.message : String(e);
+  return bt(e instanceof Error ? e.message : String(e));
 }
 
 /** Only payloads that belong to the shown family / mesh are drawn (placeholder data may lag one family behind). */
@@ -71,6 +73,7 @@ function fits(p: DemoPayload | undefined, famId: string, nt: number): DemoPayloa
 }
 
 export default function DemoPage() {
+  const T = useT().demo;
   const families = useDemoFamilies();
   const [famSel, setFamSel] = useState<string | null>(null);
   const list = families.data?.families ?? [];
@@ -95,6 +98,8 @@ export default function DemoPage() {
 }
 
 function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFamily: (id: string) => void; device: string }) {
+  const i18n = useT();
+  const T = i18n.demo;
   const { fam } = props;
   const [modelSel, setModelSel] = useState<string | undefined>(undefined);
   const model = modelSel === undefined ? (fam.models[0]?.path ?? null) : modelSel || null;
@@ -240,7 +245,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
       const canvas = el.querySelector<HTMLCanvasElement>('.viewport canvas');
       if (canvas) panels.push({ canvas, title: el.dataset.snapTitle ?? '' });
     });
-    if (!panels.length) throw new Error('3B görünüm yok');
+    if (!panels.length) throw new Error(i18n.errors.noViewer);
     const canvases = panels.map((p) => p.canvas);
     const columns = showRef ? 2 : 1;
     const scale = canvases[0].width / Math.max(1, canvases[0].clientWidth);
@@ -257,7 +262,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
       `${T.captionModel}: ${modelInfo?.name ?? T.captionNone} · ${T.frequency} ${formatFrequency(freq)} · ${T.polarization} ${polText} · ` +
         `φ = ${phi.toFixed(0)}° (θ = ${thetaDeg.toFixed(0)}°) · ${fam.id}`,
       fam.params.map((p) => `${T.paramLabels[p.name] ?? p.name} ${formatParam(params[p.name], p.unit)}`).join(' · '),
-      new Date().toLocaleString('tr-TR'),
+      `${BRAND.company} · ${new Date().toLocaleString(getLocale())}`,
     ];
     const blob = await composeSnapshot(
       {
@@ -266,7 +271,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         colorbar: scaleMax && colors ? { colormap: 'jet', lo: db ? -range : 0, hi: db ? 0 : scaleMax, title: db ? T.legendDb : T.legend } : null,
         chart,
         caption,
-        colors: { bg: theme === 'dark' ? '#0a1018' : '#e3e9f2', panel: c.paper, text: c.text, dim: c.dim },
+        colors: { bg: SNAPSHOT_BG[theme], panel: c.paper, text: c.text, dim: c.dim },
       },
       scale,
     );
@@ -288,7 +293,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         setExportState({ busy: false, msg: T.exported(r.path), err: false });
       }
     } catch (e) {
-      setExportState({ busy: false, msg: `${T.exportError}: ${e instanceof Error ? e.message : String(e)}`, err: true });
+      setExportState({ busy: false, msg: `${T.exportError}: ${errorText(e)}`, err: true });
     }
   };
 
@@ -456,18 +461,18 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                         const res = await benchmarkDemo({ family: fam.id, model, params: predParams, frequency_hz: freq, repeats: 3 });
                         setBench({ busy: false, res, err: null });
                       } catch (e) {
-                        setBench({ busy: false, res: null, err: e instanceof Error ? e.message : String(e) });
+                        setBench({ busy: false, res: null, err: errorText(e) });
                       }
                     }}
                   >
                     {bench.busy ? T.benchRunning : T.benchRun}
                   </button>
                 </div>
-                {bench.err && <div className="small" style={{ color: 'var(--err)' }}>{bench.err}</div>}
+                {bench.err && <div className="small" style={{ color: 'var(--err)' }}>{bt(bench.err)}</div>}
                 {bench.res && (
                   <div className="small mono" data-testid="demo-bench-result">
                     <div className="muted">
-                      {T.benchDevice(bench.res.device_name, bench.res.n_rwg, bench.res.n_exc)} · {T.benchMedian(bench.res.repeats)}
+                      {T.benchDevice(bt(bench.res.device_name), bench.res.n_rwg, bench.res.n_exc)} · {T.benchMedian(bench.res.repeats)}
                     </div>
                     <div style={{ fontWeight: 600 }}>
                       {T.benchSolve}: {ms(bench.res.median.solve_ms)} ms
@@ -528,7 +533,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                     step={sliderStep(p)}
                     value={params[p.name]}
                     onChange={(e) => set(p.name, Number(e.target.value))}
-                    title={p.description}
+                    title={bt(p.description)}
                   />
                 </Field>
               ))}
@@ -745,7 +750,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                         </div>
                         {diffMax ? (
                           <div className="overlay-bl">
-                            <Colorbar colormap="jet" lo={db ? -range : 0} hi={db ? 0 : diffMax} title={db ? '|ΔJ| (dB)' : T.diffLegend} height={140} />
+                            <Colorbar colormap="jet" lo={db ? -range : 0} hi={db ? 0 : diffMax} title={db ? T.diffLegendDb : T.diffLegend} height={140} />
                           </div>
                         ) : null}
                       </>

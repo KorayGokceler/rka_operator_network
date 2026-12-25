@@ -27,6 +27,7 @@ import type {
   SolverEvent,
   SystemInfo,
 } from './types';
+import { getT } from '../i18n';
 
 export const API_BASE = '/api';
 
@@ -66,9 +67,9 @@ function xhrUpload(input: string, form: FormData, onProgress: UploadProgressCb):
       if (ev.lengthComputable) onProgress(ev.loaded, ev.total);
     };
     xhr.onload = () => resolve(new Response(xhr.responseText, { status: xhr.status, statusText: xhr.statusText }));
-    xhr.onerror = () => reject(new Error('ağ hatası'));
-    xhr.onabort = () => reject(new Error('yükleme iptal edildi'));
-    xhr.ontimeout = () => reject(new Error('zaman aşımı'));
+    xhr.onerror = () => reject(new Error(getT().errors.network));
+    xhr.onabort = () => reject(new Error(getT().errors.uploadAborted));
+    xhr.ontimeout = () => reject(new Error(getT().errors.timeout));
     xhr.send(form);
   });
 }
@@ -134,7 +135,7 @@ async function request(path: string, init?: RequestInit, params?: Record<string,
   try {
     res = await transport.fetch(apiUrl(path, params), init);
   } catch (e) {
-    throw new ApiError(0, `Sunucuya ulaşılamadı: ${(e as Error).message}`);
+    throw new ApiError(0, getT().errors.unreachable((e as Error).message));
   }
   if (!res.ok) throw await parseError(res);
   return res;
@@ -186,7 +187,7 @@ export async function uploadGeometry(
     try {
       res = await transport.upload(apiUrl('/geometries/upload'), form, onProgress);
     } catch (e) {
-      throw new ApiError(0, `Sunucuya ulaşılamadı: ${(e as Error).message}`);
+      throw new ApiError(0, getT().errors.unreachable((e as Error).message));
     }
     if (!res.ok) throw await parseError(res);
     return (await res.json()) as Geometry;
@@ -212,7 +213,7 @@ export function parseMeshBin(buf: ArrayBuffer): MeshData {
   const nt = head.getUint32(4, true);
   const vOff = 8;
   const tOff = vOff + nv * 12;
-  if (buf.byteLength < tOff + nt * 12) throw new Error('mesh.bin kısa / bozuk');
+  if (buf.byteLength < tOff + nt * 12) throw new Error(getT().errors.meshBin);
   // copy to guarantee alignment independent of byteOffset
   const vertices = new Float32Array(buf.slice(vOff, vOff + nv * 12));
   const triangles = new Uint32Array(buf.slice(tOff, tOff + nt * 12));

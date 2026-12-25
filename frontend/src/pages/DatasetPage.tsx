@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { tr } from "../i18n/tr";
+import { bt, useT } from "../i18n";
 import {
   useDatasetCatalog,
   useDatasets,
@@ -11,7 +11,6 @@ import type { CatalogDesign } from "../api/types";
 import { Check, Empty, Loading, Panel } from "../components/ui";
 import { formatFrequency, formatInt } from "../lib/format";
 
-const t = tr.dataset;
 const MAX_ROWS = 500;
 const CTRL = { flex: "1 1 220px", maxWidth: 380, width: "auto" } as const;
 
@@ -36,6 +35,8 @@ function freqIndices(r: CatalogDesign, hz: number[]): number[] {
  * automatically in the background: one table, "Aç" imports a design (if needed) and opens its results.
  */
 export default function DatasetPage() {
+  const t = useT().dataset;
+  const i18n = useT();
   const cat = useDatasetCatalog();
   const ds = useDatasets();
   const refresh = useRefreshDatasets();
@@ -178,7 +179,7 @@ export default function DatasetPage() {
         <Panel title={t.designs}>
           {cat.isLoading && <Loading />}
           {cat.error && (
-            <div className="alert err">{(cat.error as Error).message}</div>
+            <div className="alert err">{bt((cat.error as Error).message)}</div>
           )}
           {ds.data && (
             <div className="small muted" style={{ marginBottom: 8 }}>
@@ -221,7 +222,7 @@ export default function DatasetPage() {
                     .map((e) =>
                       typeof e === "string"
                         ? e
-                        : `${(e.path ?? "").split("/").pop()}: ${e.error ?? ""}`,
+                        : `${(e.path ?? "").split("/").pop()}: ${bt(e.error) ?? ""}`,
                     )
                     .join(" · ")}
                 </div>
@@ -283,7 +284,7 @@ export default function DatasetPage() {
                         className={`chip ${split === s ? "on" : ""}`}
                         onClick={() => setSplit(s)}
                       >
-                        {s === "all" ? tr.common.all : s}
+                        {s === "all" ? i18n.common.all : s}
                       </button>
                     ))}
                   </div>
@@ -319,7 +320,7 @@ export default function DatasetPage() {
               {imp.isPending && (
                 <div className="muted small">{t.importing}</div>
               )}
-              {openErr && <div className="alert err">{openErr}</div>}
+              {openErr && <div className="alert err">{bt(openErr)}</div>}
 
               <div style={{ overflow: "auto", maxHeight: "62vh" }}>
                 <table className="table" data-testid="dataset-designs">

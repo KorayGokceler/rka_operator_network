@@ -1,9 +1,8 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { tr } from '../../i18n/tr';
+import { bt, useT } from '../../i18n';
 import type { Flat, SchemaEntry } from '../../api/training';
 import { formatValue, parseInput, sameValue } from '../../lib/training';
 
-const t = tr.training;
 
 export type ValueOrigin = 'preset' | 'auto' | 'manual';
 
@@ -17,6 +16,7 @@ const ConfigRow = memo(function ConfigRow(props: {
   onChange: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
 }) {
+  const t = useT().training;
   const { entry, value, presetValue, origin } = props;
   const changed = !sameValue(value, presetValue);
   const [text, setText] = useState(formatValue(value));
@@ -107,7 +107,7 @@ const ConfigRow = memo(function ConfigRow(props: {
       <div className="tr-cfg-key">
         <span className="mono">{entry.key.split('.').slice(1).join('.') || entry.key}</span>
         {origin === 'auto' && (
-          <span className="badge running" title={props.reason}>
+          <span className="badge running" title={bt(props.reason) ?? undefined}>
             {t.auto}
           </span>
         )}
@@ -128,8 +128,8 @@ const ConfigRow = memo(function ConfigRow(props: {
         )}
       </div>
       <div className="tr-cfg-help small faint">
-        {error ? <span style={{ color: 'var(--err)' }}>{error}</span> : entry.help}
-        {origin === 'auto' && props.reason && <span className="tr-cfg-reason"> · {props.reason}</span>}
+        {error ? <span style={{ color: 'var(--err)' }}>{parseInput(entry, text).error ?? error}</span> : bt(entry.help)}
+        {origin === 'auto' && props.reason && <span className="tr-cfg-reason"> · {bt(props.reason)}</span>}
         {changed && (
           <span className="tr-cfg-preset">
             {' '}
@@ -156,6 +156,7 @@ export function ConfigEditor(props: {
   onReset: (key: string) => void;
   onResetAll: () => void;
 }) {
+  const t = useT().training;
   const [query, setQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -169,14 +170,15 @@ export function ConfigEditor(props: {
     const q = query.trim().toLowerCase();
     const out = new Map<string, SchemaEntry[]>();
     for (const e of props.schema) {
-      if (q && !e.key.toLowerCase().includes(q) && !e.help.toLowerCase().includes(q)) continue;
+      if (q && !e.key.toLowerCase().includes(q) && !bt(e.help).toLowerCase().includes(q)) continue;
       if (onlyChanged && sameValue(props.values[e.key], props.preset[e.key])) continue;
       const list = out.get(e.section) ?? [];
       list.push(e);
       out.set(e.section, list);
     }
     return [...out.entries()];
-  }, [props.schema, props.values, props.preset, query, onlyChanged]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bt() depends on the language, like t
+  }, [props.schema, props.values, props.preset, query, onlyChanged, t]);
 
   const filtering = !!query.trim() || onlyChanged;
 
@@ -215,7 +217,7 @@ export function ConfigEditor(props: {
             >
               <span>{isOpen ? '▾' : '▸'}</span>
               <span className="section-title" style={{ margin: 0, border: 0, padding: 0 }}>
-                {props.sectionTitles[section] ?? section}
+                {bt(props.sectionTitles[section]) ?? section}
               </span>
               <span className="small faint">
                 {entries.length}
@@ -247,12 +249,13 @@ export function ConfigEditor(props: {
 
 /** Read-only diff table of a run's config against its preset. */
 export function ConfigDiffTable(props: { diff: { key: string; value: unknown; baseline: unknown }[] }) {
+  const t = useT().training;
   if (!props.diff.length) return <div className="small faint">{t.noDiff}</div>;
   return (
     <table className="table tr-table-compact">
       <thead>
         <tr>
-          <th>Anahtar</th>
+          <th>{t.key}</th>
           <th>{t.runValue}</th>
           <th>{t.presetValue}</th>
         </tr>

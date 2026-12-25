@@ -2,11 +2,10 @@ import { useMemo } from 'react';
 import type { Data, Layout } from 'plotly.js';
 import { PLOT_COLORS, PlotlyChart } from '../../charts/PlotlyChart';
 import { useUi } from '../../store/ui';
-import { tr } from '../../i18n/tr';
+import { useT } from '../../i18n';
 import type { DemoRcsCut } from '../../api/demo';
 import { interpAt } from '../../lib/demo';
 
-const T = tr.demo;
 
 /** Monostatic σ(φ) cut of the model (co / cross polarisation), the nearest dataset design, and a marker at φ. */
 export function RcsCutChart(props: {
@@ -17,6 +16,7 @@ export function RcsCutChart(props: {
   view: 'polar' | 'cartesian';
   height?: number;
 }) {
+  const T = useT().demo;
   const theme = useUi((s) => s.theme);
   const { model, truth, phiDeg, view } = props;
   const plot = useMemo(() => {
@@ -26,7 +26,7 @@ export function RcsCutChart(props: {
       series.push({ name: T.rcsModel, x: model.phi_deg, y: model.co_dbsm, color: c.series[0], width: 2.4 });
       series.push({ name: T.rcsCross, x: model.phi_deg, y: model.cross_dbsm, color: c.series[2], width: 1.4, hidden: true });
     }
-    if (truth) series.push({ name: props.truthLabel ?? 'veri', x: truth.phi_deg, y: truth.co_dbsm, color: c.series[1], dash: 'dash', width: 1.8 });
+    if (truth) series.push({ name: props.truthLabel ?? T.truthDefault, x: truth.phi_deg, y: truth.co_dbsm, color: c.series[1], dash: 'dash', width: 1.8 });
     const vals = series.filter((s) => !s.hidden).flatMap((s) => s.y.filter((v): v is number => v != null && Number.isFinite(v)));
     const hi = vals.length ? Math.ceil((Math.max(...vals) + 2) / 5) * 5 : 0;
     const lo = vals.length ? Math.max(Math.floor(Math.min(...vals) / 5) * 5, hi - 60) : -40;
@@ -83,6 +83,6 @@ export function RcsCutChart(props: {
       } as Partial<Layout>;
     }
     return { data, layout };
-  }, [model, truth, props.truthLabel, phiDeg, view, theme]);
+  }, [model, truth, props.truthLabel, phiDeg, view, theme, T]);
   return <PlotlyChart data={plot.data} layout={plot.layout} height={props.height ?? 360} testId="demo-rcs-chart" />;
 }

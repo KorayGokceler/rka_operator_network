@@ -7,10 +7,12 @@ import {
   QueryClientProvider,
   MutationCache,
 } from "@tanstack/react-query";
+import "@fontsource/ibm-plex-sans/latin-600.css";
 import "./styles/global.css";
 import { App } from "./App";
 import { toastError, useUi } from "./store/ui";
 import { setTransport } from "./api/client";
+import { syncHtmlLang } from "./i18n";
 
 const queryClient = new QueryClient({
   queryCache: new QueryCache({
@@ -26,6 +28,7 @@ const queryClient = new QueryClient({
 
 async function bootstrap() {
   document.documentElement.dataset.theme = useUi.getState().theme;
+  syncHtmlLang();
   if (
     import.meta.env.VITE_MOCK === "1" ||
     import.meta.env.VITE_MOCK === "true"

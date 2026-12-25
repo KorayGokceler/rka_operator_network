@@ -7,7 +7,7 @@ import { SolidMesh } from './MeshObjects';
 import { Arrow } from './Arrow';
 import { boundsFrom, type Bounds } from './meshUtils';
 import { type IncidenceAngle, polarizationVector, propagationDir, rHat } from '../lib/angles';
-import { tr } from '../i18n/tr';
+import { useT } from '../i18n';
 
 function PointCloud({ points, color, size }: { points: Float32Array; color: string; size: number }) {
   const geo = useMemo(() => {
@@ -85,20 +85,21 @@ export function SetupPreview(props: {
 }
 
 export function PreviewLegend({ showObs }: { showObs: boolean }) {
+  const i18n = useT();
   return (
     <div className="row wrap small muted" style={{ gap: 14 }}>
       <span className="row" style={{ gap: 6 }}>
         <span className="chip sw" style={{ background: '#4fb3ff', width: 14, height: 4, padding: 0, border: 0 }} />
-        {tr.setup.legendDir}
+        {i18n.setup.legendDir}
       </span>
       <span className="row" style={{ gap: 6 }}>
         <span className="chip sw" style={{ background: '#ff9f43', width: 14, height: 4, padding: 0, border: 0 }} />
-        {tr.setup.legendPol}
+        {i18n.setup.legendPol}
       </span>
       {showObs && (
         <span className="row" style={{ gap: 6 }}>
           <span className="dot" style={{ background: '#3ecf8e' }} />
-          {tr.setup.legendObs}
+          {i18n.setup.legendObs}
         </span>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { tr } from '../i18n/tr';
+import { useT } from '../i18n';
 import type { Geometry } from '../api/types';
 import { useMesh } from '../api/hooks';
 import { Scene3D } from '../three/Scene3D';
@@ -9,6 +9,7 @@ import { Check, Loading } from './ui';
 import { formatLength } from '../lib/format';
 
 export function GeometryViewer({ geometry, height = 560 }: { geometry: Geometry; height?: number }) {
+  const i18n = useT();
   const mesh = useMesh(geometry.id);
   const [wire, setWire] = useState(false);
   const [edges, setEdges] = useState(false);
@@ -27,22 +28,22 @@ export function GeometryViewer({ geometry, height = 560 }: { geometry: Geometry;
     <div className="panel" style={{ overflow: 'hidden' }}>
       <div className="toolbar">
         <Check checked={wire} onChange={setWire}>
-          {tr.geometry.viewer.wireframe}
+          {i18n.geometry.viewer.wireframe}
         </Check>
-        <span style={{ display: 'inline-flex' }} title={tooBigForEdges ? tr.geometry.viewer.edgesDisabled : undefined}>
+        <span style={{ display: 'inline-flex' }} title={tooBigForEdges ? i18n.geometry.viewer.edgesDisabled : undefined}>
           <Check checked={edges && !tooBigForEdges} onChange={setEdges} disabled={tooBigForEdges}>
-            {tr.geometry.viewer.edges}
+            {i18n.geometry.viewer.edges}
           </Check>
         </span>
         <Check checked={bbox} onChange={setBbox}>
-          {tr.geometry.viewer.bbox}
+          {i18n.geometry.viewer.bbox}
         </Check>
         <Check checked={axes} onChange={setAxes}>
-          {tr.geometry.viewer.axes}
+          {i18n.geometry.viewer.axes}
         </Check>
         <span className="spacer" />
         <button className="btn sm" onClick={() => setReset((n) => n + 1)}>
-          {tr.geometry.viewer.reset}
+          {i18n.geometry.viewer.reset}
         </button>
       </div>
       <Scene3D
@@ -54,13 +55,13 @@ export function GeometryViewer({ geometry, height = 560 }: { geometry: Geometry;
           <>
             <div className="overlay-tl">
               <div className="overlay-card mono" data-testid="dims">
-                {tr.geometry.viewer.dims}: {formatLength(bounds.size[0])} × {formatLength(bounds.size[1])} ×{' '}
+                {i18n.geometry.viewer.dims}: {formatLength(bounds.size[0])} × {formatLength(bounds.size[1])} ×{' '}
                 {formatLength(bounds.size[2])}
               </div>
             </div>
             {mesh.isLoading && (
               <div className="overlay-tl" style={{ top: '45%', left: '40%' }}>
-                <Loading text={tr.geometry.viewer.loadingMesh} />
+                <Loading text={i18n.geometry.viewer.loadingMesh} />
               </div>
             )}
           </>

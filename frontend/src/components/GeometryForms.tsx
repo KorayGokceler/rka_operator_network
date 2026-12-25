@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { tr } from '../i18n/tr';
+import { bt, useT } from '../i18n';
 import { useGenerateGeometry, useShapes, useUploadGeometry } from '../api/hooks';
 import type { Geometry, MeshSpec } from '../api/types';
 import { usePrefs } from '../store/ui';
@@ -8,6 +8,7 @@ import { formatBytes } from '../lib/format';
 import { Field, FreqInput, Loading, NumInput, ProgressBar, Toggle } from './ui';
 
 export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
+  const i18n = useT();
   const shapes = useShapes();
   const gen = useGenerateGeometry();
   const setGeometryFreq = usePrefs((s) => s.setGeometryFreq);
@@ -58,20 +59,20 @@ export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
         if (valid) submit();
       }}
     >
-      <Field label={tr.geometry.shape}>
-        <select value={shape} onChange={(e) => setShape(e.target.value)} aria-label={tr.geometry.shape}>
+      <Field label={i18n.geometry.shape}>
+        <select value={shape} onChange={(e) => setShape(e.target.value)} aria-label={i18n.geometry.shape}>
           {shapes.data!.map((s) => (
             <option key={s.shape} value={s.shape}>
-              {s.label}
+              {bt(s.label)}
             </option>
           ))}
         </select>
       </Field>
       <div className="grid-2">
         {def.params.map((p) => (
-          <Field key={p.name} label={`${p.label}${p.unit ? ` (${p.unit})` : ''}`}>
+          <Field key={p.name} label={`${bt(p.label)}${p.unit ? ` (${p.unit})` : ''}`}>
             <NumInput
-              aria-label={p.label}
+              aria-label={bt(p.label)}
               value={params[p.name] ?? p.default}
               min={p.min}
               max={p.max}
@@ -81,41 +82,42 @@ export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
           </Field>
         ))}
       </div>
-      <Field group label={tr.geometry.meshSize}>
+      <Field group label={i18n.geometry.meshSize}>
         <Toggle
           value={meshMode}
           onChange={setMeshMode}
           options={[
-            { value: 'edge', label: tr.geometry.byEdge },
-            { value: 'freq', label: tr.geometry.byFreq },
+            { value: 'edge', label: i18n.geometry.byEdge },
+            { value: 'freq', label: i18n.geometry.byFreq },
           ]}
         />
       </Field>
       {meshMode === 'edge' ? (
-        <Field label={`${tr.geometry.edgeLength} (m)`}>
-          <NumInput aria-label={tr.geometry.edgeLength} value={edge} onChange={setEdge} step={0.01} />
+        <Field label={`${i18n.geometry.edgeLength} (m)`}>
+          <NumInput aria-label={i18n.geometry.edgeLength} value={edge} onChange={setEdge} step={0.01} />
         </Field>
       ) : (
         <div className="grid-2">
-          <Field label={tr.geometry.frequency}>
+          <Field label={i18n.geometry.frequency}>
             <FreqInput valueHz={freq} onChange={setFreq} />
           </Field>
-          <Field label={tr.geometry.epw}>
-            <NumInput aria-label={tr.geometry.epw} value={epw} onChange={setEpw} step={1} />
+          <Field label={i18n.geometry.epw}>
+            <NumInput aria-label={i18n.geometry.epw} value={epw} onChange={setEpw} step={1} />
           </Field>
         </div>
       )}
-      <Field label={tr.geometry.name}>
+      <Field label={i18n.geometry.name}>
         <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <button className="btn primary block" type="submit" disabled={!valid || gen.isPending}>
-        {gen.isPending ? tr.geometry.generating : tr.geometry.generate}
+        {gen.isPending ? i18n.geometry.generating : i18n.geometry.generate}
       </button>
     </form>
   );
 }
 
 export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
+  const i18n = useT();
   const up = useUploadGeometry();
   const [file, setFile] = useState<File | null>(null);
   const isCad = isCadFile(file?.name);
@@ -143,40 +145,40 @@ export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
         );
       }}
     >
-      <Field label={tr.geometry.file}>
+      <Field label={i18n.geometry.file}>
         <input
           type="file"
           accept={UPLOAD_ACCEPT}
-          aria-label={tr.geometry.file}
+          aria-label={i18n.geometry.file}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           style={{ fontSize: 12, color: 'var(--text-dim)' }}
         />
       </Field>
       <div className="grid-2">
         {isCad && (
-          <Field label={tr.geometry.cadEdge}>
-            <NumInput aria-label={tr.geometry.cadEdge} value={edge} onChange={setEdge} />
+          <Field label={i18n.geometry.cadEdge}>
+            <NumInput aria-label={i18n.geometry.cadEdge} value={edge} onChange={setEdge} />
           </Field>
         )}
-        <Field label={isCad ? tr.geometry.cadScale : tr.geometry.scale}>
-          <NumInput aria-label={isCad ? tr.geometry.cadScale : tr.geometry.scale} value={scale} onChange={setScale} />
+        <Field label={isCad ? i18n.geometry.cadScale : i18n.geometry.scale}>
+          <NumInput aria-label={isCad ? i18n.geometry.cadScale : i18n.geometry.scale} value={scale} onChange={setScale} />
         </Field>
-        <Field label={tr.geometry.name}>
+        <Field label={i18n.geometry.name}>
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
       </div>
-      {isCad && <div className="faint small">{tr.geometry.cadHint}</div>}
+      {isCad && <div className="faint small">{i18n.geometry.cadHint}</div>}
       {up.isPending && sent && (
         <div className="stack" style={{ gap: 4 }} data-testid="upload-progress">
           <ProgressBar fraction={sent.total > 0 ? sent.loaded / sent.total : 0} />
           <div className="faint small">
-            {tr.geometry.uploadingPct}: {formatBytes(sent.loaded)} / {formatBytes(sent.total)} (
+            {i18n.geometry.uploadingPct}: {formatBytes(sent.loaded)} / {formatBytes(sent.total)} (
             {Math.round((sent.total > 0 ? sent.loaded / sent.total : 0) * 100)}%)
           </div>
         </div>
       )}
       <button className="btn primary block" type="submit" disabled={!file || !(scale > 0) || (isCad && !(edge > 0)) || up.isPending}>
-        {up.isPending ? tr.geometry.uploading : tr.common.upload}
+        {up.isPending ? i18n.geometry.uploading : i18n.common.upload}
       </button>
     </form>
   );

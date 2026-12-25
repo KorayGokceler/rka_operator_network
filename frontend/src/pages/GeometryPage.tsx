@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { tr } from '../i18n/tr';
+import { bt, useT } from '../i18n';
 import { useDeleteGeometry, useGeometries } from '../api/hooks';
 import type { Geometry } from '../api/types';
 import { geometryFrequency, usePrefs, useUi } from '../store/ui';
@@ -15,7 +15,8 @@ import { formatDateTime, formatInt, formatLength } from '../lib/format';
 import { useState } from 'react';
 
 function StatsPanel({ g }: { g: Geometry }) {
-  const s = tr.geometry.stats;
+  const i18n = useT();
+  const s = i18n.geometry.stats;
   return (
     <Panel title={s.title}>
       <KV
@@ -48,6 +49,7 @@ function StatsPanel({ g }: { g: Geometry }) {
 }
 
 export default function GeometryPage() {
+  const i18n = useT();
   const params = useParams();
   const navigate = useNavigate();
   const geoms = useGeometries();
@@ -78,14 +80,14 @@ export default function GeometryPage() {
   return (
     <>
       <div className="page-title">
-        <h1>{tr.geometry.title}</h1>
+        <h1>{i18n.geometry.title}</h1>
       </div>
       <div className="grid-geometry">
         <div className="stack">
-          <Panel title={tr.geometry.list} noBody>
+          <Panel title={i18n.geometry.list} noBody>
             <div className="panel-body tight" style={{ maxHeight: 280, overflow: 'auto' }}>
               {geoms.isLoading && <Loading />}
-              {geoms.data && list.length === 0 && <Empty>{tr.geometry.empty}</Empty>}
+              {geoms.data && list.length === 0 && <Empty>{i18n.geometry.empty}</Empty>}
               {list.map((g) => (
                 <button
                   key={g.id}
@@ -97,8 +99,8 @@ export default function GeometryPage() {
                     <div className="t">{g.name}</div>
                     {isReady(g) ? (
                       <div className="faint small mono">
-                        {formatInt(g.n_triangles)} {tr.geometry.triangles} ·{' '}
-                        {g.closed ? tr.geometry.stats.closed : tr.geometry.stats.open}
+                        {formatInt(g.n_triangles)} {i18n.geometry.triangles} ·{' '}
+                        {g.closed ? i18n.geometry.stats.closed : i18n.geometry.stats.open}
                       </div>
                     ) : isProcessing(g) ? (
                       <div className="stack" style={{ gap: 4, marginTop: 2 }}>
@@ -108,8 +110,8 @@ export default function GeometryPage() {
                     ) : (
                       <div className="stack" style={{ gap: 4, marginTop: 2 }}>
                         <GeometryStatusBadge geometry={g} />
-                        <div className="faint small" title={g.error ?? undefined}>
-                          {g.error}
+                        <div className="faint small" title={bt(g.error) ?? undefined}>
+                          {bt(g.error)}
                         </div>
                       </div>
                     )}
@@ -118,12 +120,12 @@ export default function GeometryPage() {
                     role="button"
                     tabIndex={0}
                     className="btn sm ghost danger"
-                    aria-label={tr.geometry.delete}
-                    title={tr.geometry.delete}
+                    aria-label={i18n.geometry.delete}
+                    title={i18n.geometry.delete}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (window.confirm(tr.common.confirmDelete)) {
-                        del.mutate(g.id, { onSuccess: () => pushToast('success', `“${g.name}” silindi`) });
+                      if (window.confirm(i18n.common.confirmDelete)) {
+                        del.mutate(g.id, { onSuccess: () => pushToast('success', i18n.geometry.deleted(g.name)) });
                       }
                     }}
                     onKeyDown={(e) => {
@@ -141,8 +143,8 @@ export default function GeometryPage() {
               value={addTab}
               onChange={setAddTab}
               tabs={[
-                { value: 'create', label: tr.geometry.create },
-                { value: 'upload', label: tr.geometry.uploadTitle },
+                { value: 'create', label: i18n.geometry.create },
+                { value: 'upload', label: i18n.geometry.uploadTitle },
               ]}
             />
             {addTab === 'create' ? (
@@ -162,7 +164,7 @@ export default function GeometryPage() {
             <GeometryViewer key={selected.id} geometry={selected} />
           ) : (
             <Panel>
-              <Empty>{tr.geometry.selectHint}</Empty>
+              <Empty>{i18n.geometry.selectHint}</Empty>
             </Panel>
           )}
         </div>
@@ -173,7 +175,7 @@ export default function GeometryPage() {
               {isReady(selected) && <StatsPanel g={selected} />}
               {selected.cad_report && isReady(selected) && <CadReportPanel report={selected.cad_report} />}
               {canRemesh(selected) && (
-                <Panel title={tr.geometry.remesh.title}>
+                <Panel title={i18n.geometry.remesh.title}>
                   <RemeshForm key={selected.id} geometry={selected} />
                 </Panel>
               )}
@@ -188,7 +190,7 @@ export default function GeometryPage() {
                     }}
                   />
                   <button className="btn primary" onClick={() => navigate('/analiz')}>
-                    {tr.geometry.useInJob} →
+                    {i18n.geometry.useInJob} →
                   </button>
                 </>
               )}

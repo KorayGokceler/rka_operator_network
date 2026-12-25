@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { tr } from '../i18n/tr';
+import { useT } from '../i18n';
 import { isActive, useRuns, useTrainingOptions, type RunSummary } from '../api/training';
 import { formatInt } from '../lib/format';
 import { formatShortDuration } from '../lib/training';
@@ -10,10 +10,10 @@ import { RunDetail, RunStatusBadge } from '../components/training/RunDetail';
 import { SystemUsagePanel } from '../components/training/SystemUsage';
 import './training.css';
 
-const t = tr.training;
 type Tab = 'runs' | 'new';
 
 function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () => void }) {
+  const t = useT().training;
   return (
     <button type="button" className={`list-item tr-run-item ${on ? 'on' : ''}`} onClick={onClick} data-testid="run-item">
       <div className="stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
@@ -37,6 +37,7 @@ function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () =
 
 /** "Model eğitimi": start, watch, stop and resume surrogate training runs; server CPU / GPU usage. */
 export default function TrainingPage() {
+  const t = useT().training;
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get('tab') === 'yeni' ? 'new' : 'runs';
   const runId = params.get('run');

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { tr } from '../../i18n/tr';
+import { bt, useT } from '../../i18n';
 import {
   cancelProbe,
   getModelSize,
@@ -24,7 +24,6 @@ import { HardwarePanel } from './HardwarePanel';
 import { ShardPicker } from './ShardPicker';
 import { SystemUsagePanel } from './SystemUsage';
 
-const t = tr.training;
 type DeviceChoice = 'auto' | 'cpu' | 'gpu';
 
 /** Keys the backend always sets itself; never carried over from a copied run. */
@@ -48,6 +47,7 @@ function errText(e: unknown): string {
  * the hardware / auto-tuning panel. Auto-tuned values fill keys the user has not edited.
  */
 export function NewRunForm(props: { options: TrainingOptions; copyFrom: string | null; onStarted: (id: string) => void }) {
+  const t = useT().training;
   const { options } = props;
   const hw = options.hardware;
   const pushToast = useUi((s) => s.pushToast);
@@ -299,7 +299,7 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
   const num = (k: string) => (typeof values[k] === 'number' ? (values[k] as number) : 0);
   const basicBadge = (k: string) =>
     origins[k] === 'auto' ? (
-      <span className="badge running" title={tuned?.reasons[k]}>
+      <span className="badge running" title={bt(tuned?.reasons[k]) ?? undefined}>
         {t.auto}
       </span>
     ) : null;
@@ -319,7 +319,7 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
           {staging.data?.needed && (
             <div className={`alert ${staging.data.ok ? 'info' : 'err'}`} style={{ marginTop: 10 }} data-testid="staging-info">
               {!staging.data.ok
-                ? staging.data.message
+                ? bt(staging.data.message)
                 : staging.data.bytes_to_copy > 0
                   ? t.staging(formatBytes(staging.data.bytes_to_copy), formatBytes(staging.data.free_bytes))
                   : t.stagingUpToDate}
@@ -333,10 +333,10 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
               <Toggle
                 value={preset}
                 onChange={setPreset}
-                options={options.presets.map((p) => ({ value: p.id, label: p.label }))}
+                options={options.presets.map((p) => ({ value: p.id, label: bt(p.label) }))}
               />
             </Field>
-            {presetInfo && <div className="small faint">{presetInfo.description}</div>}
+            {presetInfo && <div className="small faint">{bt(presetInfo.description)}</div>}
             <div className="tr-basic-grid">
               {presetInfo && presetInfo.variants.length > 0 && (
                 <Field label={t.variant}>
@@ -472,7 +472,7 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
             <button type="button" className="btn primary block" disabled={!canStart} onClick={submit} data-testid="start-run">
               {start.isPending ? t.starting : t.start}
             </button>
-            {start.error && <div className="alert err">{errText(start.error)}</div>}
+            {start.error && <div className="alert err">{bt(errText(start.error))}</div>}
             <div className="small faint">
               {t.modelRoot}: <span className="mono">{options.model_root}</span>
             </div>
