@@ -2,7 +2,7 @@
 
 Crest Physics'in web arayüzü (Vite + React 18 + TypeScript strict): PEC hedefler için 3B tam dalga RCS
 çözücüsünün geometri / analiz kurulumu / iş izleme / sonuç, veri seti, eğitim ve canlı demo ekranları.
-Arayüz Türkçe ve İngilizcedir (üst çubuktaki TR | EN düğmesi).
+Arayüz Türkçe ve İngilizcedir (sağ üstteki menü: dil, tema, sunucu bilgisi).
 
 Stack: React Router (HashRouter), zustand (UI/tercihler), TanStack Query (REST önbelleği),
 three.js (`@react-three/fiber` + `drei`), Plotly (`plotly.js-dist-min`, ilk kullanımda tembel yüklenir),
@@ -36,10 +36,23 @@ göreli (`/api/...`) olduğundan ek ayar gerekmez.
 ## Marka
 
 Şirket ve ürün adı yalnız `src/lib/brand.ts` içindedir (`BRAND.company`, `BRAND.product`); sayfa başlığı, üst çubuk
-ve PNG dışa aktarımı buradan okur. Logo: `src/components/Brand.tsx` (`CrestMark`, `BrandLogo`; çizgi `currentColor`,
-kare sabit turuncu) ve aynı çizimle `public/favicon.svg`. Yazı tipi IBM Plex Sans 600 paketle gelir
+ve PNG dışa aktarımı buradan okur. Logo: `src/components/Brand.tsx` (`CrestMark`, `BrandLogo`; gri geçiş, tepe
+koyu, etekler açık: `--logo-crest` / `--logo-foot`) ve aynı çizimle `public/favicon.svg`. Yazı tipi IBM Plex Sans paketle gelir
 (`@fontsource/ibm-plex-sans`, CDN yok). Depodaki `rka_*` kod, paket, komut, ortam değişkeni ve `localStorage`
 anahtarı adları bilerek değiştirilmedi.
+
+## Ekran düzeni
+
+Her sayfa `src/components/Shell.tsx` içindeki aynı çerçeveyi kullanır; bir denetimin tek bir yeri vardır:
+
+* **Sol çekmece** (`Workspace` + `Section`): ayarlar. Bölümler kapalıyken geçerli değerini gösterir, aynı anda biri açıktır.
+  Altta sayfanın tek ana düğmesi durur.
+* **Sahne**: gövde ya da tablo. Üzerinde yalnız başlık, renk ölçeği ve sağ üstte menüler bulunur.
+* **Alt çekmece** (`Dock`): grafik; kapalıyken okunan değeri göstermeyi sürdürür.
+* **Menü** (`Menu`): görünüm seçenekleri ve dışa aktarma.
+
+Sayfa, çekmece, grafik ve 3B sahne aynı zemini paylaşır (`--bg`, `src/three/palette.ts`). Renk veriye aittir; arayüzde
+tek vurgu rengi (`--accent`) seçili yönü, bağlantıları ve odağı gösterir. Akım renk haritası bütün sayfalarda ortaktır.
 
 ## Diller (TR / EN)
 

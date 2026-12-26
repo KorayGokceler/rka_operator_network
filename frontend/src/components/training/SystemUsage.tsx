@@ -3,7 +3,7 @@ import type { Data, Layout } from 'plotly.js';
 import { useT } from '../../i18n';
 import { useSystemUsage, type SystemUsage as Usage } from '../../api/training';
 import { formatBytes } from '../../lib/format';
-import { Loading, Panel } from '../ui';
+import { Loading } from '../ui';
 import { useUi } from '../../store/ui';
 import { PLOT_COLORS } from '../../charts/PlotlyChart';
 
@@ -77,7 +77,7 @@ export function SystemUsagePanel() {
   const q = useSystemUsage();
   const u = q.data;
   return (
-    <Panel title={t.system} actions={u ? <span className="small faint">{u.gpu_source ?? ''}</span> : undefined}>
+    <div>
       {!u && q.isLoading && <Loading />}
       {u && (
         <div className="tr-usage">
@@ -133,6 +133,6 @@ export function SystemUsagePanel() {
           </div>
         </div>
       )}
-    </Panel>
+    </div>
   );
 }

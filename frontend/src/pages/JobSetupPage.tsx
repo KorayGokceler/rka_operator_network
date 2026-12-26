@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useT } from '../i18n';
-import { useCreateJob, useGeometries, useMesh } from '../api/hooks';
+import { useCreateJob, useEstimate, useGeometries, useMesh } from '../api/hooks';
 import { geometryFrequency, usePrefs, useUi } from '../store/ui';
-import { Check, Empty, Field, FreqInput, KV, Loading, NumInput, Panel, Toggle } from '../components/ui';
+import { Check, Empty, Field, FreqInput, Loading, NumInput, Toggle } from '../components/ui';
+import { Menu, Section, StageTitle, Workspace } from '../components/Shell';
 import { AngleSpecInput } from '../components/AngleSpecInput';
 import { EstimateBody } from '../components/EstimatePanel';
 import { PreviewLegend, SetupPreview } from '../three/SetupPreview';
@@ -17,7 +18,7 @@ import {
   validateJobForm,
 } from '../lib/jobForm';
 import { countAngleSpec, incidenceAngles, observationAngles } from '../lib/angles';
-import { formatFrequency, formatInt } from '../lib/format';
+import { formatBytes, formatFrequency, formatInt } from '../lib/format';
 import { isFailed, isProcessing, isReady } from '../lib/geometry';
 import type { Polarization } from '../api/types';
 
@@ -112,30 +113,33 @@ export default function JobSetupPage() {
   if (errors.tooMany) errList.push(i18n.setup.errors.tooMany);
   if (errors.directMlfma) errList.push(i18n.setup.directOnlyMom);
 
+  const est = useEstimate(geometryReady ? geometry?.id : undefined, form.frequencyHz);
+  const inc = incidences[safeIdx];
+
   if (geoms.isLoading) return <Loading />;
   if (geoms.data && geoms.data.length === 0) {
     return (
-      <Panel>
+      <div className="page">
         <Empty>{i18n.setup.noGeometry}</Empty>
-      </Panel>
+      </div>
     );
   }
 
-  return (
+  const yesNo = (auto: boolean, v: string) => (auto ? i18n.common.auto : v);
+  const solverValue =
+    form.formulation === 'auto' && form.method === 'auto' && form.solverType === 'auto' && form.preconditioner === 'auto'
+      ? i18n.common.auto
+      : [
+          yesNo(form.formulation === 'auto', form.formulation),
+          yesNo(form.method === 'auto', form.method === 'mom' ? 'MoM' : 'MLFMA'),
+          yesNo(form.solverType === 'auto', form.solverType === 'direct' ? 'LU' : form.solverType.toUpperCase()),
+        ].join(' · ');
+  const savedValue = { none: i18n.setup.saveCurrentsNone, first: i18n.setup.saveCurrentsFirst, all: i18n.setup.saveCurrentsAll }[form.saveCurrents];
+
+  const drawer = (
     <>
-      <div className="page-title">
-        <h1>{i18n.setup.title}</h1>
-      </div>
-      <div className="grid-setup">
-        <Panel>
-          <form
-            className="fieldset"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (canSubmit) submit();
-            }}
-          >
-            <div className="grid-2">
+      <Section id="geometry" title={i18n.setup.geometry} value={geometry?.name}>
+        <div className="fieldset">
               <Field label={i18n.setup.geometry}>
                 <select
                   aria-label={i18n.setup.geometry}
@@ -163,18 +167,9 @@ export default function JobSetupPage() {
                   ))}
                 </select>
               </Field>
-              {!geometryReady && (
-                <div className="alert" role="status" data-testid="geometry-not-ready" style={{ gridColumn: '1 / -1' }}>
-                  <span>⏳</span>
-                  <span>{i18n.setup.notReady}</span>
-                </div>
-              )}
-              <Field label={i18n.setup.jobName}>
-                <input type="text" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="…" />
-              </Field>
-            </div>
-
-            <div className="section-title">{i18n.setup.sections.freq}</div>
+        </div>
+      </Section>
+      <Section id="frequency" title={i18n.setup.frequency} value={formatFrequency(form.frequencyHz)} warn={errors.frequency}>
             <Field label={i18n.setup.frequency}>
               <FreqInput
                 valueHz={form.frequencyHz}
@@ -186,7 +181,49 @@ export default function JobSetupPage() {
               />
             </Field>
 
-            <div className="section-title">{i18n.setup.sections.formulation}</div>
+      </Section>
+      <Section
+        id="excitation"
+        title={i18n.setup.sections.excitation}
+        warn={errors.angles}
+        value={`${form.mode === 'monostatic' ? i18n.setup.monostatic : i18n.setup.bistatic} · ${i18n.setup.directions(incidences.length)}`}
+      >
+        <div className="fieldset">
+            <Field group label={i18n.setup.mode}>
+              <Toggle
+                value={form.mode}
+                onChange={(mode) => set({ mode })}
+                options={[
+                  { value: 'monostatic', label: i18n.setup.monostatic },
+                  { value: 'bistatic', label: i18n.setup.bistatic },
+                ]}
+              />
+            </Field>
+            <AngleSpecInput label={i18n.setup.theta} value={form.theta} onChange={(theta) => set({ theta })} />
+            <AngleSpecInput label={i18n.setup.phi} value={form.phi} onChange={(phi) => set({ phi })} />
+            {form.mode === 'bistatic' && (
+              <>
+                <AngleSpecInput label={i18n.setup.obsTheta} value={form.obsTheta} onChange={(obsTheta) => set({ obsTheta })} />
+                <AngleSpecInput label={i18n.setup.obsPhi} value={form.obsPhi} onChange={(obsPhi) => set({ obsPhi })} />
+              </>
+            )}
+        </div>
+      </Section>
+      <Section id="pols" title={i18n.setup.pol} value={pols.map((p) => (p === 'theta' ? 'θ' : 'φ')).join(', ') || '—'} warn={errors.pols}>
+            <Field group label={i18n.setup.pols}>
+              <div className="row" style={{ gap: 18 }}>
+                <Check checked={form.polTheta} onChange={(polTheta) => set({ polTheta })}>
+                  {i18n.setup.polTheta}
+                </Check>
+                <Check checked={form.polPhi} onChange={(polPhi) => set({ polPhi })}>
+                  {i18n.setup.polPhi}
+                </Check>
+              </div>
+            </Field>
+
+      </Section>
+      <Section id="solver" title={i18n.setup.solver} value={solverValue} warn={errors.tol || errors.directMlfma}>
+        <div className="fieldset">
             <div className="grid-2">
               <Field label={i18n.setup.formulation}>
                 <select
@@ -239,7 +276,6 @@ export default function JobSetupPage() {
               </div>
             )}
 
-            <div className="section-title">{i18n.setup.sections.solver}</div>
             <div className="grid-2">
               <Field label={i18n.setup.solverType}>
                 <select
@@ -288,40 +324,10 @@ export default function JobSetupPage() {
               </Field>
             </div>
 
-            <div className="section-title">{i18n.setup.sections.excitation}</div>
-            <Field group label={i18n.setup.mode}>
-              <Toggle
-                value={form.mode}
-                onChange={(mode) => set({ mode })}
-                options={[
-                  { value: 'monostatic', label: i18n.setup.monostatic },
-                  { value: 'bistatic', label: i18n.setup.bistatic },
-                ]}
-              />
-            </Field>
-            <AngleSpecInput label={i18n.setup.theta} value={form.theta} onChange={(theta) => set({ theta })} />
-            <AngleSpecInput label={i18n.setup.phi} value={form.phi} onChange={(phi) => set({ phi })} />
-            <Field group label={i18n.setup.pols}>
-              <div className="row" style={{ gap: 18 }}>
-                <Check checked={form.polTheta} onChange={(polTheta) => set({ polTheta })}>
-                  {i18n.setup.polTheta}
-                </Check>
-                <Check checked={form.polPhi} onChange={(polPhi) => set({ polPhi })}>
-                  {i18n.setup.polPhi}
-                </Check>
-              </div>
-            </Field>
-
-            {form.mode === 'bistatic' && (
-              <>
-                <div className="section-title">{i18n.setup.sections.observation}</div>
-                <AngleSpecInput label={i18n.setup.obsTheta} value={form.obsTheta} onChange={(obsTheta) => set({ obsTheta })} />
-                <AngleSpecInput label={i18n.setup.obsPhi} value={form.obsPhi} onChange={(obsPhi) => set({ obsPhi })} />
-              </>
-            )}
-
-            <div className="section-title">{i18n.setup.sections.outputs}</div>
-            <div className="grid-2">
+        </div>
+      </Section>
+      <Section id="outputs" title={i18n.setup.sections.outputs} value={`${i18n.setup.currentsShort}: ${savedValue}`}>
+        <div className="fieldset">
               <Field label={i18n.setup.saveCurrents}>
                 <select
                   aria-label={i18n.setup.saveCurrents}
@@ -333,98 +339,106 @@ export default function JobSetupPage() {
                   <option value="all">{i18n.setup.saveCurrentsAll}</option>
                 </select>
               </Field>
-              <Field group label=" ">
+              <Field group label={i18n.setup.coeffs}>
                 <Check checked={form.saveCoefficients} onChange={(saveCoefficients) => set({ saveCoefficients })}>
                   {i18n.setup.saveCoeffs}
                 </Check>
               </Field>
-            </div>
-          </form>
-        </Panel>
+              <Field label={i18n.setup.jobName}>
+                <input type="text" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="…" />
+              </Field>
+        </div>
+      </Section>
+      {geometry && geometryReady && form.frequencyHz > 0 && (
+        <Section
+          id="mesh"
+          title={i18n.geometry.estimate.title}
+          value={est.data ? (est.data.mesh_ok ? i18n.geometry.estimate.ok : i18n.geometry.estimate.coarse) : undefined}
+          warn={est.data ? !est.data.mesh_ok : false}
+        >
+          <EstimateBody geometryId={geometry.id} frequencyHz={form.frequencyHz} />
+        </Section>
+      )}
+    </>
+  );
 
-        <div className="stack">
-          <Panel
-            title={i18n.setup.preview}
-            actions={
-              pols.length > 1 ? (
-                <Toggle<Polarization>
-                  value={effPol}
-                  onChange={setPreviewPol}
-                  options={[
-                    { value: 'theta', label: 'θ' },
-                    { value: 'phi', label: 'φ' },
-                  ]}
-                />
-              ) : undefined
-            }
-            noBody
-          >
-            <SetupPreview
-              mesh={mesh.data}
-              bounds={bounds}
-              incidence={incidences[safeIdx]}
-              allIncidences={incidences}
-              observations={form.mode === 'bistatic' ? observations : undefined}
-              polarization={effPol}
-              height={430}
-            />
-            <div className="panel-body stack" style={{ gap: 8 }}>
-              <PreviewLegend showObs={form.mode === 'bistatic'} />
-              {incidences.length > 1 && (
-                <Field
-                  label={`${i18n.setup.previewIndex}: ${safeIdx + 1}/${incidences.length} — θ=${incidences[safeIdx]?.theta_deg}°, φ=${incidences[safeIdx]?.phi_deg}°`}
-                >
-                  <input
-                    type="range"
-                    min={0}
-                    max={incidences.length - 1}
-                    value={safeIdx}
-                    aria-label={i18n.setup.previewIndex}
-                    onChange={(e) => setPreviewIdx(Number(e.target.value))}
-                  />
-                </Field>
-              )}
-            </div>
-          </Panel>
-
-          <div className="grid-2" style={{ alignItems: 'start' }}>
-            <Panel title={i18n.setup.excitations}>
-              <div className="stack" style={{ gap: 10 }}>
-                <div className="mono" style={{ fontSize: 28, fontWeight: 700, color: 'var(--accent)' }} data-testid="n-excitations">
-                  {formatInt(nExc)}
-                </div>
-                <KV
-                  items={[
-                    [i18n.setup.incidences, formatInt(incidences.length)],
-                    [i18n.setup.pols, pols.length],
-                    [i18n.setup.excitationsDetail, `${incidences.length} × ${pols.length}`],
-                    ...(config?.observation
-                      ? ([[i18n.setup.sections.observation, `${countAngleSpec(config.observation.theta_deg)} × ${countAngleSpec(config.observation.phi_deg)}`]] as [string, string][])
-                      : []),
-                  ]}
-                />
-              </div>
-            </Panel>
-            <Panel title={i18n.geometry.estimate.title}>
-              {geometry && form.frequencyHz > 0 ? (
-                geometryReady ? <EstimateBody geometryId={geometry.id} frequencyHz={form.frequencyHz} /> : <div className="muted">—</div>
-              ) : (
-                <div className="muted">—</div>
-              )}
-            </Panel>
-          </div>
-
-          {errList.length > 0 && (
-            <div className="alert err" role="alert">
-              <span>⚠</span>
-              <span>{errList.join(' · ')}</span>
+  return (
+    <Workspace
+      title={i18n.setup.title}
+      drawer={drawer}
+      footer={
+        <>
+          {!geometryReady && (
+            <div className="alert" role="status" data-testid="geometry-not-ready">
+              {i18n.setup.notReady}
             </div>
           )}
-          <button className="btn primary" style={{ height: 40, fontSize: 14 }} disabled={!canSubmit} onClick={submit}>
+          {errList.length > 0 ? (
+            <div className="alert err" role="alert">
+              {errList.join(' · ')}
+            </div>
+          ) : (
+            <div className="small muted" title={`${i18n.setup.excitationsDetail}: ${incidences.length} × ${pols.length}`}>
+              <span data-testid="n-excitations">{formatInt(nExc)}</span> {i18n.setup.excitationUnit}
+              {config?.observation && ` · ${countAngleSpec(config.observation.theta_deg) * countAngleSpec(config.observation.phi_deg)} ${i18n.setup.observationUnit}`}
+              {est.data && ` · N ${formatInt(est.data.n_unknowns)} · ${formatBytes(est.data.estimated_memory_bytes)}`}
+            </div>
+          )}
+          <button type="button" className="btn primary block" disabled={!canSubmit} onClick={submit}>
             {create.isPending ? i18n.setup.submitting : i18n.setup.submit}
           </button>
-        </div>
-      </div>
-    </>
+        </>
+      }
+    >
+      <SetupPreview
+        mesh={mesh.data}
+        bounds={bounds}
+        incidence={inc}
+        allIncidences={incidences}
+        observations={form.mode === 'bistatic' ? observations : undefined}
+        polarization={effPol}
+        overlay={
+          <>
+            <StageTitle title={geometry?.name}>
+              {formatFrequency(form.frequencyHz)}
+              {inc && ` · θ ${inc.theta_deg}°, φ ${inc.phi_deg}°`}
+            </StageTitle>
+            <div className="stage-tools">
+              <Menu label={i18n.shell.view} icon="view">
+                {pols.length > 1 && (
+                  <div className="menu-row">
+                    <span>{i18n.setup.pol}</span>
+                    <Toggle<Polarization>
+                      value={effPol}
+                      onChange={setPreviewPol}
+                      options={[
+                        { value: 'theta', label: 'θ' },
+                        { value: 'phi', label: 'φ' },
+                      ]}
+                    />
+                  </div>
+                )}
+                <PreviewLegend showObs={form.mode === 'bistatic'} />
+              </Menu>
+            </div>
+            {incidences.length > 1 && (
+              <div className="stage-foot">
+                <input
+                  type="range"
+                  className="accent"
+                  style={{ width: 'min(420px, 100%)' }}
+                  min={0}
+                  max={incidences.length - 1}
+                  value={safeIdx}
+                  aria-label={i18n.setup.previewIndex}
+                  title={i18n.setup.previewIndex}
+                  onChange={(e) => setPreviewIdx(Number(e.target.value))}
+                />
+              </div>
+            )}
+          </>
+        }
+      />
+    </Workspace>
   );
 }

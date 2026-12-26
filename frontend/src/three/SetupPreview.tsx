@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { Html } from '@react-three/drei';
 import type { MeshData, Polarization } from '../api/types';
@@ -8,6 +8,8 @@ import { Arrow } from './Arrow';
 import { boundsFrom, type Bounds } from './meshUtils';
 import { type IncidenceAngle, polarizationVector, propagationDir, rHat } from '../lib/angles';
 import { useT } from '../i18n';
+import { SCENE } from './palette';
+import { useUi } from '../store/ui';
 
 function PointCloud({ points, color, size }: { points: Float32Array; color: string; size: number }) {
   const geo = useMemo(() => {
@@ -39,17 +41,19 @@ export function SetupPreview(props: {
   allIncidences: IncidenceAngle[];
   observations?: IncidenceAngle[];
   polarization: Polarization;
-  height?: number;
+  height?: number | string;
+  overlay?: ReactNode;
 }) {
   const { bounds, incidence } = props;
+  const col = SCENE[useUi((s) => s.theme)];
   const R = bounds.radius;
-  const fit = useMemo(() => ({ ...boundsFrom(bounds.min, bounds.max), radius: R * 2.3 }), [bounds, R]);
-  const dist = R * 2.1;
+  const fit = useMemo(() => ({ ...boundsFrom(bounds.min, bounds.max), radius: R * 1.42 }), [bounds, R]);
+  const dist = R * 1.5;
   const c = bounds.center;
 
   const incPts = useMemo(() => dirPoints(props.allIncidences, dist, c), [props.allIncidences, dist, c]);
   const obsPts = useMemo(
-    () => (props.observations ? dirPoints(props.observations, R * 1.75, c) : null),
+    () => (props.observations ? dirPoints(props.observations, R * 1.3, c) : null),
     [props.observations, R, c],
   );
 
@@ -59,24 +63,24 @@ export function SetupPreview(props: {
     const origin: [number, number, number] = [c[0] + r[0] * dist, c[1] + r[1] * dist, c[2] + r[2] * dist];
     const k = propagationDir(incidence.theta_deg, incidence.phi_deg);
     const e = polarizationVector(props.polarization, incidence.theta_deg, incidence.phi_deg);
-    const kLen = dist - R * 0.95;
+    const kLen = R * 0.5;
     return { origin, k, e, kLen };
   }, [incidence, props.polarization, c, dist, R]);
 
   return (
-    <Scene3D bounds={fit} height={props.height ?? 440}>
-      {props.mesh && <SolidMesh mesh={props.mesh} color="#7f9fc7" opacity={0.78} />}
-      <PointCloud points={incPts} color="#9fb3d1" size={3} />
-      {obsPts && <PointCloud points={obsPts} color="#3ecf8e" size={3} />}
+    <Scene3D bounds={fit} height={props.height} overlay={props.overlay}>
+      {props.mesh && <SolidMesh mesh={props.mesh} />}
+      <PointCloud points={incPts} color={col.soft} size={3} />
+      {obsPts && <PointCloud points={obsPts} color={col.ink} size={2} />}
       {arrows && (
         <>
-          <Arrow origin={arrows.origin} dir={arrows.k} length={arrows.kLen} color="#4fb3ff" thickness={R * 0.035} />
-          <Arrow origin={arrows.origin} dir={arrows.e} length={R * 0.8} color="#ff9f43" thickness={R * 0.03} />
+          <Arrow origin={arrows.origin} dir={arrows.k} length={arrows.kLen} color={col.accent} thickness={R * 0.014} />
+          <Arrow origin={arrows.origin} dir={arrows.e} length={R * 0.32} color={col.ink} thickness={R * 0.01} />
           <Html position={[arrows.origin[0] + arrows.k[0] * arrows.kLen * 0.5, arrows.origin[1] + arrows.k[1] * arrows.kLen * 0.5, arrows.origin[2] + arrows.k[2] * arrows.kLen * 0.5]} center style={{ pointerEvents: 'none' }}>
-            <span className="overlay-card" style={{ color: '#4fb3ff', whiteSpace: 'nowrap', marginLeft: 22 }}>k̂</span>
+            <span className="scene-label" style={{ color: col.accent, marginLeft: 26 }}>k̂</span>
           </Html>
-          <Html position={[arrows.origin[0] + arrows.e[0] * R * 0.8, arrows.origin[1] + arrows.e[1] * R * 0.8, arrows.origin[2] + arrows.e[2] * R * 0.8]} center style={{ pointerEvents: 'none' }}>
-            <span className="overlay-card" style={{ color: '#ff9f43', whiteSpace: 'nowrap', marginLeft: 16 }}>ê</span>
+          <Html position={[arrows.origin[0] + arrows.e[0] * R * 0.36, arrows.origin[1] + arrows.e[1] * R * 0.36, arrows.origin[2] + arrows.e[2] * R * 0.36]} center style={{ pointerEvents: 'none' }}>
+            <span className="scene-label" style={{ color: col.ink, marginLeft: 16 }}>ê</span>
           </Html>
         </>
       )}
@@ -84,21 +88,23 @@ export function SetupPreview(props: {
   );
 }
 
+/** What the arrows and dots of the preview mean (shown in the view menu). */
 export function PreviewLegend({ showObs }: { showObs: boolean }) {
   const i18n = useT();
+  const col = SCENE[useUi((s) => s.theme)];
   return (
-    <div className="row wrap small muted" style={{ gap: 14 }}>
-      <span className="row" style={{ gap: 6 }}>
-        <span className="chip sw" style={{ background: '#4fb3ff', width: 14, height: 4, padding: 0, border: 0 }} />
+    <div className="stack menu-note" style={{ gap: 6 }}>
+      <span className="row">
+        <span style={{ background: col.accent, width: 16, height: 3 }} />
         {i18n.setup.legendDir}
       </span>
-      <span className="row" style={{ gap: 6 }}>
-        <span className="chip sw" style={{ background: '#ff9f43', width: 14, height: 4, padding: 0, border: 0 }} />
+      <span className="row">
+        <span style={{ background: col.ink, width: 16, height: 3 }} />
         {i18n.setup.legendPol}
       </span>
       {showObs && (
-        <span className="row" style={{ gap: 6 }}>
-          <span className="dot" style={{ background: '#3ecf8e' }} />
+        <span className="row">
+          <span className="dot" style={{ background: col.ink, margin: '0 5px 0 4px' }} />
           {i18n.setup.legendObs}
         </span>
       )}

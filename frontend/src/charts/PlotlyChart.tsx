@@ -14,21 +14,22 @@ export function loadPlotly(): Promise<PlotlyModule> {
 }
 
 export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: string; grid: string; series: string[]; ref: string }> = {
+  // paper = --bg: charts stand on the same ground as the page. series: ink first, then a colour-blind safe order
   dark: {
-    paper: '#171b20',
-    text: '#e6e4df',
-    dim: '#a0a5ab',
-    grid: 'rgba(160,165,171,0.18)',
-    series: ['#4fb3ff', '#ff9f43', '#3ecf8e', '#c58bff'],
-    ref: '#ff6b81',
+    paper: '#131517',
+    text: '#e8e9ea',
+    dim: '#9aa1a6',
+    grid: 'rgba(154,161,166,0.16)',
+    series: ['#e8e9ea', '#f0925a', '#4fb8a8', '#a9a0e8'],
+    ref: '#4fb8a8',
   },
   light: {
-    paper: '#ffffff',
-    text: '#13161a',
-    dim: '#5b6066',
-    grid: 'rgba(91,96,102,0.18)',
-    series: ['#1a73d9', '#e07b12', '#17935f', '#8b4fd8'],
-    ref: '#d6334f',
+    paper: '#f3f4f4',
+    text: '#16191c',
+    dim: '#5a6268',
+    grid: 'rgba(90,98,104,0.16)',
+    series: ['#16191c', '#bf4f12', '#0b6b60', '#6a5bc0'],
+    ref: '#0b6b60',
   },
 };
 
@@ -44,11 +45,11 @@ export function baseLayout(theme: Theme): Partial<Layout> {
   return {
     paper_bgcolor: c.paper,
     plot_bgcolor: c.paper,
-    font: { color: c.text, family: 'Inter, system-ui, sans-serif', size: 12 },
-    margin: { l: 62, r: 18, t: 14, b: 48 },
+    font: { color: c.text, family: "'IBM Plex Sans', system-ui, sans-serif", size: 12 },
+    margin: { l: 58, r: 18, t: 34, b: 46 },
     xaxis: axis,
     yaxis: axis,
-    legend: { orientation: 'h', y: -0.22, font: { color: c.text, size: 12 } },
+    legend: { orientation: 'h', y: 1, yanchor: 'bottom', x: 0, font: { color: c.text, size: 12 } },
     hoverlabel: { font: { size: 12 } },
     autosize: true,
   } as Partial<Layout>;
@@ -69,16 +70,20 @@ export const PlotlyChart = forwardRef<
   {
     data: Data[];
     layout?: Partial<Layout>;
-    height?: number;
+    /** pixels, or 'fill': the height of the container */
+    height?: number | 'fill';
     onHover?: (info: HoverInfo | null) => void;
+    onClick?: (info: HoverInfo) => void;
     testId?: string;
   }
->(function PlotlyChart({ data, layout, height = 380, onHover, testId }, ref) {
+>(function PlotlyChart({ data, layout, height = 380, onHover, onClick, testId }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const theme = useUi((s) => s.theme);
   const [ready, setReady] = useState(false);
   const hoverRef = useRef(onHover);
   hoverRef.current = onHover;
+  const clickRef = useRef(onClick);
+  clickRef.current = onClick;
 
   useImperativeHandle(ref, () => ({
     toPng: async (filename, width = 1400, ht = 800) => {
@@ -99,9 +104,9 @@ export const PlotlyChart = forwardRef<
         ...layout,
         xaxis: { ...base.xaxis, ...layout?.xaxis },
         yaxis: { ...base.yaxis, ...layout?.yaxis },
-        height,
+        ...(height === 'fill' ? {} : { height }),
       };
-      const config: Partial<Config> = { displaylogo: false, responsive: true, displayModeBar: 'hover', modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toImage'] };
+      const config: Partial<Config> = { displaylogo: false, responsive: true, displayModeBar: false };
       await P.react(host.current, data, merged, config);
       if (cancelled) return;
       setReady(true);
@@ -111,16 +116,24 @@ export const PlotlyChart = forwardRef<
       };
       gd.removeAllListeners?.('plotly_hover');
       gd.removeAllListeners?.('plotly_unhover');
-      gd.on?.('plotly_hover', (e: PlotHoverEvent) => {
+      gd.removeAllListeners?.('plotly_click');
+      const info = (e: PlotHoverEvent): HoverInfo | null => {
         const p = e.points?.[0];
-        if (p && hoverRef.current) {
-          const pt = p as unknown as { x: number; y: number; theta?: number; r?: number };
-          hoverRef.current({
-            curveName: String(p.data?.name ?? ''),
-            x: typeof pt.theta === 'number' ? pt.theta : Number(pt.x),
-            y: typeof pt.r === 'number' ? pt.r : Number(pt.y),
-          });
-        }
+        if (!p) return null;
+        const pt = p as unknown as { x: number; y: number; theta?: number; r?: number };
+        return {
+          curveName: String(p.data?.name ?? ''),
+          x: typeof pt.theta === 'number' ? pt.theta : Number(pt.x),
+          y: typeof pt.r === 'number' ? pt.r : Number(pt.y),
+        };
+      };
+      gd.on?.('plotly_hover', (e: PlotHoverEvent) => {
+        const p = info(e);
+        if (p) hoverRef.current?.(p);
+      });
+      gd.on?.('plotly_click', (e: PlotHoverEvent) => {
+        const p = info(e);
+        if (p) clickRef.current?.(p);
       });
       gd.on?.('plotly_unhover', () => hoverRef.current?.(null));
     });
@@ -147,8 +160,8 @@ export const PlotlyChart = forwardRef<
   }, []);
 
   return (
-    <div style={{ position: 'relative', minHeight: height }}>
-      <div ref={host} className="plot-host" data-testid={testId} data-ready={ready ? '1' : '0'} />
+    <div style={{ position: 'relative', ...(height === 'fill' ? { height: '100%' } : { minHeight: height }) }}>
+      <div ref={host} className="plot-host" style={height === 'fill' ? { height: '100%' } : undefined} data-testid={testId} data-ready={ready ? '1' : '0'} />
       {!ready && (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Loading />

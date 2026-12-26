@@ -8,11 +8,11 @@ import {
   useRefreshDatasets,
 } from "../api/hooks";
 import type { CatalogDesign } from "../api/types";
-import { Check, Empty, Loading, Panel } from "../components/ui";
+import { Check, Empty, Field, Loading, Toggle } from "../components/ui";
+import { Section, Workspace } from "../components/Shell";
 import { formatFrequency, formatInt } from "../lib/format";
 
 const MAX_ROWS = 500;
-const CTRL = { flex: "1 1 220px", maxWidth: 380, width: "auto" } as const;
 
 /** Frequencies of a design on the file's nominal grid (jittered designs: index j = j-th band of the grid). */
 function gridFreqs(r: CatalogDesign): number[] {
@@ -154,33 +154,56 @@ export default function DatasetPage() {
   }
 
   const st = cat.data;
-  return (
-    <>
-      <div className="page-title">
-        <h1>{t.title}</h1>
-        <span className="spacer" />
-        <button
-          className="btn"
-          onClick={() => refresh.mutate()}
-          disabled={refresh.isPending || !!st?.scanning}
-          data-testid="dataset-refresh"
-        >
-          {t.refresh}
-        </button>
-      </div>
-      <p
-        className="muted"
-        style={{ marginTop: -6, marginBottom: 10, maxWidth: 900 }}
-      >
-        {t.intro}
-      </p>
+  const modelName = models.find((m) => m.path === model)?.name;
 
-      <div className="stack">
-        <Panel title={t.designs}>
-          {cat.isLoading && <Loading />}
-          {cat.error && (
-            <div className="alert err">{bt((cat.error as Error).message)}</div>
+  const drawer = (
+    <>
+      <Section id="filter" title={t.filter} value={t.designsCount(filtered.length, all.length)}>
+        <div className="fieldset">
+          <Field label={t.searchLabel}>
+            <input placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} data-testid="dataset-search" />
+          </Field>
+          {files.length > 1 && (
+            <Field label={t.files}>
+              <select value={file} onChange={(e) => setFile(e.target.value)} aria-label={t.files}>
+                <option value="">
+                  {t.allFiles} ({files.length})
+                </option>
+                {files.map(([p, n]) => (
+                  <option key={p} value={p}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </Field>
           )}
+          {splits.length > 1 && (
+            <Field group label={t.split}>
+              <Toggle value={split} onChange={setSplit} options={["all", ...splits].map((s) => ({ value: s, label: s === "all" ? i18n.common.all : s }))} />
+            </Field>
+          )}
+        </div>
+      </Section>
+      <Section id="freq" title={t.frequencies} value={sel.map((f) => formatFrequency(f)).join(", ") || "—"}>
+        <div className="chips">
+          {freqs.map((f) => (
+            <button key={f} type="button" className={`chip ${sel.includes(f) ? "on" : ""}`} aria-pressed={sel.includes(f)} onClick={() => toggleFreq(f)}>
+              {formatFrequency(f)}
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section id="model" title={t.model} value={modelName ?? i18n.common.none}>
+        <select value={model} onChange={(e) => setModel(e.target.value)} aria-label={t.model} data-testid="dataset-model">
+          <option value="">{t.noModel}</option>
+          {models.map((m) => (
+            <option key={m.path} value={m.path}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      </Section>
+      <Section id="folders" title={t.folders} value={st ? (st.scanning ? "…" : t.filesCount(st.n_files)) : undefined}>
           {ds.data && (
             <div className="small muted" style={{ marginBottom: 8 }}>
               {t.folders}: {ds.data.roots.length === 0 && t.noFolders}
@@ -230,99 +253,37 @@ export default function DatasetPage() {
             </div>
           )}
 
-          {st && all.length === 0 && !st.scanning && <Empty>{t.noFiles}</Empty>}
 
-          {all.length > 0 && (
-            <div className="stack">
-              <div
-                className="row"
-                style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}
-              >
-                <input
-                  placeholder={t.search}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  style={CTRL}
-                  data-testid="dataset-search"
-                />
-                {files.length > 1 && (
-                  <select
-                    value={file}
-                    onChange={(e) => setFile(e.target.value)}
-                    aria-label={t.files}
-                    style={CTRL}
-                  >
-                    <option value="">
-                      {t.allFiles} ({files.length})
-                    </option>
-                    {files.map(([p, n]) => (
-                      <option key={p} value={p}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <select
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  aria-label={t.model}
-                  data-testid="dataset-model"
-                  style={CTRL}
-                >
-                  <option value="">{t.noModel}</option>
-                  {models.map((m) => (
-                    <option key={m.path} value={m.path}>
-                      {t.model}: {m.name}
-                    </option>
-                  ))}
-                </select>
-                {splits.length > 1 && (
-                  <div className="chips">
-                    {["all", ...splits].map((s) => (
-                      <button
-                        key={s}
-                        className={`chip ${split === s ? "on" : ""}`}
-                        onClick={() => setSplit(s)}
-                      >
-                        {s === "all" ? i18n.common.all : s}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <span className="small muted">{t.frequencies}:</span>
-                <div className="chips">
-                  {freqs.map((f) => (
-                    <button
-                      key={f}
-                      className={`chip ${sel.includes(f) ? "on" : ""}`}
-                      onClick={() => toggleFreq(f)}
-                    >
-                      {formatFrequency(f)}
-                    </button>
-                  ))}
-                </div>
-                <span className="spacer" />
-                <span className="small faint">
-                  {t.designsCount(filtered.length, all.length)}
-                </span>
-                <button
-                  className="btn primary"
-                  disabled={!picked.length || !sel.length || imp.isPending}
-                  onClick={importPicked}
-                  data-testid="dataset-import"
-                >
-                  {t.importBtn(picked.length)}
-                </button>
-              </div>
-              <div className="small faint">{t.openHint}</div>
-              {imp.isPending && (
-                <div className="muted small">{t.importing}</div>
-              )}
-              {openErr && <div className="alert err">{bt(openErr)}</div>}
+        <button type="button" className="btn sm" onClick={() => refresh.mutate()} disabled={refresh.isPending || !!st?.scanning} data-testid="dataset-refresh">
+          {t.refresh}
+        </button>
+      </Section>
+    </>
+  );
 
-              <div style={{ overflow: "auto", maxHeight: "62vh" }}>
+  return (
+    <Workspace
+      title={t.title}
+      drawer={drawer}
+      scroll
+      footer={
+        <button
+          type="button"
+          className="btn primary block"
+          disabled={!picked.length || !sel.length || imp.isPending}
+          onClick={importPicked}
+          data-testid="dataset-import"
+        >
+          {imp.isPending ? t.importingShort : picked.length ? t.importBtn(picked.length) : t.importNone}
+        </button>
+      }
+    >
+      {cat.isLoading && <Loading />}
+      {cat.error && <div className="alert err">{bt((cat.error as Error).message)}</div>}
+      {openErr && <div className="alert err">{bt(openErr)}</div>}
+      {st && all.length === 0 && !st.scanning && <Empty>{t.noFiles}</Empty>}
+      {all.length > 0 && (
+              <div style={{ overflowX: "auto" }}>
                 <table className="table" data-testid="dataset-designs">
                   <thead>
                     <tr>
@@ -337,15 +298,15 @@ export default function DatasetPage() {
                           {""}
                         </Check>
                       </th>
-                      <th />
                       <th>ID</th>
-                      <th>{t.files}</th>
+                      {files.length > 1 && <th>{t.files}</th>}
                       <th>{t.split}</th>
                       <th>{t.unknowns}</th>
                       <th>{t.freqs}</th>
                       <th>{t.currents}</th>
                       <th>{t.params}</th>
                       <th>{t.imported}</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
@@ -361,26 +322,14 @@ export default function DatasetPage() {
                               {""}
                             </Check>
                           </td>
-                          <td>
-                            <button
-                              className="btn primary"
-                              style={{ padding: "2px 10px" }}
-                              disabled={opening !== null}
-                              onClick={() => openRow(r)}
-                              data-testid="dataset-open"
-                            >
-                              {opening === k ? t.opening : t.openBtn}
-                            </button>
-                          </td>
                           <td className="mono" style={{ fontWeight: 600 }}>
                             {r.id}
                           </td>
-                          <td
-                            className="mono small faint"
-                            style={{ maxWidth: 220, wordBreak: "break-all" }}
-                          >
-                            {r.file_name}
-                          </td>
+                          {files.length > 1 && (
+                            <td className="muted" style={{ maxWidth: 220, wordBreak: "break-all" }}>
+                              {r.file_name}
+                            </td>
+                          )}
                           <td>{r.split}</td>
                           <td className="mono">{formatInt(r.n_unknowns)}</td>
                           <td className="mono small">
@@ -394,13 +343,10 @@ export default function DatasetPage() {
                           <td className="mono">
                             {r.n_current_excitations || "—"}
                           </td>
-                          <td
-                            className="mono small faint"
-                            style={{ maxWidth: 260 }}
-                          >
+                          <td className="muted cell-cut" title={Object.entries(r.params).map(([p, v]) => `${p} = ${v.toPrecision(3)}`).join("\n")}>
                             {Object.entries(r.params)
-                              .map(([p, v]) => `${p}=${v.toPrecision(3)}`)
-                              .join(" ")}
+                              .map(([p, v]) => `${i18n.demo.paramLabels[p] ?? p} ${v.toPrecision(2)}`)
+                              .join(" · ")}
                           </td>
                           <td style={{ whiteSpace: "nowrap" }}>
                             {r.imported
@@ -425,16 +371,23 @@ export default function DatasetPage() {
                                 </Link>
                               ))}
                           </td>
+                          <td className="num" style={{ paddingRight: 0 }}>
+                            <button
+                              className="btn sm"
+                              disabled={opening !== null}
+                              onClick={() => openRow(r)}
+                              data-testid="dataset-open"
+                            >
+                              {opening === k ? t.opening : t.openBtn}
+                            </button>
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </Panel>
-      </div>
-    </>
+      )}
+    </Workspace>
   );
 }

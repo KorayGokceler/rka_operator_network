@@ -22,7 +22,7 @@ export interface SnapshotSpec {
   colors: { bg: string; panel: string; text: string; dim: string };
 }
 
-const FONT = 'Inter, system-ui, sans-serif';
+const FONT = "'IBM Plex Sans', system-ui, sans-serif";
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -126,17 +126,17 @@ export async function composeSnapshot(spec: SnapshotSpec, scale: number): Promis
     const bh = Math.round(Math.min(170 * s, h0 * 0.45));
     const bx = pad + Math.round(14 * s);
     const by = y0 + titleH + h0 - bh - Math.round(18 * s);
-    ctx.fillStyle = 'rgba(10,16,24,0.72)';
+    ctx.fillStyle = spec.colors.bg;
     ctx.fillRect(bx - Math.round(8 * s), by - Math.round(30 * s), Math.round(92 * s), bh + Math.round(42 * s));
-    ctx.fillStyle = '#dde6f3';
+    ctx.fillStyle = spec.colors.text;
     ctx.font = `${Math.round(12 * s)}px ${FONT}`;
     ctx.fillText(cb.title, bx, by - Math.round(15 * s));
     for (let i = 0; i < bh; i++) {
       ctx.fillStyle = colormapCss(cb.colormap, 1 - i / Math.max(1, bh - 1));
       ctx.fillRect(bx, by + i, bw, 1);
     }
-    ctx.fillStyle = '#dde6f3';
-    ctx.font = `${Math.round(11 * s)}px ui-monospace, monospace`;
+    ctx.fillStyle = spec.colors.text;
+    ctx.font = `${Math.round(11 * s)}px ${FONT}`;
     const tx = bx + bw + Math.round(6 * s);
     ctx.fillText(fmt(cb.hi), tx, by + Math.round(5 * s));
     ctx.fillText(fmt((cb.lo + cb.hi) / 2), tx, by + bh / 2);

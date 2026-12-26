@@ -9,5 +9,8 @@ export const BRAND = {
 /** Browser tab title. */
 export const BRAND_TITLE = `${BRAND.product} — ${BRAND.company}`;
 
-/** The square of the logo keeps its colour; the wave is drawn with `currentColor`. */
-export const BRAND_COLORS = { square: '#af4b26' } as const;
+/**
+ * The wave of the logo: a grey gradient, strongest at the crest (top) and fading towards both ends. The colours are the
+ * CSS variables --logo-crest / --logo-foot (styles/global.css); `public/favicon.svg` repeats them.
+ */
+export const BRAND_WAVE = 'M4 34.9C14.1 34.9 15.9 14.2 24 14.2S33.9 34.9 44 34.9';

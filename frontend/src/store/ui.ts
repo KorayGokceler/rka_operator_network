@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { COLORMAPS, type ColormapName } from '../lib/colormap';
 
 export type Theme = 'dark' | 'light';
 export type ToastKind = 'info' | 'error' | 'success';
@@ -27,12 +28,17 @@ function safeSet(key: string, value: string): void {
 function initialTheme(): Theme {
   const saved = safeGet('rka.theme');
   if (saved === 'dark' || saved === 'light') return saved;
-  return 'dark';
+  return 'light';
 }
 
 interface UiState {
   theme: Theme;
   toasts: Toast[];
+  /** left settings drawer / bottom chart drawer: open or closed on every page */
+  drawer: boolean;
+  dock: boolean;
+  setDrawer: (open: boolean) => void;
+  setDock: (open: boolean) => void;
   setTheme: (t: Theme) => void;
   toggleTheme: () => void;
   pushToast: (kind: ToastKind, message: string, ttlMs?: number) => void;
@@ -44,6 +50,16 @@ let toastSeq = 1;
 export const useUi = create<UiState>((set, get) => ({
   theme: initialTheme(),
   toasts: [],
+  drawer: safeGet('rka.drawer') !== '0',
+  dock: safeGet('rka.dock') !== '0',
+  setDrawer: (drawer) => {
+    safeSet('rka.drawer', drawer ? '1' : '0');
+    set({ drawer });
+  },
+  setDock: (dock) => {
+    safeSet('rka.dock', dock ? '1' : '0');
+    set({ dock });
+  },
   setTheme: (theme) => {
     safeSet('rka.theme', theme);
     set({ theme });
@@ -74,6 +90,9 @@ interface PrefsState {
   setGeometryId: (id: string | null) => void;
   setFrequencyHz: (f: number) => void;
   setGeometryFreq: (id: string, hz: number) => void;
+  /** colour map of |J| and of the 3-D pattern, shared by all pages */
+  colormap: ColormapName;
+  setColormap: (c: ColormapName) => void;
 }
 
 function loadFreqMap(): Record<string, number> {
@@ -95,6 +114,11 @@ export const usePrefs = create<PrefsState>((set, get) => ({
   geometryId: safeGet('rka.geometryId'),
   frequencyHz: loadNumber('rka.frequencyHz', 3e8),
   geometryFreqs: loadFreqMap(),
+  colormap: COLORMAPS.find((c) => c === safeGet('rka.colormap')) ?? 'inferno',
+  setColormap: (colormap) => {
+    safeSet('rka.colormap', colormap);
+    set({ colormap });
+  },
   setGeometryId: (geometryId) => {
     safeSet('rka.geometryId', geometryId ?? '');
     set({ geometryId });

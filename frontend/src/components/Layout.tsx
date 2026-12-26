@@ -1,8 +1,9 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { bt, LANG_NAMES, LANGS, useLang, useT } from '../i18n';
 import { BRAND_TITLE } from '../lib/brand';
 import { BrandLogo } from './Brand';
+import { Menu } from './Shell';
 import { useUi } from '../store/ui';
 import { useHealth, useSystem } from '../api/hooks';
 import { formatBytes } from '../lib/format';
@@ -26,55 +27,75 @@ export function LangSwitch() {
 function Header() {
   const i18n = useT();
   const theme = useUi((s) => s.theme);
-  const toggle = useUi((s) => s.toggleTheme);
+  const setTheme = useUi((s) => s.setTheme);
   const health = useHealth();
   const system = useSystem();
-  const ok = health.data?.status === 'ok';
+  const { pathname } = useLocation();
   const mock = health.data?.solver === 'mock';
+  const at = (...paths: string[]) => paths.some((p) => pathname.startsWith(p));
+  const server = health.isError ? i18n.header.offline : health.data ? (mock ? i18n.header.solverMock : i18n.header.solverReal) : '…';
+  const tone = health.isError ? 'err' : health.data?.status === 'ok' && !mock ? 'ok' : 'warn';
   return (
     <header className="header">
       <NavLink to="/geometri" className="brand" aria-label={BRAND_TITLE}>
-        <BrandLogo product />
+        <BrandLogo />
       </NavLink>
       <nav className="nav" aria-label={i18n.nav.aria}>
         <NavLink to="/geometri">{i18n.nav.geometry}</NavLink>
         <NavLink to="/analiz">{i18n.nav.setup}</NavLink>
-        <NavLink to="/isler">{i18n.nav.jobs}</NavLink>
-        <NavLink to="/sonuclar">{i18n.nav.results}</NavLink>
-        <NavLink to="/veri">{i18n.nav.dataset}</NavLink>
-        <NavLink to="/egitim">{i18n.training.nav}</NavLink>
+        <Link to="/isler" className={at('/isler', '/sonuclar') ? 'active' : ''} aria-current={at('/isler', '/sonuclar') ? 'page' : undefined}>
+          {i18n.nav.jobs}
+        </Link>
         <NavLink to="/demo">{i18n.demo.nav}</NavLink>
+        <Menu label={i18n.nav.data} text={i18n.nav.data} align="right" closeOnClick className={at('/veri', '/egitim') ? 'active' : ''}>
+          <NavLink className="menu-item" to="/veri">
+            {i18n.nav.dataset}
+          </NavLink>
+          <NavLink className="menu-item" to="/egitim">
+            {i18n.training.nav}
+          </NavLink>
+        </Menu>
       </nav>
       <div className="header-right">
-        {system.data && (
-          <span
-            className="pill system-pill"
-            title={`${i18n.header.memory}: ${formatBytes(system.data.memory_available_bytes)} ${i18n.header.free}`}
-          >
-            <span className="mono">
-              {i18n.header.cpu} {system.data.cpu_count}
+        {/* the server is mentioned only when something is unusual; the menu always tells */}
+        {health.data || health.isError ? (
+          tone !== 'ok' && (
+            <span className="pill" data-testid="health-pill">
+              <span className={`dot ${tone}`} />
+              {server}
             </span>
-            <span className="faint">·</span>
-            <span className="mono">
-              {formatBytes(system.data.memory_total_bytes)} {i18n.header.memory.toLowerCase()}
+          )
+        ) : null}
+        <Menu label={i18n.shell.preferences} icon="more" testId="prefs">
+          <div className="menu-row">
+            <span>{i18n.common.language}</span>
+            <LangSwitch />
+          </div>
+          <div className="menu-row">
+            <span>{i18n.common.theme}</span>
+            <div className="toggle" role="group" aria-label={i18n.common.theme}>
+              {(['light', 'dark'] as const).map((t) => (
+                <button key={t} type="button" className={theme === t ? 'on' : ''} aria-pressed={theme === t} onClick={() => setTheme(t)}>
+                  {i18n.shell[t]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <hr />
+          <div className="menu-note">
+            <span className="pill">
+              <span className={`dot ${tone}`} />
+              {server}
+              {health.data ? ` v${health.data.version}` : ''}
             </span>
-          </span>
-        )}
-        <span className="pill" data-testid="health-pill" title={health.data ? `v${health.data.version}` : undefined}>
-          <span className={`dot ${health.isError ? 'err' : ok ? 'ok' : 'warn'}`} />
-          <span className="pill-label">
-            {health.isError ? i18n.header.offline : health.data ? (mock ? i18n.header.solverMock : i18n.header.solverReal) : '…'}
-          </span>
-        </span>
-        <LangSwitch />
-        <button
-          className="btn sm ghost"
-          onClick={toggle}
-          aria-label={i18n.common.theme}
-          title={theme === 'dark' ? i18n.common.light : i18n.common.dark}
-        >
-          {theme === 'dark' ? '☀' : '☾'}
-        </button>
+            {system.data && (
+              <div>
+                {i18n.header.cpu} {system.data.cpu_count} · {formatBytes(system.data.memory_total_bytes)} {i18n.header.memory.toLowerCase()} (
+                {formatBytes(system.data.memory_available_bytes)} {i18n.header.free})
+              </div>
+            )}
+          </div>
+        </Menu>
       </div>
     </header>
   );

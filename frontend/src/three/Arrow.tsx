@@ -21,11 +21,11 @@ export function Arrow(props: {
     <group position={origin} quaternion={q}>
       <mesh position={[0, shaft / 2, 0]}>
         <cylinderGeometry args={[r, r, shaft, 12]} />
-        <meshStandardMaterial color={color} roughness={0.4} emissive={color} emissiveIntensity={0.25} />
+        <meshStandardMaterial color={color} roughness={0.8} emissive={color} emissiveIntensity={0.35} />
       </mesh>
       <mesh position={[0, shaft + head / 2, 0]}>
         <coneGeometry args={[r * 2.4, head, 16]} />
-        <meshStandardMaterial color={color} roughness={0.4} emissive={color} emissiveIntensity={0.25} />
+        <meshStandardMaterial color={color} roughness={0.8} emissive={color} emissiveIntensity={0.35} />
       </mesh>
     </group>
   );

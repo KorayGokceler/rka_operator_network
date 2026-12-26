@@ -6,7 +6,9 @@ import { qk, useDeleteJob, useGeometries, useJob } from '../api/hooks';
 import { useJobStream } from '../api/useJobStream';
 import { logLine, STAGES } from '../lib/jobStream';
 import { overallFraction } from '../lib/jobProgress';
-import { Empty, KV, Loading, Panel, ProgressBar, StatusBadge } from '../components/ui';
+import { Empty, KV, Loading, ProgressBar, StatusBadge } from '../components/ui';
+import { Menu, Section, Workspace } from '../components/Shell';
+import { formatPercent } from '../lib/training';
 import { PlotlyChart } from '../charts/PlotlyChart';
 import { PLOT_COLORS } from '../charts/PlotlyChart';
 import { useUi } from '../store/ui';
@@ -143,117 +145,151 @@ export default function JobDetailPage() {
     : status === 'completed'
       ? 1
       : (job.progress?.fraction ?? 0);
-  const excFraction = nExc && excitation !== null ? (state.completed.length ? state.completed.length : excitation) / nExc : 0;
+
+  const remove = () => {
+    if (window.confirm(running ? i18n.jobs.cancelConfirm : i18n.jobs.deleteConfirm)) del.mutate(job.id, running ? undefined : { onSuccess: () => navigate('/isler') });
+  };
+  const nDone = status === 'completed' ? nExc : excitation !== null ? Math.min(excitation + 1, nExc) : 0;
+
+  const drawer = (
+    <>
+      <Section id="config" title={i18n.jobs.config} value={`${geometryName} · ${formatFrequency(job.config.frequency_hz)}`}>
+              <KV
+                items={[
+                  [i18n.jobs.geometry, geometryName],
+                  [i18n.jobs.frequency, formatFrequency(job.config.frequency_hz)],
+                  [i18n.jobs.mode, job.config.excitation.mode === 'monostatic' ? i18n.setup.monostatic : i18n.setup.bistatic],
+                  [i18n.jobs.excitationsCount, formatInt(nExc)],
+                  ...(state.result || job.summary
+                    ? ([
+                        [i18n.jobs.totalTime, formatDuration((state.result ?? job.summary)!.seconds)],
+                        [i18n.jobs.peakMemory, formatBytes((state.result ?? job.summary)!.peak_memory_bytes)],
+                      ] as [string, string][])
+                    : []),
+                ]}
+              />
+      </Section>
+      <Section id="mesh" title={i18n.jobs.meshInfo} value={mesh ? `N ${formatInt(mesh.n_unknowns)}` : '—'}>
+              {mesh ? (
+                <KV
+                  items={[
+                    [i18n.jobs.triangles, formatInt(mesh.n_triangles)],
+                    [i18n.jobs.unknowns, formatInt(mesh.n_unknowns)],
+                    [i18n.jobs.closed, mesh.closed ? i18n.common.yes : i18n.common.no],
+                    [i18n.jobs.maxEdge, formatNumber(mesh.max_edge_wavelengths, 3)],
+                  ]}
+                />
+              ) : (
+                <span className="muted">—</span>
+              )}
+      </Section>
+      <Section id="setup" title={i18n.jobs.setupInfo} value={setup ? `${setup.method === 'mlfma' ? 'MLFMA' : 'MoM'} · ${setup.formulation}` : '—'}>
+              {setup ? (
+                <KV
+                  items={[
+                    [i18n.jobs.method, setup.method === 'mlfma' ? 'MLFMA' : 'MoM'],
+                    [i18n.jobs.formulation, setup.formulation],
+                    ...(setup.levels ? ([[i18n.jobs.levels, setup.levels]] as [string, number][]) : []),
+                    [i18n.jobs.memory, formatBytes(setup.memory_bytes)],
+                  ]}
+                />
+              ) : (
+                <span className="muted">—</span>
+              )}
+      </Section>
+      <Section id="log" title={i18n.jobs.log} value={state.log.length ? String(state.log.length) : '—'}>
+        <div className="logbox" data-testid="event-log">
+          {state.log.length === 0 ? '—' : state.log.slice(-40).map((l, i) => <div key={i}>{logLine(l)}</div>)}
+        </div>
+      </Section>
+    </>
+  );
 
   return (
-    <>
-      <div className="page-title">
-        <Link to="/isler" className="muted">
-          {i18n.jobs.back}
-        </Link>
-        <h1>{job.name}</h1>
-        {status && <StatusBadge status={status} />}
-        <span className="pill small" data-testid="ws-state" title="WebSocket">
-          <span className={`dot ${connection === 'open' ? 'ok' : connection === 'closed' ? '' : 'warn'}`} />
-          {i18n.jobs.ws[connection]}
-        </span>
-        <span className="spacer" />
-        {status === 'completed' && (
-          <button className="btn primary" onClick={() => navigate(`/sonuclar/${job.id}`)}>
-            {i18n.jobs.openResults} →
+    <Workspace
+      title={job.name}
+      drawer={drawer}
+      scroll
+      footer={
+        status === 'completed' ? (
+          <button type="button" className="btn primary block" onClick={() => navigate(`/sonuclar/${job.id}`)}>
+            {i18n.jobs.openResults}
           </button>
-        )}
-        {running && (
-          <button
-            className="btn danger"
-            onClick={() => {
-              if (window.confirm(i18n.jobs.cancelConfirm)) del.mutate(job.id);
-            }}
-          >
+        ) : running ? (
+          <button type="button" className="btn danger block" onClick={remove}>
             {i18n.jobs.cancelJob}
           </button>
-        )}
-        {!running && (
-          <button
-            className="btn danger"
-            onClick={() => {
-              if (window.confirm(i18n.jobs.deleteConfirm)) del.mutate(job.id, { onSuccess: () => navigate('/isler') });
-            }}
-          >
-            {i18n.jobs.deleteJob}
-          </button>
-        )}
-      </div>
-
-      {error && (
-        <div className="alert err" role="alert" style={{ marginBottom: 14 }}>
-          <strong>{i18n.jobs.error}:</strong> <span>{bt(error)}</span>
-        </div>
-      )}
-
-      <div className="stack">
-        <Panel title={i18n.jobs.stageStepper}>
-          <div className="stack" style={{ gap: 18 }}>
-            <div className="stepper" data-testid="stepper">
-              {STAGES.map((s, i) => {
-                const done = status === 'completed' || doneSet.has(s);
-                const active = !done && stage === s && running;
-                const failed = status === 'failed' && stage === s;
-                return (
-                  <div key={s} className={`step ${done ? 'done' : ''} ${active ? 'active' : ''} ${failed ? 'failed' : ''}`} data-stage={s}>
-                    <div className="bubble">{done ? '✓' : failed ? '!' : i + 1}</div>
-                    <div>{i18n.stages[s]}</div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="grid-2" style={{ gap: 24 }}>
-              <div className="stack" style={{ gap: 6 }}>
-                <div className="row small muted">
-                  <span>{i18n.jobs.stageProgress}{stage ? ` — ${i18n.stages[stage]}` : ''}</span>
-                  <span className="spacer" />
-                  <span className="mono">{Math.round(overall * 100)}%</span>
-                </div>
-                <ProgressBar fraction={overall} large ok={status === 'completed'} />
-                {state.stageMessage && running && <div className="faint small">{bt(state.stageMessage)}</div>}
-              </div>
-              <div className="stack" style={{ gap: 6 }}>
-                <div className="row small muted">
-                  <span>
-                    {i18n.jobs.excitation}{' '}
-                    <span className="mono" data-testid="exc-counter">
-                      {status === 'completed' ? nExc : excitation !== null ? Math.min(excitation + 1, nExc) : 0} / {formatInt(nExc)}
-                    </span>
-                  </span>
-                  <span className="spacer" />
-                  <span className="mono">{Math.round(excFraction * 100)}%</span>
-                </div>
-                <ProgressBar fraction={status === 'completed' ? 1 : excFraction} large ok={status === 'completed'} />
-                <div className="row small muted" style={{ gap: 18 }}>
-                  <span>
-                    {i18n.jobs.iteration}: <span className="mono">{state.iteration ?? job.progress?.iteration ?? '—'}</span>
-                  </span>
-                  <span>
-                    {i18n.jobs.residual}: <span className="mono">{formatNumber(state.residual ?? job.progress?.residual ?? null, 3)}</span>
-                  </span>
-                  <span className="spacer" />
-                  <span>
-                    {i18n.jobs.elapsed}: <span className="mono" data-testid="elapsed">{formatDuration(elapsed)}</span>
-                  </span>
-                </div>
-              </div>
-            </div>
+        ) : undefined
+      }
+      top={
+        <>
+          <Link to="/isler" className="muted">
+            ‹ {i18n.jobs.title}
+          </Link>
+          {status && <StatusBadge status={status} />}
+          <span className="pill" data-testid="ws-state" title="WebSocket" hidden={!running}>
+            <span className={`dot ${connection === 'open' ? 'ok' : connection === 'closed' ? '' : 'warn'}`} />
+            {i18n.jobs.ws[connection]}
+          </span>
+          <span className="spacer" />
+          {!running && (
+            <Menu label={i18n.shell.more} icon="more" closeOnClick>
+              <button type="button" className="menu-item danger" onClick={remove}>
+                {i18n.jobs.deleteJob}
+              </button>
+            </Menu>
+          )}
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 26 }}>
+        {error && (
+          <div className="alert err" role="alert">
+            <span>
+              {i18n.jobs.error}: {bt(error)}
+            </span>
           </div>
-        </Panel>
-
-        <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', alignItems: 'start' }}>
-          <Panel title={direct ? i18n.jobs.directLiveTitle : i18n.jobs.liveResidual}>
+        )}
+        <div className="stack" style={{ gap: 10 }}>
+          <div className="steps" data-testid="stepper">
+            {STAGES.map((s) => {
+              const done = status === 'completed' || doneSet.has(s);
+              const active = !done && stage === s && running;
+              const failed = status === 'failed' && stage === s;
+              return (
+                <div key={s} className={`step ${done ? 'done' : ''} ${active ? 'active' : ''} ${failed ? 'failed' : ''}`} data-stage={s}>
+                  {i18n.stages[s]}
+                </div>
+              );
+            })}
+          </div>
+          <ProgressBar fraction={overall} large ok={status === 'completed'} />
+          <div className="readout muted">
+            <span>{formatPercent(Math.round(overall * 100) / 100)}</span>
+            <span>
+              {i18n.jobs.excitation} <b data-testid="exc-counter">{formatInt(nDone)} / {formatInt(nExc)}</b>
+            </span>
+            {running && (
+              <>
+                <span>
+                  {i18n.jobs.iteration} <b>{state.iteration ?? job.progress?.iteration ?? '—'}</b>
+                </span>
+                <span>
+                  {i18n.jobs.residual} <b>{formatNumber(state.residual ?? job.progress?.residual ?? null, 3)}</b>
+                </span>
+              </>
+            )}
+            <span>
+              {i18n.jobs.elapsed} <b data-testid="elapsed">{formatDuration(elapsed)}</b>
+            </span>
+          </div>
+          {state.stageMessage && running && <div className="faint small">{bt(state.stageMessage)}</div>}
+        </div>
+        <div>
+          <h2 style={{ fontSize: 15, marginBottom: 10 }}>{direct ? i18n.jobs.directLiveTitle : i18n.jobs.liveResidual}</h2>
             {direct ? (
               <div className="stack" style={{ gap: 10 }} data-testid="live-direct">
-                <div className="alert" role="note" style={{ alignItems: 'center' }}>
-                  <span>ℹ</span>
-                  <strong>{i18n.jobs.directNote}</strong>
-                </div>
+                <div className="muted small">{i18n.jobs.directNote}</div>
                 <div className="small muted" data-testid="live-direct-status">
                   {status === 'completed' || state.result
                     ? `${i18n.jobs.directDone}: ${formatInt(nExc)} / ${formatInt(nExc)}`
@@ -274,61 +310,8 @@ export default function JobDetailPage() {
             ) : (
               <PlotlyChart data={chart.data} layout={chart.layout} height={320} testId="live-residual" />
             )}
-          </Panel>
-          <div className="stack">
-            <Panel title={i18n.jobs.meshInfo}>
-              {mesh ? (
-                <KV
-                  items={[
-                    [i18n.jobs.triangles, formatInt(mesh.n_triangles)],
-                    [i18n.jobs.unknowns, formatInt(mesh.n_unknowns)],
-                    [i18n.jobs.closed, mesh.closed ? i18n.common.yes : i18n.common.no],
-                    [i18n.jobs.maxEdge, formatNumber(mesh.max_edge_wavelengths, 3)],
-                  ]}
-                />
-              ) : (
-                <span className="muted">—</span>
-              )}
-            </Panel>
-            <Panel title={i18n.jobs.setupInfo}>
-              {setup ? (
-                <KV
-                  items={[
-                    [i18n.jobs.method, setup.method === 'mlfma' ? 'MLFMA' : 'MoM'],
-                    [i18n.jobs.formulation, setup.formulation],
-                    ...(setup.levels ? ([[i18n.jobs.levels, setup.levels]] as [string, number][]) : []),
-                    [i18n.jobs.memory, formatBytes(setup.memory_bytes)],
-                  ]}
-                />
-              ) : (
-                <span className="muted">—</span>
-              )}
-            </Panel>
-            <Panel title={i18n.jobs.config}>
-              <KV
-                items={[
-                  [i18n.jobs.geometry, geometryName],
-                  [i18n.jobs.frequency, formatFrequency(job.config.frequency_hz)],
-                  [i18n.jobs.mode, job.config.excitation.mode === 'monostatic' ? i18n.setup.monostatic : i18n.setup.bistatic],
-                  [i18n.jobs.excitationsCount, formatInt(nExc)],
-                  ...(state.result || job.summary
-                    ? ([
-                        [i18n.jobs.totalTime, formatDuration((state.result ?? job.summary)!.seconds)],
-                        [i18n.jobs.peakMemory, formatBytes((state.result ?? job.summary)!.peak_memory_bytes)],
-                      ] as [string, string][])
-                    : []),
-                ]}
-              />
-            </Panel>
-          </div>
         </div>
-
-        <Panel title={i18n.jobs.log}>
-          <div className="logbox mono" data-testid="event-log">
-            {state.log.length === 0 ? '—' : state.log.slice(-40).map((l, i) => <div key={i}>{logLine(l)}</div>)}
-          </div>
-        </Panel>
       </div>
-    </>
+    </Workspace>
   );
 }

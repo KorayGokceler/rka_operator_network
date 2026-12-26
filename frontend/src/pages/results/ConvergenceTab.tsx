@@ -11,7 +11,7 @@ import { formatNumber } from '../../lib/format';
 import { polPairLabel } from '../../lib/rcs';
 import type { TabProps } from './common';
 
-export function ConvergenceTab({ job }: TabProps) {
+export function ConvergenceTab({ job, frame }: TabProps) {
   const i18n = useT();
   const theme = useUi((s) => s.theme);
   const conv = useConvergence(job.id);
@@ -142,14 +142,15 @@ export function ConvergenceTab({ job }: TabProps) {
     return { avg: its.reduce((a, b) => a + b, 0) / its.length, max: Math.max(...its) };
   }, [exs]);
 
-  if (conv.isLoading) return <Loading text={i18n.results.convergence.loading} />;
-  if (!conv.data) return null;
+  if (conv.isLoading || !conv.data)
+    return frame({ stage: <div className="stage-center">{conv.isLoading ? <Loading text={i18n.results.convergence.loading} /> : <span className="muted">—</span>}</div> });
 
   if (direct) {
-    return (
+    return frame({
+      scroll: true,
+      stage: (
       <div className="stack" data-testid="conv-direct">
-        <div className="alert" role="note" data-testid="conv-direct-note" style={{ alignItems: 'center' }}>
-          <span>ℹ</span>
+        <div className="alert info" role="note" data-testid="conv-direct-note" style={{ alignItems: 'center' }}>
           <span>
             <strong>{i18n.results.convergence.directNote}</strong>
             <br />
@@ -173,12 +174,14 @@ export function ConvergenceTab({ job }: TabProps) {
           )}
         </Panel>
       </div>
-    );
+      ),
+    });
   }
 
-  return (
+  return frame({
+    scroll: true,
+    stage: (
     <div className="stack">
-      <div className="grid-2" style={{ alignItems: 'start' }}>
         <Panel
           title={i18n.results.convergence.residuals}
           actions={
@@ -206,7 +209,7 @@ export function ConvergenceTab({ job }: TabProps) {
         >
           <PlotlyChart data={iterPlot.data} layout={iterPlot.layout} height={360} testId="conv-iters" />
         </Panel>
-      </div>
     </div>
-  );
+    ),
+  });
 }

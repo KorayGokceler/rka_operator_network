@@ -1,118 +1,71 @@
 import { useMemo, useState } from 'react';
 import { useT } from '../../i18n';
-import { useCurrents, useMesh } from '../../api/hooks';
-import { Field, Loading, NumInput, Panel, Toggle } from '../../components/ui';
-import { Colorbar } from '../../components/Colorbar';
-import { Scene3D } from '../../three/Scene3D';
-import { ColoredMesh } from '../../three/MeshObjects';
-import { boundsFrom, computeBounds } from '../../three/meshUtils';
-import { colorizeToBytes, normalizeValues, type ColormapName, type ScaleMode } from '../../lib/colormap';
+import { useCurrents } from '../../api/hooks';
+import { Field, NumInput, Toggle } from '../../components/ui';
+import { Menu, Section } from '../../components/Shell';
+import { ColormapField } from '../../components/ColormapField';
+import type { ScaleMode } from '../../lib/colormap';
 import { expandExcitations } from '../../lib/angles';
-import { polPairLabel } from '../../lib/rcs';
+import { CurrentScene } from './CurrentScene';
+import { DownloadResult } from './SummaryCard';
 import type { TabProps } from './common';
 
-export function CurrentsTab({ job, geometry }: TabProps) {
+export function CurrentsTab({ job, geometry, exc, setExc, frame }: TabProps) {
   const i18n = useT();
-  const [exc, setExc] = useState(0);
-  const [cmap, setCmap] = useState<ColormapName>('jet');
+  const T = i18n.results.currents;
   const [mode, setMode] = useState<ScaleMode>('linear');
   const [range, setRange] = useState(40);
   const cur = useCurrents(job.id, exc);
-  const mesh = useMesh(job.geometry_id);
   const excs = useMemo(() => expandExcitations(job.config.excitation), [job.config]);
-
-  const bounds = useMemo(
-    () => (mesh.data ? computeBounds(mesh.data.vertices) : geometry ? boundsFrom(geometry.bbox_min, geometry.bbox_max) : boundsFrom([-1, -1, -1], [1, 1, 1])),
-    [mesh.data, geometry],
-  );
-
-  const norm = useMemo(() => {
-    if (!cur.data) return null;
-    return normalizeValues(cur.data.magnitude, mode, cur.data.min, cur.data.max, range);
-  }, [cur.data, mode, range]);
-  const colors = useMemo(() => (norm ? colorizeToBytes(norm.norm, cmap) : null), [norm, cmap]);
-
   const available = cur.data?.available ?? [0];
   const label = (e: number) => {
     const x = excs[e];
-    return x ? `#${e} — θ=${x.theta_deg}°, φ=${x.phi_deg}°, ${polPairLabel(x.polarization, x.polarization)}` : `#${e}`;
+    return x ? `θ ${x.theta_deg}°, φ ${x.phi_deg}° · ${x.polarization === 'theta' ? 'θ' : 'φ'} pol.` : `#${e}`;
   };
-  const noData = cur.isError;
-  const tooFew = mesh.data && cur.data && cur.data.magnitude.length !== mesh.data.triangles.length / 3;
 
-  return (
-    <div className="grid-results" style={{ gridTemplateColumns: '280px minmax(0, 1fr)' }}>
-      <Panel title={i18n.results.tabs.currents}>
-        <div className="stack" style={{ gap: 14 }}>
-          <Field label={i18n.results.currents.excitation}>
-            {available.length <= 400 ? (
-              <select aria-label={i18n.results.currents.excitation} value={exc} onChange={(e) => setExc(Number(e.target.value))}>
-                {available.map((e) => (
-                  <option key={e} value={e}>
-                    {label(e)}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <NumInput aria-label={i18n.results.currents.excitation} value={exc} onChange={(v) => setExc(Math.max(0, Math.round(v)))} />
-            )}
-          </Field>
-          <Field group label={i18n.results.currents.colormap}>
-            <Toggle value={cmap} onChange={setCmap} options={[{ value: 'jet', label: 'Jet' }, { value: 'viridis', label: 'Viridis' }]} />
-          </Field>
-          <Field group label={i18n.results.currents.scale}>
-            <Toggle value={mode} onChange={setMode} options={[{ value: 'linear', label: i18n.results.currents.linear }, { value: 'db', label: i18n.results.currents.db }]} />
-          </Field>
-          {mode === 'db' && (
-            <Field label={`${i18n.results.currents.range}: ${range}`}>
-              <input type="range" min={10} max={80} step={5} value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label={i18n.results.currents.range} />
+  return frame({
+    sections: (
+      <>
+        <Section id="exc" title={T.excitation} value={label(exc)}>
+          {available.length <= 400 ? (
+            <select aria-label={T.excitation} value={exc} onChange={(e) => setExc(Number(e.target.value))}>
+              {available.map((e) => (
+                <option key={e} value={e}>
+                  {label(e)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Field label={`# (0–${available.length - 1})`}>
+              <NumInput aria-label={T.excitation} value={exc} onChange={(v) => setExc(Math.min(excs.length - 1, Math.max(0, Math.round(v))))} />
             </Field>
           )}
           {cur.data && (
-            <dl className="kv small">
-              <dt>{i18n.results.currents.min}</dt>
-              <dd className="mono">{cur.data.min.toExponential(3)} A/m</dd>
-              <dt>{i18n.results.currents.max}</dt>
-              <dd className="mono">{cur.data.max.toExponential(3)} A/m</dd>
-              <dt>{i18n.results.currents.available}</dt>
-              <dd className="mono">{cur.data.available.length}</dd>
-            </dl>
+            <div className="small faint" style={{ marginTop: 8 }}>
+              {T.available}: {available.length}
+            </div>
           )}
-        </div>
-      </Panel>
-      <div className="stack">
-        {noData ? (
-          <Panel>
-            <div className="empty">{i18n.results.currents.none}</div>
-          </Panel>
-        ) : (
-          <Scene3D
-            bounds={bounds}
-            height={600}
-            overlay={
-              <>
-                {(cur.isLoading || mesh.isLoading) && (
-                  <div className="overlay-tl" style={{ top: '45%', left: '40%' }}>
-                    <Loading text={i18n.results.currents.loading} />
-                  </div>
-                )}
-                {norm && (
-                  <div className="overlay-bl">
-                    <Colorbar
-                      colormap={cmap}
-                      lo={mode === 'db' ? norm.scale.lo : cur.data!.min}
-                      hi={mode === 'db' ? 0 : cur.data!.max}
-                      title={mode === 'db' ? i18n.results.currents.legendDb : i18n.results.currents.legend}
-                    />
-                  </div>
-                )}
-              </>
-            }
-          >
-            {mesh.data && !tooFew && <ColoredMesh mesh={mesh.data} colors={colors} />}
-          </Scene3D>
-        )}
-      </div>
-    </div>
-  );
+        </Section>
+        <Section id="scale" title={T.colors} value={mode === 'db' ? `dB · ${range}` : T.linear}>
+          <div className="fieldset">
+            <Field group label={T.scale}>
+              <Toggle value={mode} onChange={setMode} options={[{ value: 'linear', label: T.linear }, { value: 'db', label: T.db }]} />
+            </Field>
+            {mode === 'db' && (
+              <Field label={`${T.range}: ${range}`}>
+                <input type="range" min={10} max={80} step={5} value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label={T.range} />
+              </Field>
+            )}
+            <ColormapField />
+          </div>
+        </Section>
+      </>
+    ),
+    tools: (
+      <Menu label={i18n.shell.more} icon="more" closeOnClick>
+        <DownloadResult job={job} />
+      </Menu>
+    ),
+    stage: <CurrentScene job={job} geometry={geometry} exc={exc} mode={mode} range={range} />,
+  });
 }

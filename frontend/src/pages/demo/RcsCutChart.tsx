@@ -1,29 +1,34 @@
 import { useMemo } from 'react';
 import type { Data, Layout } from 'plotly.js';
 import { PLOT_COLORS, PlotlyChart } from '../../charts/PlotlyChart';
+import { SCENE } from '../../three/palette';
 import { useUi } from '../../store/ui';
 import { useT } from '../../i18n';
 import type { DemoRcsCut } from '../../api/demo';
 import { interpAt } from '../../lib/demo';
 
-
 /** Monostatic σ(φ) cut of the model (co / cross polarisation), the nearest dataset design, and a marker at φ. */
 export function RcsCutChart(props: {
   model: DemoRcsCut | null;
   truth: DemoRcsCut | null;
+  /** cut of the design the user keeps as reference */
+  pinned?: DemoRcsCut | null;
   truthLabel?: string;
   phiDeg: number;
   view: 'polar' | 'cartesian';
   height?: number;
+  /** click on the curve: φ in degrees */
+  onPick?: (phiDeg: number) => void;
 }) {
   const T = useT().demo;
   const theme = useUi((s) => s.theme);
-  const { model, truth, phiDeg, view } = props;
+  const { model, truth, pinned, phiDeg, view } = props;
   const plot = useMemo(() => {
     const c = PLOT_COLORS[theme];
     const series: { name: string; x: number[]; y: (number | null)[]; color: string; dash?: string; width: number; hidden?: boolean }[] = [];
+    if (pinned) series.push({ name: T.pinned, x: pinned.phi_deg, y: pinned.co_dbsm, color: SCENE[theme].soft, width: 2 });
     if (model) {
-      series.push({ name: T.rcsModel, x: model.phi_deg, y: model.co_dbsm, color: c.series[0], width: 2.4 });
+      series.push({ name: T.rcsModel, x: model.phi_deg, y: model.co_dbsm, color: c.series[0], width: 2 });
       series.push({ name: T.rcsCross, x: model.phi_deg, y: model.cross_dbsm, color: c.series[2], width: 1.4, hidden: true });
     }
     if (truth) series.push({ name: props.truthLabel ?? T.truthDefault, x: truth.phi_deg, y: truth.co_dbsm, color: c.series[1], dash: 'dash', width: 1.8 });
@@ -43,11 +48,11 @@ export function RcsCutChart(props: {
       );
     }
     if (markerY != null) {
-      const mk = { size: 11, color: c.ref, symbol: 'circle', line: { color: c.paper, width: 2 } };
+      const mk = { size: 10, color: c.ref, symbol: 'circle', line: { color: c.paper, width: 2 } };
       data.push(
         view === 'polar'
-          ? ({ type: 'scatterpolar', mode: 'markers', theta: [phiDeg], r: [markerY], name: `φ = ${phiDeg.toFixed(0)}°`, marker: mk, hovertemplate: '%{theta:.0f}°: %{r:.2f} dBsm' } as Data)
-          : ({ type: 'scatter', mode: 'markers', x: [phiDeg], y: [markerY], name: `φ = ${phiDeg.toFixed(0)}°`, marker: mk } as Data),
+          ? ({ type: 'scatterpolar', mode: 'markers', theta: [phiDeg], r: [markerY], name: `φ = ${phiDeg.toFixed(0)}°`, showlegend: false, marker: mk, hovertemplate: '%{theta:.0f}°: %{r:.2f} dBsm' } as Data)
+          : ({ type: 'scatter', mode: 'markers', x: [phiDeg], y: [markerY], name: `φ = ${phiDeg.toFixed(0)}°`, showlegend: false, marker: mk } as Data),
       );
     }
     let layout: Partial<Layout>;
@@ -78,11 +83,11 @@ export function RcsCutChart(props: {
       layout = {
         xaxis: { title: { text: T.phiAxis }, range: [Math.min(...(markerSrc?.phi_deg ?? [0])), maxPhi], zeroline: false },
         yaxis: { title: { text: T.rcsAxis }, range: [lo, hi], zeroline: false },
-        shapes: [{ type: 'line', x0: phiDeg, x1: phiDeg, yref: 'paper', y0: 0, y1: 1, line: { color: c.ref, width: 1, dash: 'dot' } }],
+        shapes: [{ type: 'line', x0: phiDeg, x1: phiDeg, yref: 'paper', y0: 0, y1: 1, line: { color: c.ref, width: 1.5 } }],
         hovermode: 'x unified',
       } as Partial<Layout>;
     }
     return { data, layout };
-  }, [model, truth, props.truthLabel, phiDeg, view, theme, T]);
-  return <PlotlyChart data={plot.data} layout={plot.layout} height={props.height ?? 360} testId="demo-rcs-chart" />;
+  }, [model, truth, pinned, props.truthLabel, phiDeg, view, theme, T]);
+  return <PlotlyChart data={plot.data} layout={plot.layout} height={props.height ?? 360} testId="demo-rcs-chart" onClick={props.onPick ? (h) => props.onPick!(h.x) : undefined} />;
 }

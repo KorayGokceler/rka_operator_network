@@ -1,4 +1,6 @@
-export type ColormapName = 'jet' | 'viridis';
+export type ColormapName = 'inferno' | 'viridis' | 'jet';
+/** Selectable colour maps; the first two are perceptually uniform (equal steps look equal, also in grey). */
+export const COLORMAPS: readonly ColormapName[] = ['inferno', 'viridis', 'jet'];
 
 type RGB = [number, number, number];
 
@@ -15,6 +17,22 @@ const VIRIDIS: RGB[] = [
   [0.477504, 0.821444, 0.318195],
   [0.741388, 0.873449, 0.149561],
   [0.993248, 0.906157, 0.143936],
+];
+
+/** matplotlib inferno, 12 equal steps from 0.08 to 0.95: the black and white ends would vanish into the ground */
+const INFERNO: RGB[] = [
+  [0.0613, 0.0366, 0.1776],
+  [0.1834, 0.0403, 0.355],
+  [0.3163, 0.0535, 0.4251],
+  [0.4474, 0.1016, 0.4311],
+  [0.5721, 0.1458, 0.4064],
+  [0.6946, 0.195, 0.3544],
+  [0.8071, 0.2627, 0.2789],
+  [0.902, 0.3645, 0.1841],
+  [0.9613, 0.4887, 0.0843],
+  [0.987, 0.6305, 0.0309],
+  [0.9775, 0.7823, 0.1859],
+  [0.9464, 0.9372, 0.4586],
 ];
 
 function clamp01(x: number): number {
@@ -42,7 +60,7 @@ function jet(t: number): RGB {
 /** Colormap lookup: t in [0,1] -> [r,g,b] in [0,1]. NaN maps to 0. */
 export function colormapRGB(name: ColormapName, t: number): RGB {
   if (!(t === t)) t = 0;
-  return name === 'jet' ? jet(t) : lerpStops(VIRIDIS, t);
+  return name === 'jet' ? jet(t) : lerpStops(name === 'viridis' ? VIRIDIS : INFERNO, t);
 }
 
 export function colormapCss(name: ColormapName, t: number): string {

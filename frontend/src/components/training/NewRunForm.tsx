@@ -22,7 +22,6 @@ import { Check, Field, Loading, NumInput, Panel, Toggle } from '../ui';
 import { ConfigEditor, type ValueOrigin } from './ConfigEditor';
 import { HardwarePanel } from './HardwarePanel';
 import { ShardPicker } from './ShardPicker';
-import { SystemUsagePanel } from './SystemUsage';
 
 type DeviceChoice = 'auto' | 'cpu' | 'gpu';
 
@@ -478,7 +477,6 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
             </div>
           </div>
         </Panel>
-        <SystemUsagePanel />
       </div>
     </div>
   );

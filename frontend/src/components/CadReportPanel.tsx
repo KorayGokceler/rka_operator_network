@@ -2,7 +2,7 @@ import { bt, useT } from '../i18n';
 import type { CadReport } from '../api/types';
 import { cadWarnings, filledPerimeter } from '../lib/cad';
 import { formatLength, formatNumber } from '../lib/format';
-import { KV, Panel } from './ui';
+import { KV } from './ui';
 
 /** Summary of the STEP/IGES import: healing tolerance, filled holes, closed/open, warnings. */
 export function CadReportPanel({ report }: { report: CadReport }) {
@@ -40,20 +40,17 @@ export function CadReportPanel({ report }: { report: CadReport }) {
   }
   if (report.from_cache) items.push([c.fromCache, i18n.common.yes]);
   return (
-    <Panel title={c.title}>
       <div className="stack" style={{ gap: 10 }} data-testid="cad-report">
         <KV items={items} />
         {warnings.length > 0 && (
           <div className="stack" style={{ gap: 6 }} aria-label={c.warnings}>
             {warnings.map((w, i) => (
               <div key={i} className="alert">
-                <span>⚠</span>
                 <span>{w}</span>
               </div>
             ))}
           </div>
         )}
       </div>
-    </Panel>
   );
 }

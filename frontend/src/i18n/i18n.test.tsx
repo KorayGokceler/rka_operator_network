@@ -115,6 +115,8 @@ describe('header', () => {
     expect(screen.getByRole('link', { name: DICTIONARIES.tr.nav.jobs })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('tr');
 
+    expect(screen.queryByRole('button', { name: 'EN' })).toBeNull(); // the language sits in the preferences menu
+    fireEvent.click(screen.getByTestId('prefs'));
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     expect(screen.getByRole('link', { name: DICTIONARIES.en.nav.jobs })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: DICTIONARIES.tr.nav.jobs })).toBeNull();

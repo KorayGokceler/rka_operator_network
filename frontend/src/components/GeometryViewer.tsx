@@ -5,16 +5,19 @@ import { useMesh } from '../api/hooks';
 import { Scene3D } from '../three/Scene3D';
 import { BoundsBox, EDGE_LIMIT, SolidMesh, WorldAxes } from '../three/MeshObjects';
 import { boundsFrom, computeBounds } from '../three/meshUtils';
+import { Menu, StageTitle } from './Shell';
 import { Check, Loading } from './ui';
-import { formatLength } from '../lib/format';
+import { formatInt, formatLength } from '../lib/format';
 
-export function GeometryViewer({ geometry, height = 560 }: { geometry: Geometry; height?: number }) {
+/** The body on the stage; everything about how it is drawn sits in the view menu. */
+export function GeometryViewer({ geometry }: { geometry: Geometry }) {
   const i18n = useT();
+  const v = i18n.geometry.viewer;
   const mesh = useMesh(geometry.id);
   const [wire, setWire] = useState(false);
   const [edges, setEdges] = useState(false);
-  const [bbox, setBbox] = useState(true);
-  const [axes, setAxes] = useState(true);
+  const [bbox, setBbox] = useState(false);
+  const [axes, setAxes] = useState(false);
   const [reset, setReset] = useState(0);
 
   const bounds = useMemo(() => {
@@ -25,52 +28,52 @@ export function GeometryViewer({ geometry, height = 560 }: { geometry: Geometry;
   const tooBigForEdges = geometry.n_triangles > EDGE_LIMIT;
 
   return (
-    <div className="panel" style={{ overflow: 'hidden' }}>
-      <div className="toolbar">
-        <Check checked={wire} onChange={setWire}>
-          {i18n.geometry.viewer.wireframe}
-        </Check>
-        <span style={{ display: 'inline-flex' }} title={tooBigForEdges ? i18n.geometry.viewer.edgesDisabled : undefined}>
-          <Check checked={edges && !tooBigForEdges} onChange={setEdges} disabled={tooBigForEdges}>
-            {i18n.geometry.viewer.edges}
-          </Check>
-        </span>
-        <Check checked={bbox} onChange={setBbox}>
-          {i18n.geometry.viewer.bbox}
-        </Check>
-        <Check checked={axes} onChange={setAxes}>
-          {i18n.geometry.viewer.axes}
-        </Check>
-        <span className="spacer" />
-        <button className="btn sm" onClick={() => setReset((n) => n + 1)}>
-          {i18n.geometry.viewer.reset}
-        </button>
-      </div>
-      <Scene3D
-        bounds={bounds}
-        resetToken={reset}
-        height={height}
-        quality={geometry.n_triangles > 500_000 ? 'low' : 'high'}
-        overlay={
-          <>
-            <div className="overlay-tl">
-              <div className="overlay-card mono" data-testid="dims">
-                {i18n.geometry.viewer.dims}: {formatLength(bounds.size[0])} × {formatLength(bounds.size[1])} ×{' '}
-                {formatLength(bounds.size[2])}
-              </div>
+    <Scene3D
+      bounds={bounds}
+      resetToken={reset}
+      quality={geometry.n_triangles > 500_000 ? 'low' : 'high'}
+      overlay={
+        <>
+          <StageTitle title={geometry.name}>
+            <span data-testid="dims" title={v.dims}>
+              {formatLength(bounds.size[0])} × {formatLength(bounds.size[1])} × {formatLength(bounds.size[2])}
+            </span>
+            {' · '}
+            {formatInt(geometry.n_triangles)} {i18n.geometry.triangles}
+          </StageTitle>
+          <div className="stage-tools">
+            <Menu label={i18n.shell.view} icon="view" testId="view-menu">
+              <Check checked={wire} onChange={setWire}>
+                {v.wireframe}
+              </Check>
+              <span title={tooBigForEdges ? v.edgesDisabled : undefined}>
+                <Check checked={edges && !tooBigForEdges} onChange={setEdges} disabled={tooBigForEdges}>
+                  {v.edges}
+                </Check>
+              </span>
+              <Check checked={bbox} onChange={setBbox}>
+                {v.bbox}
+              </Check>
+              <Check checked={axes} onChange={setAxes}>
+                {v.axes}
+              </Check>
+              <hr />
+              <button type="button" className="menu-item" onClick={() => setReset((n) => n + 1)}>
+                {v.reset}
+              </button>
+            </Menu>
+          </div>
+          {mesh.isLoading && (
+            <div className="stage-center">
+              <Loading text={v.loadingMesh} />
             </div>
-            {mesh.isLoading && (
-              <div className="overlay-tl" style={{ top: '45%', left: '40%' }}>
-                <Loading text={i18n.geometry.viewer.loadingMesh} />
-              </div>
-            )}
-          </>
-        }
-      >
-        {mesh.data && <SolidMesh mesh={mesh.data} wireframe={wire} edges={edges} />}
-        {bbox && <BoundsBox bounds={bounds} />}
-        {axes && <WorldAxes size={bounds.radius * 1.4} />}
-      </Scene3D>
-    </div>
+          )}
+        </>
+      }
+    >
+      {mesh.data && <SolidMesh mesh={mesh.data} wireframe={wire} edges={edges} />}
+      {bbox && <BoundsBox bounds={bounds} />}
+      {axes && <WorldAxes size={bounds.radius * 1.4} />}
+    </Scene3D>
   );
 }

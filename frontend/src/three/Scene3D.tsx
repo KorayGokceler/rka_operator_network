@@ -5,8 +5,7 @@ import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { useUi } from '../store/ui';
 import type { Bounds } from './meshUtils';
-
-const BG = { dark: '#0b0e11', light: '#eceae5' } as const;
+import { SCENE } from './palette';
 
 /** Directional light that follows the camera so the model is always lit from the viewer's side. */
 function HeadLight() {
@@ -37,11 +36,13 @@ const VIEWS: Record<ViewPreset, { dir: [number, number, number]; up: [number, nu
 };
 
 function FitCamera({ bounds, resetToken, view }: { bounds: Bounds; resetToken: number; view: ViewPreset }) {
-  const { camera, controls, invalidate } = useThree();
+  const { camera, controls, invalidate, size } = useThree();
+  // a scene that is taller than wide is framed by its width (in coarse steps: resizing must not undo the user's view)
+  const narrow = Math.max(0.25, Math.min(1, Math.round((4 * size.width) / Math.max(1, size.height)) / 4));
   useEffect(() => {
     const cam = camera as THREE.PerspectiveCamera;
     const fov = (cam.fov * Math.PI) / 180;
-    const dist = (bounds.radius / Math.sin(fov / 2)) * 1.15;
+    const dist = (bounds.radius / Math.sin(fov / 2)) * (1.15 / narrow);
     const v = VIEWS[view];
     const dir = new THREE.Vector3(...v.dir).normalize();
     const c = new THREE.Vector3(...bounds.center);
@@ -57,7 +58,7 @@ function FitCamera({ bounds, resetToken, view }: { bounds: Bounds; resetToken: n
       ctl.update();
     }
     invalidate();
-  }, [bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius, resetToken, view, camera, controls, invalidate]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bounds.center[0], bounds.center[1], bounds.center[2], bounds.radius, narrow, resetToken, view, camera, controls, invalidate]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -77,14 +78,14 @@ export function Scene3D(props: {
   const theme = useUi((s) => s.theme);
   const { bounds } = props;
   return (
-    <div className="viewport" style={{ height: props.height ?? 520 }}>
+    <div className="viewport" style={{ height: props.height ?? '100%' }}>
       <Canvas
         frameloop="demand"
         dpr={props.quality === 'low' ? 1 : [1, 2]}
         gl={{ antialias: props.quality !== 'low', preserveDrawingBuffer: true }}
         camera={{ fov: 38, up: [0, 0, 1], position: [3, -4, 2.5], near: 0.01, far: 1000 }}
       >
-        <color attach="background" args={[BG[theme]]} />
+        <color attach="background" args={[SCENE[theme].bg]} />
         <ambientLight intensity={0.55} />
         <hemisphereLight args={['#ffffff', '#445066', 0.45]} />
         <HeadLight />
@@ -92,10 +93,11 @@ export function Scene3D(props: {
         <OrbitControls makeDefault enableDamping={false} enableRotate={view === 'iso'} />
         {props.children}
         {props.showGizmo !== false && (
-          <GizmoHelper alignment="bottom-right" margin={[62, 62]}>
+          <GizmoHelper alignment="bottom-right" margin={[46, 46]}>
             <GizmoViewport
-              axisColors={['#ff5d6c', '#4cd97b', '#4aa3ff']}
-              labelColor="#ffffff"
+              axisColors={[SCENE[theme].soft, SCENE[theme].soft, SCENE[theme].soft]}
+              labelColor={SCENE[theme].bg}
+              axisHeadScale={0.85}
               labels={['x', 'y', 'z']}
               hideNegativeAxes
               disabled

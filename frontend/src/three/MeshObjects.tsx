@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import type { MeshData } from '../api/types';
 import { applyTriangleColors, buildIndexedGeometry, buildSoupGeometry, type Bounds } from './meshUtils';
 import { useInvalidate } from './useInvalidate';
+import { SCENE } from './palette';
+import { useUi } from '../store/ui';
 
 export const EDGE_LIMIT = 400_000;
 
@@ -13,6 +15,7 @@ export function SolidMesh(props: {
   color?: string;
   opacity?: number;
 }) {
+  const c = SCENE[useUi((s) => s.theme)];
   const geometry = useMemo(() => buildIndexedGeometry(props.mesh), [props.mesh]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   const nt = props.mesh.triangles.length / 3;
@@ -21,15 +24,15 @@ export function SolidMesh(props: {
     [geometry, props.edges, nt],
   );
   useEffect(() => () => edgesGeo?.dispose(), [edgesGeo]);
-  useInvalidate([props.wireframe, props.edges, props.color, props.opacity, geometry]);
+  useInvalidate([props.wireframe, props.edges, props.color, props.opacity, geometry, c]);
   const opacity = props.opacity ?? 1;
   return (
     <group>
       <mesh geometry={geometry}>
         <meshStandardMaterial
-          color={props.color ?? '#8fb4e6'}
-          roughness={0.55}
-          metalness={0.15}
+          color={props.color ?? c.body}
+          roughness={0.75}
+          metalness={0}
           side={THREE.DoubleSide}
           transparent={opacity < 1}
           opacity={opacity}
@@ -41,12 +44,12 @@ export function SolidMesh(props: {
       </mesh>
       {props.wireframe && (
         <mesh geometry={geometry}>
-          <meshBasicMaterial color="#0b1a2e" wireframe transparent opacity={0.55} />
+          <meshBasicMaterial color={c.line} wireframe transparent opacity={0.45} />
         </mesh>
       )}
       {edgesGeo && (
         <lineSegments geometry={edgesGeo}>
-          <lineBasicMaterial color="#ffd36b" />
+          <lineBasicMaterial color={c.line} />
         </lineSegments>
       )}
     </group>
@@ -70,7 +73,8 @@ export function ColoredMesh(props: { mesh: MeshData; colors: Uint8Array | null }
   );
 }
 
-export function BoundsBox({ bounds, color = '#4fb3ff' }: { bounds: Bounds; color?: string }) {
+export function BoundsBox({ bounds }: { bounds: Bounds }) {
+  const color = SCENE[useUi((s) => s.theme)].soft;
   const helper = useMemo(
     () => new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max)), new THREE.Color(color)),
     [bounds, color],

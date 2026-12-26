@@ -17,22 +17,32 @@ const OUT = process.env.SCRATCH || '/tmp';
   page.on('dialog', (d) => d.accept());
   const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
+  /** opens a section of the left drawer */
+  const section = async (title) => {
+    const h = page.locator('.sec-head', { has: page.locator('.sec-title', { hasText: new RegExp('^' + title + '$') }) });
+    if ((await h.getAttribute('aria-expanded')) !== 'true') await h.click();
+  };
+
   await page.goto(BASE + '#/geometri');
-  await page.waitForSelector('text=Gerçek çözücü, text=Mock çözücü', { timeout: 10000 }).catch(() => {});
-  console.log('health pill:', await page.getByTestId('health-pill').innerText());
+  await page.getByTestId('prefs').click();
+  console.log('server:', (await page.locator('.menu-note').first().innerText()).replace(/\n/g, ' | '));
+  await page.keyboard.press('Escape');
+  await section('Yeni şekil');
   await page.waitForTimeout(1000);
   await page.fill('input[aria-label="Kenar uzunluğu"]', '0.15');
   await page.getByRole('button', { name: 'Geometri oluştur' }).click();
   await page.waitForSelector('[data-testid="geometry-item"]', { timeout: 60000 });
+  await section('Ağ yeterliliği');
   await page.waitForSelector('[data-testid="estimate"]', { timeout: 20000 });
   await page.waitForTimeout(2500);
   ok(true, 'sphere generated: ' + (await page.locator('[data-testid="geometry-item"]').first().innerText()).replace(/\n/g, ' | '));
   await page.screenshot({ path: path.join(OUT, 'real-1-geometry.png') });
 
-  await page.getByRole('link', { name: 'Analiz kurulumu' }).click();
+  await page.getByRole('link', { name: 'Analiz', exact: true }).click();
   await page.waitForSelector('[data-testid="n-excitations"]');
+  await section('Uyarım');
   // theta 0..180 step 10
-  await page.fill('input[aria-label="Gelme açısı θ (°) Adım"]', '10');
+  await page.fill('input[aria-label="Gelme θ (°) Adım"]', '10');
   await page.waitForTimeout(500);
   console.log('excitations:', await page.getByTestId('n-excitations').innerText());
   await page.getByRole('button', { name: 'Analizi başlat' }).click();
@@ -46,11 +56,12 @@ const OUT = process.env.SCRATCH || '/tmp';
   await page.getByRole('button', { name: /Sonuçları aç/ }).click();
   await page.waitForSelector('[data-testid="rcs-chart"][data-ready="1"]', { timeout: 30000 });
   await page.waitForTimeout(1000);
+  await section('Referans ekle');
   await page.getByText('Mie (PEC küre)').click();
   await page.waitForSelector('[data-testid="diff-chart"][data-ready="1"]', { timeout: 15000 }).catch(() => console.log('diff chart not shown'));
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(OUT, 'real-4-results.png') });
-  for (const [tab, wait] of [['Yüzey akımı', '[data-testid="colorbar"]'], ['3B RCS deseni', '[data-testid="colorbar"], .empty'], ['Yakınsama', '[data-testid="conv-iters"][data-ready="1"]']]) {
+  for (const [tab, wait] of [['Yüzey akımı', '[data-testid="colorbar"]'], ['3B RCS deseni', '[data-testid="colorbar"], .empty'], ['Yakınsama', '[data-testid="conv-iters"][data-ready="1"], [data-testid="conv-direct"]']]) {
     await page.getByRole('tab', { name: tab }).click();
     await page.waitForSelector(wait, { timeout: 20000 }).catch(() => console.log('timeout waiting on tab ' + tab));
     await page.waitForTimeout(1800);

@@ -2,10 +2,11 @@ import { useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Data, Layout } from 'plotly.js';
 import { useT } from '../../i18n';
-import { rcsQueryOptions } from '../../api/hooks';
+import { rcsQueryOptions, useCurrents } from '../../api/hooks';
 import { getMieBistatic, getMieMonostatic } from '../../api/client';
 import type { Polarization, RcsResponse } from '../../api/types';
-import { Check, Field, Loading, NumInput, Panel, Toggle } from '../../components/ui';
+import { Check, Field, Loading, NumInput, Toggle } from '../../components/ui';
+import { Menu, Section } from '../../components/Shell';
 import { PLOT_COLORS, PlotlyChart, type PlotlyHandle } from '../../charts/PlotlyChart';
 import { useUi } from '../../store/ui';
 import {
@@ -22,9 +23,11 @@ import {
   type AxisKind,
   type RcsSeries,
 } from '../../lib/rcsSeries';
-import { expandAngleSpec, incidenceAngles } from '../../lib/angles';
+import { expandAngleSpec, expandExcitations, incidenceAngles } from '../../lib/angles';
 import { downloadBlob, formatNumber } from '../../lib/format';
 import { polPairLabel } from '../../lib/rcs';
+import { CurrentScene } from './CurrentScene';
+import { DownloadResult } from './SummaryCard';
 import { sphereRadiusFromGeometry, type TabProps } from './common';
 
 function useRcsSeries(props: TabProps, selected: string[], cutQuery: { excitation_phi_deg?: number; excitation_theta_deg?: number }, incIdx: number) {
@@ -43,7 +46,7 @@ function useRcsSeries(props: TabProps, selected: string[], cutQuery: { excitatio
 
 export function RcsTab(props: TabProps) {
   const i18n = useT();
-  const { job, geometry } = props;
+  const { job, geometry, exc, setExc, frame } = props;
   const cfg = job.config;
   const theme = useUi((s) => s.theme);
   const mono = cfg.excitation.mode === 'monostatic';
@@ -148,6 +151,27 @@ export function RcsTab(props: TabProps) {
     return res;
   }, [refSeries, series, mie.data]);
 
+  /* ---- the direction shown on the body: click the curve to choose it ---- */
+  const excs = useMemo(() => expandExcitations(cfg.excitation), [cfg]);
+  const cur = useCurrents(job.id, exc);
+  const saved = useRef<number[]>([]);
+  if (cur.data) saved.current = cur.data.available;
+  const hasBody = !cur.isError;
+  const shownExc = excs[exc];
+  const pickAt = (x: number) => {
+    if (!mono || !saved.current.length) return;
+    const tx = (series[0]?.tx ?? txPols[0]) as Polarization;
+    const cost = (i: number) => {
+      const e = excs[i];
+      if (!e) return Infinity;
+      const along = Math.abs((axis === 'phi' ? e.phi_deg : e.theta_deg) - x);
+      const cut = axis === 'phi' ? Math.abs(e.theta_deg - (thetaCut ?? e.theta_deg)) : Math.abs(e.phi_deg - (phiCut ?? e.phi_deg));
+      return along + 1000 * cut + (e.polarization === tx ? 0 : 1e6);
+    };
+    setExc(saved.current.reduce((best, i) => (cost(i) < cost(best) ? i : best), saved.current[0]));
+  };
+  const markX = mono && hasBody && shownExc ? (axis === 'phi' ? shownExc.phi_deg : shownExc.theta_deg) : null;
+
   /* ---- chart data ---- */
   const colors = PLOT_COLORS[theme];
   const colorOf = (key: string) => colors.series[Math.max(0, COMBOS.findIndex((c) => comboKey(c.rx, c.tx) === key)) % colors.series.length];
@@ -158,9 +182,9 @@ export function RcsTab(props: TabProps) {
     for (const s of series) {
       allDb.push(...s.dbsm.filter((v) => v > -399));
       if (view === 'cartesian') {
-        data.push({ x: s.x, y: s.dbsm, type: 'scatter', mode: 'lines', name: s.label, line: { color: colorOf(s.key), width: 2 }, hovertemplate: `%{y:.2f} dBsm` });
+        data.push({ x: s.x, y: s.dbsm, type: 'scatter', mode: 'lines', name: s.label, line: { color: colorOf(s.key), width: 1.8 }, hovertemplate: `%{y:.2f} dBsm` });
       } else {
-        data.push({ theta: s.x, r: s.dbsm, type: 'scatterpolar', mode: 'lines', name: s.label, line: { color: colorOf(s.key), width: 2 }, hovertemplate: `%{theta:.1f}°: %{r:.2f} dBsm` } as Data);
+        data.push({ theta: s.x, r: s.dbsm, type: 'scatterpolar', mode: 'lines', name: s.label, line: { color: colorOf(s.key), width: 1.8 }, hovertemplate: `%{theta:.1f}°: %{r:.2f} dBsm` } as Data);
       }
     }
     for (const r of refSeries) {
@@ -174,8 +198,12 @@ export function RcsTab(props: TabProps) {
     const hi = allDb.length ? Math.ceil((Math.max(...allDb) + 1) / 5) * 5 : 0;
     const lo = allDb.length ? Math.max(Math.floor(Math.min(...allDb) / 10) * 10, hi - 80) : -60;
     let layout: Partial<Layout>;
+    if (markX !== null && view === 'polar') {
+      data.push({ theta: [markX, markX], r: [lo, hi], type: 'scatterpolar', mode: 'lines', showlegend: false, hoverinfo: 'skip', line: { color: colors.ref, width: 1.5 } } as Data);
+    }
     if (view === 'cartesian') {
       layout = {
+        shapes: markX === null ? [] : [{ type: 'line', x0: markX, x1: markX, yref: 'paper', y0: 0, y1: 1, line: { color: colors.ref, width: 1.5 } }],
         xaxis: { title: { text: xLabel }, zeroline: false },
         yaxis: { title: { text: i18n.results.rcs.axisDbsm }, range: [lo, hi], zeroline: false },
         hovermode: 'x unified',
@@ -199,7 +227,7 @@ export function RcsTab(props: TabProps) {
     }
     return { data, layout };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, refSeries, view, theme, xLabel, axis, i18n]);
+  }, [series, refSeries, view, theme, xLabel, axis, i18n, markX]);
 
   const diffPlot = useMemo(() => {
     const data: Data[] = diffs.map((d) => ({
@@ -231,30 +259,56 @@ export function RcsTab(props: TabProps) {
     downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `rcs_${job.id}.csv`);
   };
 
-  const hoverRows = hover === null ? [] : series.map((s) => ({ s, v: valueAt(s, hover) }));
+  const R = i18n.results.rcs;
+  const at = hover ?? markX;
+  const rows = at === null ? [] : series.map((q) => ({ s: q, v: valueAt(q, at) }));
+  const hasCuts = kind === 'grid' || (!mono && incs.length > 1);
+  const cutValue = !mono && incs.length > 1 && kind !== 'grid' ? `φi ${incs[incIdx]?.phi_deg}°, θi ${incs[incIdx]?.theta_deg}°` : axis === 'phi' ? `θ = ${mono ? thetaCut : obsThetaCut}°` : `φ = ${mono ? phiCut : obsPhiCut}°`;
 
-  return (
-    <div className="stack">
-      <Panel>
-        <div className="row wrap" style={{ gap: 18, alignItems: 'flex-end' }}>
-          <Field group label={i18n.results.rcs.polarization}>
-            <div className="chips" data-testid="pol-chips">
-              {COMBOS.map((c) => {
-                const k = comboKey(c.rx, c.tx);
-                const ok = txPols.includes(c.tx);
-                const on = selected.includes(k);
-                return (
-                  <button key={k} className={`chip ${on ? 'on' : ''}`} disabled={!ok} onClick={() => toggleCombo(k)} aria-pressed={on} title={i18n.results.rcs.polarizationHint}>
-                    <span className="sw" style={{ background: on ? colorOf(k) : undefined }} />
-                    σ {polPairLabel(c.rx, c.tx)}
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
-          <Field group label={i18n.results.rcs.view}>
-            <Toggle value={view} onChange={setView} options={[{ value: 'cartesian', label: i18n.results.rcs.cartesian }, { value: 'polar', label: i18n.results.rcs.polar }]} />
-          </Field>
+  const chart =
+    selected.length === 0 ? (
+      <div className="stage-center">
+        <div className="empty">{R.noSeries}</div>
+      </div>
+    ) : loading && series.length === 0 ? (
+      <div className="stage-center">
+        <Loading text={R.loading} />
+      </div>
+    ) : (
+      <PlotlyChart
+        ref={chartRef}
+        data={plot.data}
+        layout={plot.layout}
+        height="fill"
+        onHover={(h) => setHover(h ? h.x : null)}
+        onClick={(h) => pickAt(h.x)}
+        testId="rcs-chart"
+      />
+    );
+
+  return frame({
+    sections: (
+      <>
+        <Section id="pol" title={R.curves} value={selected.map((k) => polPairLabel(...(k.split('_') as [Polarization, Polarization]))).join(', ') || '—'}>
+          <div className="chips" data-testid="pol-chips">
+            {COMBOS.map((c) => {
+              const k = comboKey(c.rx, c.tx);
+              const on = selected.includes(k);
+              return (
+                <button type="button" key={k} className={`chip ${on ? 'on' : ''}`} disabled={!txPols.includes(c.tx)} onClick={() => toggleCombo(k)} aria-pressed={on} title={R.polarizationHint}>
+                  <span className="sw" style={{ background: on ? colorOf(k) : undefined }} />
+                  {polPairLabel(c.rx, c.tx)}
+                </button>
+              );
+            })}
+          </div>
+          <div className="small faint" style={{ marginTop: 8 }}>
+            {R.polarizationHint}
+          </div>
+        </Section>
+        {hasCuts && (
+          <Section id="cut" title={R.cut} value={cutValue}>
+            <div className="fieldset">
           {kind === 'grid' && (
             <Field group label={i18n.results.rcs.sweepAxis}>
               <Toggle value={axisPref} onChange={setAxisPref} options={[{ value: 'theta', label: 'θ' }, { value: 'phi', label: 'φ' }]} />
@@ -315,55 +369,19 @@ export function RcsTab(props: TabProps) {
               </select>
             </Field>
           )}
-          <span className="spacer" />
-          <button className="btn" onClick={exportCsv} disabled={!series.length}>
-            {i18n.results.rcs.exportCsv}
-          </button>
-          <button className="btn" onClick={() => void chartRef.current?.toPng(`rcs_${job.id}`)} disabled={!series.length}>
-            {i18n.results.rcs.exportPng}
-          </button>
-        </div>
-      </Panel>
-
-      <Panel noBody>
-        <div className="panel-body tight">
-          {selected.length === 0 ? (
-            <div className="empty">{i18n.results.rcs.noSeries}</div>
-          ) : loading && series.length === 0 ? (
-            <Loading text={i18n.results.rcs.loading} />
-          ) : (
-            <PlotlyChart ref={chartRef} data={plot.data} layout={plot.layout} height={view === 'polar' ? 470 : 400} onHover={(h) => setHover(h ? h.x : null)} testId="rcs-chart" />
-          )}
-        </div>
-        <div className="panel-body row wrap small" style={{ borderTop: '1px solid var(--border)', minHeight: 44, gap: 18 }} data-testid="rcs-readout">
-          <span className="muted">{i18n.results.rcs.hover}:</span>
-          {hover === null ? (
-            <span className="faint">{i18n.results.rcs.hoverEmpty}</span>
-          ) : (
-            <>
-              <span className="mono">
-                {axis === 'phi' ? 'φ' : 'θ'} = {formatNumber(hover, 4)}°
-              </span>
-              {hoverRows.map(({ s, v }) => (
-                <span key={s.key} className="mono" style={{ color: colorOf(s.key) }}>
-                  {s.label}: {v ? `${v.dbsm.toFixed(2)} dBsm (${formatNumber(v.sigma, 3)} m²)` : '—'}
-                </span>
-              ))}
-            </>
-          )}
-        </div>
-      </Panel>
-
-      <Panel title={i18n.results.rcs.reference.title} actions={<Check checked={refOn} onChange={setRefOn}>{i18n.results.rcs.reference.mie}</Check>}>
-        <div className="stack" style={{ gap: 12 }}>
-          <div className="row wrap" style={{ gap: 18, alignItems: 'flex-end' }}>
-            <Field label={i18n.results.rcs.reference.radius} hint={geoRadius ? `${i18n.results.rcs.reference.fromGeometry}: ${geoRadius} m` : undefined}>
-              <div style={{ width: 140 }}>
-                <NumInput aria-label={i18n.results.rcs.reference.radius} value={radius} onChange={setRadius} step={0.1} min={0} disabled={!refOn} />
-              </div>
+            </div>
+          </Section>
+        )}
+        <Section id="reference" title={R.reference.title} value={refOn ? R.reference.mie : i18n.shell.off}>
+          <div className="fieldset">
+            <Check checked={refOn} onChange={setRefOn}>
+              {R.reference.mie}
+            </Check>
+            <Field label={R.reference.radius} hint={geoRadius ? `${R.reference.fromGeometry}: ${geoRadius} m` : undefined}>
+              <NumInput aria-label={R.reference.radius} value={radius} onChange={setRadius} step={0.1} min={0} disabled={!refOn} />
             </Field>
             {refOn && diffs.length > 0 && (
-              <div className="row wrap small" style={{ gap: 18 }} data-testid="diff-stats">
+              <div className="small stack" style={{ gap: 4 }} data-testid="diff-stats">
                 {diffs.map((d) => (
                   <span key={d.label} className="mono">
                     {d.label}: {i18n.results.rcs.reference.rmse} {d.stats.rms.toFixed(2)} dB · {i18n.results.rcs.reference.maxdiff} {d.stats.maxAbs.toFixed(2)} dB
@@ -371,14 +389,61 @@ export function RcsTab(props: TabProps) {
                 ))}
               </div>
             )}
-          </div>
           {refOn && !mono && (incs[incIdx]?.theta_deg ?? 0) !== 0 && <div className="alert">{i18n.results.rcs.reference.noteBistatic}</div>}
           {refOn && !mono && axis === 'phi' && <div className="alert">{i18n.results.rcs.reference.noPhiAxis}</div>}
           {refOn && series.some((s) => s.rx !== s.tx) && !series.some((s) => s.rx === s.tx) && <div className="alert info">{i18n.results.rcs.reference.onlyCo}</div>}
           {refOn && mie.isLoading && <Loading text={i18n.results.rcs.reference.loading} />}
-          {refOn && diffs.length > 0 && <PlotlyChart data={diffPlot.data} layout={diffPlot.layout} height={200} testId="diff-chart" />}
+          </div>
+        </Section>
+      </>
+    ),
+    tools: (
+      <>
+        <Menu label={i18n.shell.view} icon="view">
+          <Field group label={R.view}>
+            <Toggle value={view} onChange={setView} options={[{ value: 'cartesian', label: R.cartesian }, { value: 'polar', label: R.polar }]} />
+          </Field>
+        </Menu>
+        <Menu label={i18n.shell.more} icon="more" closeOnClick>
+          <button type="button" className="menu-item" onClick={exportCsv} disabled={!series.length}>
+            {R.exportCsv}
+          </button>
+          <button type="button" className="menu-item" onClick={() => void chartRef.current?.toPng(`rcs_${job.id}`)} disabled={!series.length}>
+            {R.exportPng}
+          </button>
+          <DownloadResult job={job} />
+        </Menu>
+      </>
+    ),
+    stage: (
+      <div className={hasBody ? 'split' : 'split one'}>
+        <div className="plot-pane">
+          <div className="plot-fill">{chart}</div>
+          <div className="readout" data-testid="rcs-readout">
+            {at === null ? (
+              <span className="faint">{R.hoverEmpty}</span>
+            ) : (
+              <>
+                <span>
+                  {axis === 'phi' ? 'φ' : 'θ'} = {formatNumber(at, 4)}°
+                </span>
+                {rows.map(({ s: q, v }) => (
+                  <span key={q.key}>
+                    <span className="sw-line" style={{ background: colorOf(q.key) }} />
+                    {q.label}: <b>{v ? `${v.dbsm.toFixed(2)} dBsm` : '—'}</b> {v && <span className="faint">({formatNumber(v.sigma, 3)} m²)</span>}
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
+          {refOn && diffs.length > 0 && <PlotlyChart data={diffPlot.data} layout={diffPlot.layout} height={180} testId="diff-chart" />}
         </div>
-      </Panel>
-    </div>
-  );
+        {hasBody && (
+          <div className="body-pane">
+            <CurrentScene job={job} geometry={geometry} exc={exc} />
+          </div>
+        )}
+      </div>
+    ),
+  });
 }

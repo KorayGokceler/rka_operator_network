@@ -7,7 +7,15 @@ import {
   QueryClientProvider,
   MutationCache,
 } from "@tanstack/react-query";
+import "@fontsource/ibm-plex-sans/latin-400.css";
+import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
+import "@fontsource/ibm-plex-sans/latin-ext-400.css";
+import "@fontsource/ibm-plex-sans/latin-ext-500.css";
+import "@fontsource/ibm-plex-sans/latin-ext-600.css";
+import "@fontsource/ibm-plex-sans/greek-400.css";
+import "@fontsource/ibm-plex-sans/greek-500.css";
+import "@fontsource/ibm-plex-sans/greek-600.css";
 import "./styles/global.css";
 import { App } from "./App";
 import { toastError, useUi } from "./store/ui";

@@ -48,7 +48,6 @@ export function GeometryNotReady({ geometry }: { geometry: Geometry }) {
   if (isFailed(geometry)) {
     return (
       <div className="alert err" role="alert" data-testid="geometry-error">
-        <span>⚠</span>
         <span>
           {i18n.geometry.failedHint}: {bt(geometry.error) ?? i18n.common.unknown}
         </span>
@@ -98,7 +97,6 @@ export function RemeshForm({ geometry, onStarted }: { geometry: Geometry; onStar
         if (valid && !busy) submit();
       }}
     >
-      <div className="faint small">{i18n.geometry.remesh.hint}</div>
       <Field group label={i18n.geometry.meshSize}>
         <Toggle
           value={mode}
@@ -125,7 +123,6 @@ export function RemeshForm({ geometry, onStarted }: { geometry: Geometry; onStar
       )}
       {remesh.error && (
         <div className="alert err" role="alert">
-          <span>⚠</span>
           <span>{bt(remesh.error.message)}</span>
         </div>
       )}
