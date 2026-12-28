@@ -267,12 +267,14 @@ def _jobs(request: Request) -> dict[tuple[str, str], dict[str, Any]]:
 async def confidence_status(fid: str, model: str, request: Request) -> dict[str, Any]:
     st = get_state(request)
     run = _model_path(st, model)
+    # the job is read before the file: a run that ends in between is still "running" here, never "done" without a result
+    job = _jobs(request).get((fid, run))
+    job = {k: v for k, v in job.items() if k != "task"} if job else None
     try:
         out = await asyncio.to_thread(lambda: _families_or_refresh(st, fid).confidence_status(fid, run))
     except dm.DemoError as exc:
         raise _err(exc) from exc
-    job = _jobs(request).get((fid, run))
-    return {**out, "job": {k: v for k, v in job.items() if k != "task"} if job else None}
+    return {**out, "job": job}
 
 
 @router.post("/confidence/calibrate", status_code=202)

@@ -225,6 +225,22 @@ def test_read_only_run_folder_falls_back_to_the_cache(client, monkeypatch):
     assert not (run / "confidence.json").exists() and _confidence(client, run)["status"] == "ok"
 
 
+def test_status_never_says_done_without_the_result(client, monkeypatch):
+    """The calibration ends while the status request is being answered."""
+    run = client.models / "single"
+    jobs = client.app.state.demo_calibrations = {(client.fid, str(run)): {"status": "running", "done": 1, "total": 2, "error": None}}
+    real = dm.DemoService.confidence_status
+
+    def ends_meanwhile(self, fid, r):
+        out = real(self, fid, r)
+        jobs[(fid, r)]["status"] = "done"
+        return out
+    monkeypatch.setattr(dm.DemoService, "confidence_status", ends_meanwhile)
+    s = _status(client, run)
+    assert s["status"] == "none" and s["job"]["status"] == "running"          # so the page asks again
+    assert _status(client, run)["job"]["status"] == "done"
+
+
 def test_too_few_validation_designs(client, monkeypatch):
     run = client.models / "single"
     real = dm.val_examples

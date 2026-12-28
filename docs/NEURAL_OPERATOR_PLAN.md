@@ -208,5 +208,6 @@ rezidü akım hatasının güvenilir bir göstergesidir (kesin sınır için ‖
 
 ### 7.2 Diğer UQ katmanları (değerlendirilecek)
 - Deep ensemble (5 model) → göreli belirsizlik (Faz 3'te var).
-- Split conformal kalibrasyon → kapsam garantili aralık (arXiv 2606.09923, 2608.28515).
+- Split conformal kalibrasyon → kapsam garantili aralık (arXiv 2606.09923, 2608.28515). **Uygulandı:** tasarım bazında
+  gruplanmış, yerel ölçekli; bkz. `docs/research/confidence.md`. Eğitilmiş modelle ölçümü bekliyor.
 - Eğitim kümesine gizil uzayda uzaklık → OOD uyarısı (SimAI'nin eski yöntemine benzer).
