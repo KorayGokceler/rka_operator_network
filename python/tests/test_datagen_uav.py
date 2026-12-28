@@ -124,6 +124,31 @@ def test_queue_job_splits_every_core(tmp_path):
     assert len(cpus) == 4 and len({c for c, _ in cpus}) == 4 and {o for _, o in cpus} == {"1"}
 
 
+def test_solver_gets_every_core_after_gmsh(tmp_path):
+    """With OMP_PROC_BIND set, importing gmsh binds the Python thread to one core; the solver must not inherit that."""
+    if not hasattr(os, "sched_getaffinity") or len(os.sched_getaffinity(0)) < 2:
+        pytest.skip("needs 2 cores")
+    fake = tmp_path / "solver"
+    fake.write_text('#!/bin/bash\ntaskset -cp $$ | sed "s/.*: //" > "$4"\necho \'{"event": "done"}\'\n')
+    fake.chmod(0o755)
+    code = f"""
+import os, pathlib
+from rka_py.datagen.run_design import DesignRunner
+from rka_py.datagen.profiles import get_profile
+n = len(os.sched_getaffinity(0))
+import gmsh
+d = pathlib.Path({str(tmp_path)!r})
+r = DesignRunner(get_profile("uav1"), None, None, d, solver={str(fake)!r}, threads=n, log=lambda _: None)
+print(n, len(os.sched_getaffinity(0)))
+r._execute({{}}, "x", d, 30.0, False)
+"""
+    env = dict(os.environ, PYTHONPATH=str(REPO / "python"), OMP_PROC_BIND="close", OMP_PLACES="cores")
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    want = subprocess.run("taskset -cp $$ | sed 's/.*: //'", shell=True, capture_output=True, text=True).stdout.strip()
+    assert (tmp_path / "x.tmp.h5").read_text().strip() == want, out.stdout
+
+
 def test_queue_job_requeue_and_cancel(tmp_path):
     """Pending workers are cancelled only when the whole queue is finished; a job that ran out of time requeues itself."""
     for name in ("scancel", "scontrol"):

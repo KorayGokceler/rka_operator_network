@@ -25,6 +25,7 @@ from ..geometry import write_obj
 from ..geometry.meshcheck import check_design
 from ..geometry.families import is_remeshed, make_morph
 from ..io.results import ResultFile
+from . import CPUS
 from .profiles import C0, Profile
 from .shard import DesignRecord
 
@@ -237,6 +238,8 @@ class DesignRunner:
         events: list[dict[str, Any]] = []
         killed = threading.Event()
         t0 = time.monotonic()
+        if CPUS:                                 # gmsh's libgomp (OMP_PROC_BIND set) has bound this thread to ONE core; a child
+            os.sched_setaffinity(0, CPUS)        # inherits that and would run all its threads there
         with open(log_path, "w", encoding="utf-8") as lf, open(progress_path, "w", encoding="utf-8") as pf:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=lf, env=env, text=True, bufsize=1)
             timer = threading.Timer(max(timeout, 1.0), lambda: (killed.set(), proc.kill()))
