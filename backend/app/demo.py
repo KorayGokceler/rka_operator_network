@@ -38,9 +38,10 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 import h5py
 import numpy as np
@@ -559,6 +560,37 @@ class Predictor:
         self.plans: dict[str, DesignPlan] = {}
         self._items: OrderedDict = OrderedDict()   # (family, params) -> item arrays
         self._h: Optional[tuple] = None  # (key, trunk embedding[, query decoding])
+        self._siblings: Optional[list[Predictor]] = None    # the other members of the deep ensemble
+        self._sigma_samples: OrderedDict = OrderedDict()    # confidence: cut key -> σ of every member / anchor draw
+
+    def siblings(self) -> list["Predictor"]:
+        if self._siblings is None:
+            from rka_surrogate.confidence import run_members
+            out = [Predictor(m, self.device) for m in run_members(self.run)[1:]]
+            for p in out:
+                if p.dcfg == self.dcfg and p.n_anchors == self.n_anchors:      # same features: built once
+                    p.plans, p._items = self.plans, self._items
+            self._siblings = out
+        return self._siblings
+
+    @contextmanager
+    def sample(self, kind: str, j: int) -> Iterator[Callable[..., dict[str, Any]]]:
+        """``predict`` of sample j of the spread: 0 = the shown prediction, j > 0 = ensemble member j or anchor draw j.
+        The memoised encoding of the shown prediction survives; that of the sample is freed afterwards."""
+        if j == 0:
+            yield self.predict
+        elif kind == "members":
+            p = self.siblings()[j - 1]
+            try:
+                yield p.predict
+            finally:
+                p._h = None
+        else:
+            keep, self._h = self._h, None
+            try:
+                yield lambda *a, **kw: self.predict(*a, **kw, draw=j)
+            finally:
+                self._h = keep
 
     def plan(self, fam: Family) -> DesignPlan:
         p = self.plans.get(fam.id)
@@ -585,13 +617,16 @@ class Predictor:
         return it, False
 
     def predict(self, fam: Family, vec: np.ndarray, v: np.ndarray, freq_hz: float, exc: list[tuple[float, float, int]],
-                timings: dict[str, Any], cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+                timings: dict[str, Any], cancelled: Callable[[], bool] = lambda: False, draw: int = 0) -> dict[str, Any]:
         """exc: [(theta, phi, pol)] -- the first one gets its RWG coefficients. Returns {coef (N,), sigma (K,2)}.
+        ``draw`` > 0: another anchor draw of an abupt model (spread of the prediction, see ``sample``).
         The excitations run in chunks; ``cancelled()`` is checked between them (raises Cancelled)."""
         import torch
         from rka_surrogate.data import collate, to_device
         t0 = time.perf_counter()
         it, hit = self.item(fam, vec, v)
+        if draw:
+            it = dict(it, **abupt_item(it["rwg_feat"], self.dcfg, fam.id, draw))
         t1 = time.perf_counter()
         timings["features_ms"] = (t1 - t0) * 1e3
         timings["features_cached"] = hit
@@ -750,13 +785,13 @@ def _finish(ev: Optional[tuple], timings: dict[str, Any], t0: float, out: dict[s
     return out
 
 
-def abupt_item(rwg_feat: np.ndarray, dcfg: dict[str, Any], family_id: str) -> dict[str, np.ndarray]:
+def abupt_item(rwg_feat: np.ndarray, dcfg: dict[str, Any], family_id: str, draw: int = 0) -> dict[str, np.ndarray]:
     """AB-UPT anchors / geometry points / supernode graph of a demo item, exactly as the eval-mode dataset builds them
     (rka_surrogate.inference.abupt_item_keys -> data.abupt_eval_rngs + data.abupt_sample when available): seeded by
     (data.eval_seed, "demo:<family>", 0), so every morph of a family keeps the same anchor RWGs while the radius graph
     follows the morphed midpoints."""
     from rka_surrogate.inference import abupt_item_keys
-    return abupt_item_keys(rwg_feat, dcfg, f"demo:{family_id}", 0, 0)
+    return abupt_item_keys(rwg_feat, dcfg, f"demo:{family_id}", 0, draw)
 
 
 def with_abupt_keys(batch: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
@@ -843,6 +878,7 @@ class DemoService:
         self._pred_lock = threading.Lock()
         self._fam_of_file: dict[str, str] = {}
         self._run_cfg: dict[str, tuple[float, dict]] = {}
+        self._cals: dict[str, tuple[tuple, tuple]] = {}
 
     # -- discovery ---------------------------------------------------------------------------------
     def _shard_meta(self, path: str) -> Optional[ShardMeta]:
@@ -1077,6 +1113,190 @@ class DemoService:
         return {"family": fam.id, "model": pred.run, "device": pred.device, "device_name": name,
                 "frequency_hz": float(freq_hz), "n_rwg": int(m.n_rwg), "n_exc": len(exc), "repeats": len(runs),
                 "runs": runs, "median": med, "per_exc_ms": round(med["solve_ms"] / len(exc), 3)}
+
+    # -- confidence (rka_surrogate.confidence, docs/research/confidence.md) --------------------------
+    CAL_MAX_DESIGNS = 60
+    CAL_CURRENTS = 4            # stored currents per (design, frequency, polarisation) used for the calibration
+
+    def _calibration_files(self, run: str) -> list[Path]:
+        """<run>/confidence.json, and the copy kept here when the run folder is read-only."""
+        out = [Path(run) / "confidence.json"]
+        if self.cache_dir is not None:
+            out.append(self.cache_dir / f"confidence_{hashlib.sha1(run.encode()).hexdigest()[:16]}.json")
+        return out
+
+    def calibration(self, fam: Family, run: str) -> tuple[str, Any]:
+        """("ok", Calibration) | ("stale", None): made for other weights | ("none", None)."""
+        _surrogate_path()
+        from rka_surrogate import confidence as cf
+        from rka_surrogate.train import find_checkpoint
+        run = str(Path(run).resolve())
+        files = [p for p in self._calibration_files(run) if p.is_file()]
+        if not files:
+            return "none", None
+        members = cf.run_members(run)
+        try:
+            deps = files + [Path(find_checkpoint(m)) for m in members]
+            sig = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in deps)
+        except OSError:
+            return "none", None
+        key = f"{fam.id}:{run}"
+        hit = self._cals.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        res: tuple[str, Any] = ("none", None)
+        for p in files:
+            try:
+                cal = cf.Calibration.load(p)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                log.warning("demo: %s okunamadı: %s", p, exc)
+                continue
+            if cal.info.get("family", fam.id) != fam.id or len(cal.info["param_lo"]) != len(fam.meta.param_names):
+                continue
+            if cal.info.get("fingerprint") != cf.fingerprint(members):
+                res = ("stale", None)
+                continue
+            res = ("ok", cal)
+            break
+        self._cals[key] = (sig, res)
+        return res
+
+    def confidence_status(self, fid: str, run: str) -> dict[str, Any]:
+        fam = self.families.get(fid)
+        if fam is None:
+            raise DemoError(f"aile bulunamadı: {fid}", 404)
+        status, cal = self.calibration(fam, run)
+        n = len({e["design"] for e in self.val_examples(fid, run)["examples"]})
+        from rka_surrogate.confidence import MIN_DESIGNS
+        info = None
+        if cal is not None:
+            info = {k: cal.info.get(k) for k in ("n_designs", "spread", "cross_check", "frequencies_hz")}
+        return {"status": status, "n_val_designs": n, "min_designs": MIN_DESIGNS, "info": info}
+
+    def confidence(self, fid: str, run: str, params: dict[str, float], freq_hz: float, phi: float, pol: str,
+                   cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        """Calibrated confidence of the σ cut and of the current at φ: error bar per angle, RMS bound, score."""
+        fam, vec, v, _ = self.morph(fid, params)
+        pi = self.pol_index(fam, pol)
+        theta, phi = self.exc_angles(fam, float(phi))
+        meta = {"family": fam.id, "params": {n: float(x) for n, x in zip(fam.meta.param_names, vec)},
+                "frequency_hz": float(freq_hz), "phi_deg": phi, "pol": pol}
+        status, cal = self.calibration(fam, run)
+        if cal is None:
+            return {**meta, "status": status, "confidence": None}
+        from rka_surrogate import confidence as cf
+        from rka_surrogate.metrics import dbsm as db
+        t0 = time.perf_counter()
+        pred = self.predictor(run)
+        m, src = fam.meta, cal.info["spread"]
+        cut = [(float(a), float(b), pi) for a, b in zip(m.theta, m.phi)]
+        key = (fam.id, tuple(np.round(vec, 12)), float(freq_hz), pi)
+        coefs = []
+        with pred.lock:
+            sig = pred._sigma_samples.setdefault(key, [])     # kept per finished sample: a dropped request goes on there
+            pred._sigma_samples.move_to_end(key)
+            while len(pred._sigma_samples) > 16:
+                pred._sigma_samples.popitem(last=False)
+            for j in range(src["n"]):
+                if j and cancelled():
+                    raise Cancelled()
+                if len(sig) > j and cal.current is None:
+                    continue
+                with pred.sample(src["kind"], j) as predict:
+                    o = predict(fam, vec, v, freq_hz, [(theta, phi, pi)] + (cut if len(sig) <= j else []), {}, cancelled)
+                if len(sig) <= j:
+                    sig.append(o["sigma"][1:, pi])
+                coefs.append(o["coef"])
+        dist = cf.train_distance(vec, cal.info["train_params"], cal.info["param_lo"], cal.info["param_hi"])
+        c = cf.Curve("query", float(freq_hz), pi, m.phi, db(sig[0]), cf.spread_db(sig), dist=dist)
+        out = cal.assess(c, phi, cf.current_spread(np.stack(coefs)) if coefs else None)
+        out["phi_deg"] = finite_list(m.phi, 4)
+        out["band_db"] = [None if x is None else round(x, 3) for x in out["band_db"]]
+        return {**meta, "status": "ok", "confidence": out, "ms": round((time.perf_counter() - t0) * 1e3, 1)}
+
+    def calibrate_steps(self, fid: str, run: str) -> Iterator[tuple[int, int]]:
+        """Calibrates the confidence of a run with the predictions this page shows (same tokens, anchors and mesh
+        morph) on its validation designs. Yields (done, total) after every (design, frequency), so that the caller can
+        let other requests in between; the last step stores the calibration."""
+        fam = self.family(fid)
+        ex = self.val_examples(fid, run)["examples"]
+        seen: set[str] = set()
+        ex = [e for e in ex if not (e["design"] in seen or seen.add(e["design"]))]
+        pred = self.predictor(run)
+        from rka_surrogate import confidence as cf
+        from rka_surrogate.metrics import dbsm as db
+        if len(ex) < cf.MIN_DESIGNS:
+            raise DemoError(f"Güven kalibrasyonu için en az {cf.MIN_DESIGNS} doğrulama tasarımı gerekir (bulunan: {len(ex)}).")
+        if len(ex) > self.CAL_MAX_DESIGNS:
+            ex = [ex[i] for i in np.linspace(0, len(ex) - 1, self.CAL_MAX_DESIGNS).round().astype(int)]
+        members = cf.run_members(pred.run)
+        mark = cf.fingerprint(members)
+        src = cf.spread_source(members, pred.abupt)
+        d = pred.cfg.get("data") or {}
+        use = set(run_shard_files(pred.cfg, fam)) or {str(Path(f).resolve()) for f in fam.files}
+        tr = [des["params"] for des in fam.designs if str(Path(des["file"]).resolve()) in use and design_split(
+            str(des["id"]), str(des.get("split", "?")), float(d.get("val_fraction") or 0.0)) in (d.get("train_splits") or ["train"])]
+        path_of = {(des["id"], Path(des["file"]).name): des["file"] for des in fam.designs}
+        m = fam.meta
+        npol, na = len(m.pols), m.phi.size
+        steps = [(e, f) for e in ex for f in e["frequencies_hz"]]
+        curves: list[Any] = []
+        yield 0, len(steps)
+        for i, (e, freq) in enumerate(steps):
+            vec = np.array([e["params"][n] for n in m.param_names])
+            v = fam.morph.deform(vec)
+            with h5py.File(path_of[(e["design"], e["file"])], "r") as f:
+                g = f["designs"][e["design"]]
+                freqs = np.asarray(g.attrs["frequencies_hz"] if "frequencies_hz" in g.attrs else f.attrs["frequencies_hz"], np.float64)
+                fi = int(np.argmin(np.abs(freqs - freq)))
+                if "sigma_m2" not in g or not np.array_equal(np.asarray(f.attrs["phi_deg"], np.float64), m.phi):
+                    yield i + 1, len(steps)
+                    continue
+                lab = np.asarray(g["sigma_m2"][fi], np.float64).reshape(na, npol, 2)
+                ok = np.isfinite(lab).all(-1)
+                if "label_mask" in g:
+                    ok &= np.asarray(g["label_mask"][fi]).reshape(na, npol).astype(bool)
+                cidx = np.asarray(g["coeff_exc_index"], np.int64) if "coeff_exc_index" in g and "coeff_re" in g else np.zeros(0, np.int64)
+                truth = {}
+                for q in range(npol):
+                    for x in cf.pick_excitations(cidx, np.tile(np.arange(npol), na), q, self.CAL_CURRENTS):
+                        s = int(np.flatnonzero(cidx == x)[0])
+                        t = np.asarray(g["coeff_re"][fi, s]) + 1j * np.asarray(g["coeff_im"][fi, s])
+                        if np.all(np.isfinite(t)) and np.linalg.norm(t) > 0:
+                            truth[int(x)] = t
+            sig: list[list[np.ndarray]] = [[] for _ in range(npol)]
+            coef: dict[int, list[np.ndarray]] = {x: [] for x in truth}
+            pis = [self.pol_index(fam, p) for p in m.pols]
+            with pred.lock:
+                for j in range(src["n"]):
+                    with pred.sample(src["kind"], j) as predict:
+                        for q, pi in enumerate(pis):
+                            exc = [(float(a), float(b), pi) for a, b in zip(m.theta, m.phi)]
+                            sig[q].append(predict(fam, vec, v, freq, exc, {})["sigma"][:, pi])
+                        for x in truth:
+                            a, q = divmod(x, npol)
+                            coef[x].append(predict(fam, vec, v, freq, [(float(m.theta[a]), float(m.phi[a]), pis[q])], {})["coef"])
+            dist = cf.train_distance(vec, np.array(tr), m.lo, m.hi)
+            for q, pi in enumerate(pis):
+                cur = [cf.CurrentSample(float(m.phi[x // npol]), float(np.linalg.norm(coef[x][0] - t) / np.linalg.norm(t)),
+                                        cf.current_spread(np.stack(coef[x]))) for x, t in truth.items() if x % npol == q]
+                curves.append(cf.Curve(e["design"], float(freq), pi, m.phi, db(sig[q][0]), cf.spread_db(sig[q]),
+                                       db(lab[:, q, pi]), ok[:, q], dist, cur))
+            yield i + 1, len(steps)
+        try:
+            cal = cf.Calibration.fit(curves, dict(train_params=tr, param_lo=m.lo.tolist(), param_hi=m.hi.tolist(), spread=src,
+                                                  fingerprint=mark, family=fam.id, pipeline="demo", cross_check=cf.cross_check(curves)))
+        except ValueError as exc:
+            raise DemoError(str(exc)) from exc
+        err: Optional[OSError] = None
+        for p in self._calibration_files(pred.run):
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                cal.save(p)
+                return
+            except OSError as exc:
+                err = exc
+        raise DemoError(f"kalibrasyon yazılamadı: {err}")
 
     # the difference map needs the model on the dataset design itself, at the reference current's angle and frequency
     DIFF_MAX_DISTANCE = 1e-4

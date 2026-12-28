@@ -107,3 +107,27 @@ export function maxOf(a: ArrayLike<number>): number {
   for (let i = 0; i < a.length; i++) if (a[i] > m) m = a[i];
   return m;
 }
+
+export type ConfidenceLevel = 'high' | 'medium' | 'low' | 'outside';
+
+/** Confidence score at a tolerance; the thresholds are those of surrogate/rka_surrogate/confidence.py. */
+export function confidenceAt(c: { prob_within: [number, number][]; outside: string[] }, tolDb: number): { score: number; level: ConfidenceLevel } | null {
+  const hit = c.prob_within.find(([t]) => t === tolDb);
+  if (!hit) return null;
+  const score = hit[1];
+  return { score, level: c.outside.length ? 'outside' : score >= 0.8 ? 'high' : score >= 0.5 ? 'medium' : 'low' };
+}
+
+/** Closed outline (upper edge forward, lower edge back) of the error bars around a curve, clamped to the plotted range. */
+export function bandOutline(x: number[], y: (number | null)[], half: (number | null)[], lo: number, hi: number): { x: number[]; y: number[] } | null {
+  if (x.length !== half.length || x.length !== y.length) return null;
+  const clamp = (v: number) => Math.min(hi, Math.max(lo, v));
+  const pts = x.flatMap((xi, i) => {
+    const c = y[i];
+    const h = half[i];
+    return c == null || h == null ? [] : [{ xi, up: clamp(c + h), dn: clamp(c - h) }];
+  });
+  if (pts.length < 2) return null;
+  const back = [...pts].reverse();
+  return { x: [...pts, ...back].map((p) => p.xi), y: [...pts.map((p) => p.up), ...back.map((p) => p.dn)] };
+}

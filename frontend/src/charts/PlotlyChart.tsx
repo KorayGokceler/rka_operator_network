@@ -13,7 +13,7 @@ export function loadPlotly(): Promise<PlotlyModule> {
   return plotlyPromise;
 }
 
-export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: string; grid: string; series: string[]; ref: string }> = {
+export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: string; grid: string; series: string[]; ref: string; band: string }> = {
   // paper = --bg: charts stand on the same ground as the page. series: ink first, then a colour-blind safe order
   dark: {
     paper: '#131517',
@@ -22,6 +22,7 @@ export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: stri
     grid: 'rgba(154,161,166,0.16)',
     series: ['#e8e9ea', '#f0925a', '#4fb8a8', '#a9a0e8'],
     ref: '#4fb8a8',
+    band: 'rgba(232,233,234,0.16)',
   },
   light: {
     paper: '#f3f4f4',
@@ -30,6 +31,7 @@ export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: stri
     grid: 'rgba(90,98,104,0.16)',
     series: ['#16191c', '#bf4f12', '#0b6b60', '#6a5bc0'],
     ref: '#0b6b60',
+    band: 'rgba(22,25,28,0.13)',
   },
 };
 

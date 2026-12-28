@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { setTransport } from '../api/client';
@@ -13,7 +13,9 @@ vi.mock('./demo/DemoScene', () => ({
     </div>
   ),
 }));
-vi.mock('./demo/RcsCutChart', () => ({ RcsCutChart: () => <div data-testid="rcs-chart-mock" /> }));
+vi.mock('./demo/RcsCutChart', () => ({
+  RcsCutChart: (p: { band?: { db: number[]; label: string } | null }) => <div data-testid="rcs-chart-mock" data-band={p.band ? `${p.band.label}: ${p.band.db.join(',')}` : ''} />,
+}));
 
 const PARAMS = [
   { name: 'sweep_deg', lo: -8, hi: 8, default: 0, unit: 'deg', description: '' },
@@ -76,7 +78,38 @@ const VAL = [
 ];
 let valUrls: string[] = [];
 
-function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (body: Record<string, unknown>) => Record<string, unknown> } = {}) {
+/** Calibration state of the fake server; `calibrate` sets a job that finishes on the second status request. */
+interface FakeConfidence {
+  status: 'ok' | 'none' | 'stale';
+  nVal: number;
+  outside?: string[];
+  fails?: string;
+  job?: { status: string; done: number; total: number; error: string | null } | null;
+}
+
+function fakeConfidence(s: FakeConfidence, url: string, body: Record<string, unknown>): Response {
+  if (url === '/api/demo/confidence/calibrate') {
+    s.job = { status: 'running', done: 0, total: 20, error: null };
+    return new Response(JSON.stringify(s.job), { status: 202 });
+  }
+  if (url === '/api/demo/confidence') {
+    const confidence = {
+      score: 0.84, tol_db: 3, level: 'high', outside: s.outside ?? [], prob_within: [[1, 0.12], [2, 0.6], [3, 0.84], [5, 0.95]], band_level: 0.9,
+      phi_deg: [0, 90, 180], band_db: [1, 2, 3], rms_bound_db: 3.42, current: { phi_deg: body.phi_deg, rel_err_bound: 0.38 }, n_designs: 20,
+    };
+    return new Response(JSON.stringify({ family: 'fam1', params: body.params, frequency_hz: body.frequency_hz, phi_deg: body.phi_deg, pol: body.pol, status: s.status, confidence: s.status === 'ok' ? confidence : null }));
+  }
+  const job = s.job ?? null;
+  const info = s.status === 'ok' ? { n_designs: 20, spread: { kind: 'members', n: 3 }, cross_check: { level: 0.9, coverage_point: 0.914 } } : null;
+  const res = new Response(JSON.stringify({ status: s.status, n_val_designs: s.nVal, min_designs: 5, info, job }));
+  if (job?.status === 'running') {
+    s.job = s.fails ? { ...job, status: 'failed', error: s.fails } : { ...job, status: 'done', done: 20 };
+    if (!s.fails) s.status = 'ok';
+  }
+  return res;
+}
+
+function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; conf?: FakeConfidence; diff?: (body: Record<string, unknown>) => Record<string, unknown> } = {}) {
   valUrls = [];
   const bodies: { url: string; body: Record<string, unknown> }[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -98,6 +131,7 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (bod
           n_rwg: 66474, n_exc: 362, repeats: 3, runs: [m, m, m], median: m, per_exc_ms: 2.624 }),
       );
     }
+    if (opts.conf && url.includes('/confidence')) return fakeConfidence(opts.conf, url, body);
     if (url === '/api/demo/predict') {
       if (opts.predictFails) return new Response(JSON.stringify({ detail: 'model patladı' }), { status: 422 });
       const current = { max: 2, min: 0, unit: 'A/m', theta_deg: 90, phi_deg: body.phi_deg, pol: body.pol };
@@ -110,7 +144,7 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (bod
         };
         return new Response(payload({ ...meta, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model, reference, diff: opts.diff(body) }, true, true));
       }
-      return new Response(payload({ ...meta, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model }, true));
+      return new Response(payload({ ...meta, frequency_hz: body.frequency_hz, phi_deg: body.phi_deg, pol: body.pol, current, rcs, model }, true));
     }
     return new Response('{}', { status: 404 });
   });
@@ -226,6 +260,77 @@ describe('DemoPage', () => {
     fireEvent.click(screen.getByTestId('demo-diff-close'));
     expect(screen.queryByTestId('demo-diff')).toBeNull();
     expect(screen.getByTestId('rcs-chart-mock')).toBeInTheDocument();
+  });
+
+  const MODEL: DemoFamily['models'] = [{ path: '/m/run', name: 'run', match: 'exact', loaded: false }];
+
+  it('shows the calibrated confidence: score, level, error band and bounds', async () => {
+    const bodies = renderPage(family(MODEL), { conf: { status: 'ok', nVal: 20 } });
+    const badge = await screen.findByTestId('demo-conf-badge');
+    expect(badge).toHaveTextContent('%84 · yüksek');
+    expect(badge.dataset.level).toBe('high');
+    expect(screen.getByTestId('demo-conf-meaning')).toHaveTextContent('RMS hatası %84 olasılıkla 3 dB’nin altında');
+    expect(screen.getByTestId('demo-conf-bounds')).toHaveTextContent('Kesitin RMS hatası ≤ 3.4 dB');
+    expect(screen.getByTestId('demo-conf-bounds')).toHaveTextContent('Yüzey akımı hatası (φ = 30°) ≤ %38');
+    expect(screen.getByTestId('demo-conf-info')).toHaveTextContent('görülmemiş tasarımlarda açıların %91');
+    expect(screen.getByTestId('rcs-chart-mock').dataset.band).toBe('%90 hata bandı: 1,2,3');
+    expect(screen.getByTestId('demo-sigma-band')).toHaveTextContent('± 1.3 dB'); // interpolated at φ = 30°
+    const b = bodies.find((x) => x.url === '/api/demo/confidence')!.body;
+    expect(b).toMatchObject({ family: 'fam1', model: '/m/run', frequency_hz: 2e9, phi_deg: 30, pol: 'theta' });
+    // a stricter tolerance: same prediction, lower score, no new request
+    const n = bodies.length;
+    fireEvent.click(screen.getByText('1 dB'));
+    expect(badge).toHaveTextContent('%12 · düşük');
+    expect(bodies.length).toBe(n);
+    fireEvent.click(screen.getByTestId('demo-conf-band'));
+    expect(screen.getByTestId('rcs-chart-mock').dataset.band).toBe('');
+    expect(screen.queryByTestId('demo-sigma-band')).toBeNull();
+  });
+
+  it('never shows the confidence of another shape while the new one is computed', async () => {
+    renderPage(family(MODEL), { conf: { status: 'ok', nVal: 20 } });
+    await screen.findByTestId('demo-conf-badge');
+    fireEvent.click(screen.getByText('φ (yatay)'));
+    expect(screen.queryByTestId('demo-conf-badge')).toBeInTheDocument(); // still the old, matching cut
+    const seen: string[] = [];
+    await waitFor(() => {
+      seen.push(screen.queryByTestId('demo-conf-badge') ? 'x' : '');
+      expect(seen).toContain('');
+    }, { interval: 1 });
+    expect(await screen.findByTestId('demo-conf-badge')).toBeInTheDocument();
+  });
+
+  it('warns outside the calibrated range', async () => {
+    renderPage(family(MODEL), { conf: { status: 'ok', nVal: 20, outside: ['shape'] } });
+    const badge = await screen.findByTestId('demo-conf-badge');
+    expect(badge).toHaveTextContent('kapsam dışı');
+    expect(badge.dataset.level).toBe('outside');
+    expect(screen.getByTestId('demo-conf-outside-shape')).toHaveTextContent('çözücüyle doğrulayın');
+  });
+
+  it('calibrates from the page and then shows the confidence', async () => {
+    const bodies = renderPage(family(MODEL), { conf: { status: 'none', nVal: 20 } });
+    expect(await screen.findByTestId('demo-conf-missing')).toHaveTextContent('henüz ölçülmedi');
+    expect(screen.queryByTestId('demo-conf-badge')).toBeNull();
+    expect(bodies.some((b) => b.url === '/api/demo/confidence')).toBe(false);
+    fireEvent.click(screen.getByTestId('demo-conf-calibrate'));
+    expect(await screen.findByTestId('demo-conf-progress')).toHaveTextContent('kalibrasyon 0 / 20');
+    expect(bodies.find((b) => b.url === '/api/demo/confidence/calibrate')!.body).toEqual({ family: 'fam1', model: '/m/run' });
+    expect(await screen.findByTestId('demo-conf-badge', {}, { timeout: 3000 })).toHaveTextContent('%84');
+    expect(screen.getByTestId('demo-conf-calibrate')).toHaveTextContent('Yeniden kalibre et');
+  });
+
+  it('explains a stale calibration, too few designs and a failed calibration', async () => {
+    renderPage(family(MODEL), { conf: { status: 'stale', nVal: 3 } });
+    const m = await screen.findByTestId('demo-conf-missing');
+    expect(m).toHaveTextContent('ağırlıkları kalibrasyondan sonra değişti');
+    expect(m).toHaveTextContent('En az 5 doğrulama tasarımı gerekir (bulunan: 3)');
+    expect(screen.getByTestId('demo-conf-calibrate')).toBeDisabled();
+    cleanup();
+    renderPage(family(MODEL), { conf: { status: 'none', nVal: 9, fails: 'Kalibrasyon yapılamadı: x' } });
+    fireEvent.click(await screen.findByTestId('demo-conf-calibrate'));
+    expect(await screen.findByTestId('demo-conf-failed', {}, { timeout: 3000 })).toHaveTextContent('Kalibrasyon yapılamadı: x');
+    expect(screen.getByTestId('demo-conf-calibrate')).not.toBeDisabled();
   });
 
   it('explains when no family is available', async () => {

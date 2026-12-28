@@ -1393,6 +1393,30 @@ input[type='radio'] {
 .plot-pane .readout {
   padding: 0 0 0 10px;
 }
+/* confidence of a prediction: the level is a word, the colour only repeats it */
+.conf {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.conf i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--err);
+}
+.conf.high i {
+  background: var(--ok);
+}
+.conf.medium i {
+  background: var(--warn);
+}
+.conf.outside i {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--warn);
+}
 .sw-line {
   display: inline-block;
   width: 14px;

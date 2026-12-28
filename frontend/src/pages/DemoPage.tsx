@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { bt, getLocale, useT } from '../i18n';
 import { BRAND } from '../lib/brand';
 import { ApiError } from '../api/client';
 import type { Polarization } from '../api/types';
 import {
   benchmarkDemo,
+  paramsKey,
   useDemoBaseMesh,
+  useDemoConfidence,
+  useDemoConfidenceStatus,
   useDemoFamilies,
   useDemoMorph,
   useDemoPredict,
@@ -32,6 +36,7 @@ import { usePrefs, useUi } from '../store/ui';
 import { SCENE } from '../three/palette';
 import { chartSize, composeSnapshot, downloadBlob, fileStem, type SnapshotPanel } from '../lib/snapshot';
 import { RcsCutChart } from './demo/RcsCutChart';
+import { ConfidenceBadge, ConfidenceSection } from './demo/ConfidenceSection';
 
 const MORPH_DEBOUNCE_MS = 15;
 const PREDICT_DEBOUNCE_MS = 120;
@@ -186,6 +191,22 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
     warmed && !!model,
   );
 
+  // calibrated confidence: asked after the σ cut (it needs further model runs), shown only for the cut it belongs to
+  const qc = useQueryClient();
+  const [tolDb, setTolDb] = useState(3);
+  const [showBand, setShowBand] = useState(true);
+  const confStatus = useDemoConfidenceStatus(fam.id, model, warmed);
+  const confJob = confStatus.data?.job?.status;
+  const confWas = useRef(confJob);
+  useEffect(() => {
+    if (confWas.current === 'running' && confJob === 'done') void qc.invalidateQueries({ queryKey: ['demo', 'confidence'] });
+    confWas.current = confJob;
+  }, [confJob, qc]);
+  const confQuery = useDemoConfidence(
+    model ? { family: fam.id, model, params: rcsParams, frequency_hz: freq, phi_deg: predPhi, pol } : null,
+    confStatus.data?.status === 'ok' && rcs.isSuccess && !rcs.isPlaceholderData,
+  );
+
   const mesh = base.data ?? null;
   const nt = mesh ? mesh.triangles.length / 3 : 0;
   const bounds = useMemo(() => (mesh ? computeBounds(mesh.vertices) : null), [mesh]);
@@ -306,6 +327,13 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   };
 
   const cut = rcsData?.meta.rcs ?? null;
+  const cd = confQuery.data;
+  const cm = rcsData?.meta;
+  const conf =
+    cut && cd && cm && confStatus.data?.status === 'ok' && cd.model === model && cd.family === fam.id && cd.frequency_hz === cm.frequency_hz && cd.pol === cm.pol && paramsKey(cd.params) === paramsKey(cm.params)
+      ? cd.confidence
+      : null;
+  const bandAt = conf ? interpAt(conf.phi_deg, conf.band_db, phi) : null;
   const pin = pinned && pinned.freq === freq && pinned.pol === pol && pinned.model === model ? pinned.rcs : null;
   const sigma = cut ? interpAt(cut.phi_deg, cut.co_dbsm, phi) : null;
   const pinSigma = pin ? interpAt(pin.phi_deg, pin.co_dbsm, phi) : null;
@@ -326,6 +354,11 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
       setBench({ busy: false, res: null, err: errorText(e) });
     }
   };
+
+  const band = useMemo(
+    () => (conf && showBand ? { db: conf.band_db, label: T.confBandLegend(Math.round(100 * conf.band_level)) } : null),
+    [conf, showBand, T],
+  );
 
   const drawer = (
     <>
@@ -478,6 +511,23 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
           </div>
         </div>
       </Section>
+
+      {model && (
+        <ConfidenceSection
+          family={fam.id}
+          model={model}
+          status={confStatus.data ?? null}
+          statusError={errorText(confStatus.error)}
+          confidence={conf}
+          busy={confQuery.isFetching}
+          error={errorText(confQuery.error)}
+          phiDeg={phi}
+          tolDb={tolDb}
+          onTol={setTolDb}
+          band={showBand}
+          onBand={setShowBand}
+        />
+      )}
 
       {model && (
         <Section id="time" title={T.time} value={curData ? `${ms(curData.clientMs)} ms` : undefined}>
@@ -641,6 +691,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         sigma != null && (
           <span data-testid="demo-sigma">
             φ {phi.toFixed(0)}°: <b>{sigma.toFixed(1).replace('-', '−')} dBsm</b>
+            {showBand && bandAt != null && <span data-testid="demo-sigma-band"> ± {bandAt.toFixed(1)} dB</span>}
             {pinSigma != null && ` · ${T.pinDelta(signed(sigma - pinSigma))}`}
           </span>
         )
@@ -675,6 +726,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
             truth={ref?.rcs ?? null}
             pinned={pin}
             truthLabel={ref ? T.rcsTruth(ref.design) : undefined}
+            band={band}
             phiDeg={phi}
             view={view}
             height={view === 'polar' ? 300 : 230}
@@ -748,6 +800,11 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
                       >
                         {T.latency(ms(curData.clientMs))}
                       </span>
+                    )}
+                    {i === 0 && conf && (
+                      <div>
+                        {T.confidence}: <ConfidenceBadge c={conf} tolDb={tolDb} testId="demo-conf-badge" />
+                      </div>
                     )}
                     {i === 0 && !model && <span data-testid="demo-no-model">{fam.models.length ? T.modelOff : T.noModel}</span>}
                     {i === 0 && curErr && model && (

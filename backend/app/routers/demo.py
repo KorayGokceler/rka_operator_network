@@ -8,6 +8,9 @@ POST /api/demo/predict                  {family, model, params, frequency_hz, ph
 POST /api/demo/warmup                   {family, model} loads the base mesh and the model (first predict is fast)
 GET  /api/demo/families/{id}/val?model= validation designs of the model's training data (data.val_fraction hash
                                         carve-out of its shards + stored "val" designs) with params and frequencies
+GET  /api/demo/families/{id}/confidence?model=   state of the confidence calibration of a model
+POST /api/demo/confidence               calibrated confidence of a prediction: error bars, RMS bound, score
+POST /api/demo/confidence/calibrate     {family, model} starts the calibration in the background
 
 Predictions run one at a time; a request whose client has gone away while it waited (the UI aborts stale requests
 when a slider moves on) is dropped before it starts computing.
@@ -15,12 +18,13 @@ when a slider moves on) is dropped before it starts computing.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import demo as dm
@@ -30,6 +34,7 @@ from ..geometry_service import mesh_bin_bytes
 from ..state import AppState, get_state
 from .datasets import _catalog, _models
 
+log = logging.getLogger("rka.demo")
 router = APIRouter(prefix="/api/demo", tags=["demo"])
 
 BIN_HEADERS = {"Cache-Control": "no-store", "Content-Encoding": "identity"}   # floats barely compress: skip gzip
@@ -54,6 +59,18 @@ class BenchmarkRequest(MorphRequest):
     model: Optional[str] = None
     frequency_hz: float = Field(gt=0, le=1e12)
     repeats: int = Field(3, ge=1, le=10)
+
+
+class ConfidenceRequest(MorphRequest):
+    model: str
+    frequency_hz: float = Field(gt=0, le=1e12)
+    phi_deg: float = Field(ge=-360, le=720)
+    pol: Literal["theta", "phi"] = "theta"
+
+
+class CalibrateRequest(BaseModel):
+    family: str
+    model: str
 
 
 class WarmupRequest(BaseModel):
@@ -163,14 +180,10 @@ async def morph(body: MorphRequest, request: Request) -> Response:
     return Response(data, media_type="application/octet-stream", headers=BIN_HEADERS)
 
 
-@router.post("/predict")
-async def predict(body: PredictRequest, request: Request) -> Response:
-    """A σ-cut request (want_rcs) yields to waiting current-only requests between its excitation chunks: it answers
-    204 and the page asks again, so moving the incidence angle stays responsive while a cut is being computed."""
-    st = get_state(request)
-    run = _model_path(st, body.model)
+async def _yielding(request: Request, fast: bool, work: Callable[[Callable[[], bool]], Any]) -> Any:
+    """``work(cancelled)`` under the prediction lock; None when it was dropped (HTTP 204, the page asks again). Work
+    that is not ``fast`` yields to waiting fast requests, so moving the incidence angle stays responsive."""
     state = request.app.state
-    fast = not body.want_rcs
     if fast:
         state.demo_fast_waiting = getattr(state, "demo_fast_waiting", 0) + 1
     counted = fast
@@ -180,7 +193,7 @@ async def predict(body: PredictRequest, request: Request) -> Response:
                 state.demo_fast_waiting -= 1
                 counted = False
             if await request.is_disconnected():          # superseded by a newer slider position while it waited
-                return Response(status_code=204)
+                return None
             gone = threading.Event()
 
             async def watch() -> None:
@@ -193,17 +206,11 @@ async def predict(body: PredictRequest, request: Request) -> Response:
             def cancelled() -> bool:
                 return gone.is_set() or (not fast and getattr(state, "demo_fast_waiting", 0) > 0)
 
-            def work() -> bytes:
-                svc = _families_or_refresh(st, body.family)
-                return svc.predict(body.family, run, body.params, body.frequency_hz, body.phi_deg, body.pol,
-                                   want_rcs=body.want_rcs, want_vertices=body.want_vertices, reference=body.reference,
-                                   cancelled=cancelled)
-
             watcher = asyncio.create_task(watch())
             try:
-                data = await asyncio.to_thread(work)
+                return await asyncio.to_thread(work, cancelled)
             except dm.Cancelled:
-                return Response(status_code=204)
+                return None
             except dm.DemoError as exc:
                 raise _err(exc) from exc
             except (OSError, KeyError) as exc:
@@ -214,7 +221,89 @@ async def predict(body: PredictRequest, request: Request) -> Response:
     finally:
         if counted:
             state.demo_fast_waiting -= 1
+
+
+@router.post("/predict")
+async def predict(body: PredictRequest, request: Request) -> Response:
+    """A σ-cut request (want_rcs) yields to waiting current-only requests between its excitation chunks: it answers
+    204 and the page asks again, so moving the incidence angle stays responsive while a cut is being computed."""
+    st = get_state(request)
+    run = _model_path(st, body.model)
+
+    def work(cancelled: Callable[[], bool]) -> bytes:
+        svc = _families_or_refresh(st, body.family)
+        return svc.predict(body.family, run, body.params, body.frequency_hz, body.phi_deg, body.pol,
+                           want_rcs=body.want_rcs, want_vertices=body.want_vertices, reference=body.reference,
+                           cancelled=cancelled)
+
+    data = await _yielding(request, not body.want_rcs, work)
+    if data is None:
+        return Response(status_code=204)
     return Response(data, media_type="application/octet-stream", headers=BIN_HEADERS)
+
+
+@router.post("/confidence")
+async def confidence(body: ConfidenceRequest, request: Request) -> Response:
+    """Yields to current requests like a σ cut (204: ask again)."""
+    st = get_state(request)
+    run = _model_path(st, body.model)
+
+    def work(cancelled: Callable[[], bool]) -> dict[str, Any]:
+        svc = _families_or_refresh(st, body.family)
+        return svc.confidence(body.family, run, body.params, body.frequency_hz, body.phi_deg, body.pol, cancelled)
+
+    out = await _yielding(request, False, work)
+    return Response(status_code=204) if out is None else JSONResponse(out)
+
+
+def _jobs(request: Request) -> dict[tuple[str, str], dict[str, Any]]:
+    """Calibration runs of this process: (family, run) -> {status, done, total, error}."""
+    if not hasattr(request.app.state, "demo_calibrations"):
+        request.app.state.demo_calibrations = {}
+    return request.app.state.demo_calibrations
+
+
+@router.get("/families/{fid}/confidence")
+async def confidence_status(fid: str, model: str, request: Request) -> dict[str, Any]:
+    st = get_state(request)
+    run = _model_path(st, model)
+    try:
+        out = await asyncio.to_thread(lambda: _families_or_refresh(st, fid).confidence_status(fid, run))
+    except dm.DemoError as exc:
+        raise _err(exc) from exc
+    job = _jobs(request).get((fid, run))
+    return {**out, "job": {k: v for k, v in job.items() if k != "task"} if job else None}
+
+
+@router.post("/confidence/calibrate", status_code=202)
+async def calibrate(body: CalibrateRequest, request: Request) -> dict[str, Any]:
+    """The prediction lock is taken per (design, frequency): the page stays usable while the calibration runs."""
+    st = get_state(request)
+    run = _model_path(st, body.model)
+    jobs, key = _jobs(request), (body.family, run)
+    job = jobs.get(key)
+    if job is None or job["status"] != "running":
+        job = jobs[key] = {"status": "running", "done": 0, "total": 0, "error": None}
+        lock = _lock(request)
+
+        async def go() -> None:
+            try:
+                steps = await asyncio.to_thread(lambda: _families_or_refresh(st, body.family).calibrate_steps(body.family, run))
+                while True:
+                    async with lock:
+                        p = await asyncio.to_thread(next, steps, None)
+                    if p is None:
+                        break
+                    job["done"], job["total"] = p
+                job["status"] = "done"
+            except dm.DemoError as exc:
+                job.update(status="failed", error=str(exc))
+            except Exception as exc:  # noqa: BLE001 - shown on the page
+                log.exception("demo: güven kalibrasyonu")
+                job.update(status="failed", error=f"Kalibrasyon yapılamadı: {exc}")
+
+        job["task"] = asyncio.create_task(go())
+    return {k: v for k, v in job.items() if k != "task"}
 
 
 @router.post("/benchmark")

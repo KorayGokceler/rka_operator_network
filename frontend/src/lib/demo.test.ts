@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bandOutline,
   clampParams,
+  confidenceAt,
   defaults,
   directionTo,
   fillSoupPositions,
@@ -117,5 +119,22 @@ describe('validation example frequency', () => {
   it('adds an off-grid frequency to the options', () => {
     expect(frequencyOptions([2e9, 3e9], 2e9)).toEqual([2e9, 3e9]);
     expect(frequencyOptions([2e9, 3e9], 2.5e9)).toEqual([2e9, 2.5e9, 3e9]);
+  });
+});
+
+describe('confidence', () => {
+  const c = { prob_within: [[1, 0.1], [2, 0.5], [3, 0.8], [5, 0.95]] as [number, number][], outside: [] as string[] };
+  it('reads the score at a tolerance and names its level', () => {
+    expect(confidenceAt(c, 1)).toEqual({ score: 0.1, level: 'low' });
+    expect(confidenceAt(c, 2)).toEqual({ score: 0.5, level: 'medium' });
+    expect(confidenceAt(c, 3)).toEqual({ score: 0.8, level: 'high' });
+    expect(confidenceAt(c, 4)).toBeNull();
+    expect(confidenceAt({ ...c, outside: ['shape'] }, 5)).toEqual({ score: 0.95, level: 'outside' });
+  });
+  it('outlines the error bars, clamped to the plotted range and without gaps', () => {
+    expect(bandOutline([0, 1, 2], [0, 10, 20], [1, 2, 3], -40, 22)).toEqual({ x: [0, 1, 2, 2, 1, 0], y: [1, 12, 22, 17, 8, -1] });
+    expect(bandOutline([0, 1, 2], [0, null, 20], [1, 2, 1], -40, 40)).toEqual({ x: [0, 2, 2, 0], y: [1, 21, 19, -1] });
+    expect(bandOutline([0, 1], [0, 1], [1], -40, 40)).toBeNull();
+    expect(bandOutline([0, 1], [0, 1], [null, null], -40, 40)).toBeNull();
   });
 });

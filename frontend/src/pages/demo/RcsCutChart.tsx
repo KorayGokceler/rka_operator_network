@@ -5,7 +5,7 @@ import { SCENE } from '../../three/palette';
 import { useUi } from '../../store/ui';
 import { useT } from '../../i18n';
 import type { DemoRcsCut } from '../../api/demo';
-import { interpAt } from '../../lib/demo';
+import { bandOutline, interpAt } from '../../lib/demo';
 
 /** Monostatic σ(φ) cut of the model (co / cross polarisation), the nearest dataset design, and a marker at φ. */
 export function RcsCutChart(props: {
@@ -14,6 +14,8 @@ export function RcsCutChart(props: {
   /** cut of the design the user keeps as reference */
   pinned?: DemoRcsCut | null;
   truthLabel?: string;
+  /** calibrated error bars of the model curve: half width in dB per angle of `model` */
+  band?: { db: (number | null)[]; label: string } | null;
   phiDeg: number;
   view: 'polar' | 'cartesian';
   height?: number;
@@ -22,7 +24,7 @@ export function RcsCutChart(props: {
 }) {
   const T = useT().demo;
   const theme = useUi((s) => s.theme);
-  const { model, truth, pinned, phiDeg, view } = props;
+  const { model, truth, pinned, band, phiDeg, view } = props;
   const plot = useMemo(() => {
     const c = PLOT_COLORS[theme];
     const series: { name: string; x: number[]; y: (number | null)[]; color: string; dash?: string; width: number; hidden?: boolean }[] = [];
@@ -39,6 +41,15 @@ export function RcsCutChart(props: {
     const markerY = markerSrc ? interpAt(markerSrc.phi_deg, markerSrc.co_dbsm, phiDeg) : null;
     const maxPhi = Math.max(0, ...(markerSrc?.phi_deg ?? [0]));
     const data: Data[] = [];
+    const area = model && band ? bandOutline(model.phi_deg, model.co_dbsm, band.db, lo, hi) : null;
+    if (area && band) {
+      const fill = { mode: 'lines', name: band.label, fill: 'toself', fillcolor: c.band, line: { width: 0, color: c.band }, hoverinfo: 'skip' };
+      data.push(
+        view === 'polar'
+          ? ({ type: 'scatterpolar', theta: area.x, r: area.y, ...fill } as unknown as Data)
+          : ({ type: 'scatter', x: area.x, y: area.y, ...fill } as unknown as Data),
+      );
+    }
     for (const s of series) {
       const line = { color: s.color, width: s.width, dash: s.dash };
       data.push(
@@ -88,6 +99,6 @@ export function RcsCutChart(props: {
       } as Partial<Layout>;
     }
     return { data, layout };
-  }, [model, truth, pinned, props.truthLabel, phiDeg, view, theme, T]);
+  }, [model, truth, pinned, band, props.truthLabel, phiDeg, view, theme, T]);
   return <PlotlyChart data={plot.data} layout={plot.layout} height={props.height ?? 360} testId="demo-rcs-chart" onClick={props.onPick ? (h) => props.onPick!(h.x) : undefined} />;
 }

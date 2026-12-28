@@ -68,6 +68,7 @@ describe('backend texts', () => {
     ['Ayarlar geçersiz — train.lr: sayı olmalı; data.x: bilinmeyen ayar', 'Invalid settings — train.lr: must be a number; data.x: unknown setting'],
     ["doğrulama (ve last.ckpt) her 200 adımda ≈ 3 dk'da bir", 'validation (and last.ckpt) every 200 steps ≈ every 3 min'],
     ['CPU (4 iş parçacığı)', 'CPU (4 threads)'],
+    ['Güven kalibrasyonu için en az 5 doğrulama tasarımı gerekir (bulunan: 3).', 'The confidence calibration needs at least 5 validation designs (found: 3).'],
     ['out of cheese', 'out of cheese'],
   ])('%s', (tr, en) => expect(translateBackend(tr)).toBe(en));
 

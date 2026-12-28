@@ -210,6 +210,60 @@ export interface DemoPredictRequest {
   reference: boolean;
 }
 
+/** Calibrated confidence of a σ cut (surrogate/rka_surrogate/confidence.py; docs/research/confidence.md). */
+export interface DemoConfidence {
+  /** probability that the RMS error of the cut stays below tol_db */
+  score: number;
+  tol_db: number;
+  level: 'high' | 'medium' | 'low' | 'outside';
+  /** why the calibration does not apply: farther from the training designs / at another frequency */
+  outside: ('shape' | 'frequency')[];
+  /** [tolerance in dB, probability] */
+  prob_within: [number, number][];
+  /** coverage of the error bars and bounds, e.g. 0.9 */
+  band_level: number;
+  phi_deg: number[];
+  /** half width of the error bar per angle */
+  band_db: (number | null)[];
+  rms_bound_db: number | null;
+  current: { phi_deg: number; rel_err_bound: number | null } | null;
+  n_designs: number;
+}
+
+export interface DemoConfidenceResult {
+  family: string;
+  /** model of the request (added by the client) */
+  model: string;
+  params: Record<string, number>;
+  frequency_hz: number;
+  phi_deg: number;
+  pol: string;
+  /** stale: the calibration belongs to other model weights */
+  status: 'ok' | 'none' | 'stale';
+  confidence: DemoConfidence | null;
+}
+
+export interface DemoConfidenceStatus {
+  status: 'ok' | 'none' | 'stale';
+  n_val_designs: number;
+  min_designs: number;
+  info: {
+    n_designs: number;
+    spread: { kind: 'members' | 'anchor_draws' | 'none'; n: number };
+    cross_check: { level: number; coverage_point: number | null } | null;
+  } | null;
+  job: { status: 'running' | 'done' | 'failed'; done: number; total: number; error: string | null } | null;
+}
+
+export interface DemoConfidenceRequest {
+  family: string;
+  model: string;
+  params: Record<string, number>;
+  frequency_hz: number;
+  phi_deg: number;
+  pol: Polarization;
+}
+
 /* ----------------------------------------------------------------- decoding */
 
 let F16: Float32Array | null = null;
@@ -289,7 +343,7 @@ export const benchmarkDemo = (body: { family: string; model: string; params: Rec
     body: JSON.stringify(body),
   });
 
-async function postBinary(path: string, body: unknown, signal?: AbortSignal): Promise<DemoPayload> {
+async function postRetry<R>(path: string, body: unknown, read: (buf: ArrayBuffer, ms: number) => R, signal?: AbortSignal): Promise<R> {
   // the server answers 204 when it dropped the request: superseded by a newer one (then the signal is aborted
   // here as well) or, for a σ cut, paused for a waiting current request -> ask again
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -300,11 +354,26 @@ async function postBinary(path: string, body: unknown, signal?: AbortSignal): Pr
       body: JSON.stringify(body),
       signal,
     });
-    if (buf) return parseDemoPayload(buf, performance.now() - t0);
+    if (buf) return read(buf, performance.now() - t0);
     if (signal?.aborted) break;
   }
   throw new ApiError(499, getT().errors.superseded);
 }
+
+const postBinary = (path: string, body: unknown, signal?: AbortSignal) => postRetry(path, body, parseDemoPayload, signal);
+
+export const postDemoConfidence = (req: DemoConfidenceRequest, signal?: AbortSignal) =>
+  postRetry('/demo/confidence', req, (buf) => ({ ...JSON.parse(new TextDecoder().decode(buf)), model: req.model }) as DemoConfidenceResult, signal);
+
+export const getDemoConfidenceStatus = (familyId: string, model: string) =>
+  requestJson<DemoConfidenceStatus>(`/demo/families/${encodeURIComponent(familyId)}/confidence`, undefined, { model });
+
+export const calibrateDemo = (family: string, model: string) =>
+  requestJson<DemoConfidenceStatus['job']>('/demo/confidence/calibrate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ family, model }),
+  });
 
 export const postDemoMorph = (family: string, params: Record<string, number>, signal?: AbortSignal) =>
   postBinary('/demo/morph', { family, params }, signal);
@@ -372,6 +441,27 @@ export const useDemoPredict = (req: DemoPredictRequest | null, enabled = true) =
   useQuery({
     queryKey: ['demo', 'predict', req ? { ...req, params: paramsKey(req.params) } : null],
     queryFn: ({ signal }) => postDemoPredict(req!, signal),
+    enabled: !!req && enabled,
+    placeholderData: keepPreviousData,
+    ...SHORT,
+  });
+
+/** Calibration state of a model; polled while a calibration runs. */
+export const useDemoConfidenceStatus = (familyId: string, model: string | null, enabled = true) =>
+  useQuery({
+    queryKey: ['demo', 'confidence-status', familyId, model],
+    queryFn: () => getDemoConfidenceStatus(familyId, model!),
+    enabled: !!model && enabled,
+    refetchInterval: (q) => (q.state.data?.job?.status === 'running' ? 1000 : false),
+    staleTime: 60_000,
+    retry: 0,
+    meta: { silent: true },
+  });
+
+export const useDemoConfidence = (req: DemoConfidenceRequest | null, enabled = true) =>
+  useQuery({
+    queryKey: ['demo', 'confidence', req ? { ...req, params: paramsKey(req.params) } : null],
+    queryFn: ({ signal }) => postDemoConfidence(req!, signal),
     enabled: !!req && enabled,
     placeholderData: keepPreviousData,
     ...SHORT,
