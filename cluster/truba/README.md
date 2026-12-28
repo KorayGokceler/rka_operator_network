@@ -70,8 +70,8 @@ PROFILE=uav2 bash cluster/truba/submit_datagen.sh run
 Jobs ask for 4 h (`TIME=0-03:00:00` for less): short jobs start sooner. A job that runs out of time puts itself back into the queue;
 finished designs stay, full sweeps are kept 50 angles at a time (`PHIS_PER_RUN`), a cut run of a 20-angle design is solved again.
 
-4 processes of 14 cores per 56-core job, 24 GB each (`PROC_THREADS`, `PROC_MEM_GB`; not yet measured at this size: check
-the peak memory of the pilot). All solved currents together take about 200 GB. How the meshes and the manifest were made:
+4 processes of 14 cores per 56-core job, 30 GB each (`PROC_THREADS`, `PROC_MEM_GB`; measured: 15.7 GB at N = 841k with
+block size 8, so about 28 GB for the largest design, N = 1.49M). All solved currents together take about 200 GB. How the meshes and the manifest were made:
 
 ```bash
 python -m rka_py.datagen meshes --profile uav2 --n-test-full 8 --angles 20 --eval-first --max-unknowns 1500000 \
