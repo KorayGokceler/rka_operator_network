@@ -189,7 +189,7 @@ submit_queue() {   # worker jobs of the design queue on every partition; any mix
     size=$(( (left + procs - 1) / procs )); [ "$size" -le $(( m * ${JOB_ROUNDS:-3} )) ] || size=$(( m * ${JOB_ROUNDS:-3} ))
     while :; do
       if JID=$($SBATCH_CMD --parsable $(sbatch_common "$p") -c "$c" --mem="$mem" -t "$TIME" --array="0-$(( size - 1 ))%$m" \
-            --job-name="rka_${PROFILE}" -o "$LOG_DIR/queue_${p}_%A_%a.out" --export=ALL "$TRUBA_DIR/queue.sbatch" 2> "$errf"); then
+            --requeue --open-mode=append --job-name="rka_${PROFILE}" -o "$LOG_DIR/queue_${p}_%A_%a.out" --export=ALL "$TRUBA_DIR/queue.sbatch" 2> "$errf"); then
         cat "$errf" >&2
         echo "  $p: $size jobs of $c cores = $procs processes, --mem $mem, <= $m at a time (idle cores now: ${idle:-?}) → job $JID"
         any=1; break

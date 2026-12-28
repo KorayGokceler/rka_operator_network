@@ -67,6 +67,9 @@ PROFILE=uav2 bash cluster/truba/status.sh                    # core-hours per de
 PROFILE=uav2 bash cluster/truba/submit_datagen.sh run
 ```
 
+Jobs ask for 4 h (`TIME=0-03:00:00` for less): short jobs start sooner. A job that runs out of time puts itself back into the queue;
+finished designs stay, full sweeps are kept 50 angles at a time (`PHIS_PER_RUN`), a cut run of a 20-angle design is solved again.
+
 4 processes of 14 cores per 56-core job, 24 GB each (`PROC_THREADS`, `PROC_MEM_GB`; not yet measured at this size: check
 the peak memory of the pilot). All solved currents together take about 200 GB. How the meshes and the manifest were made:
 

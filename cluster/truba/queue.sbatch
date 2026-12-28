@@ -57,14 +57,18 @@ for ((p = 0; p < PROCS; p++)); do
   worker "$p" "$first" "$n" &
   pids+=($!); first=$(( first + n ))
 done
-failed=0; pending=0
+failed=0; pending=0; busy=0
 for pid in "${pids[@]}"; do
   rc=0; wait "$pid" || rc=$?
-  if [ "$rc" -eq 75 ]; then pending=1; elif [ "$rc" -ne 0 ]; then failed=$rc; fi
+  if [ "$rc" -eq 75 ]; then pending=1; elif [ "$rc" -eq 76 ]; then busy=1; elif [ "$rc" -ne 0 ]; then failed=$rc; fi
 done
-if [ "$pending" = 0 ] && [ "$failed" = 0 ]; then
+if [ "$pending" = 0 ] && [ "$busy" = 0 ] && [ "$failed" = 0 ]; then
   echo "$(date -Is) no free design left: cancelling the still pending workers of ${SLURM_JOB_NAME:-?}"
   scancel -u "$USER" -t PENDING -n "${SLURM_JOB_NAME:-none}" 2> /dev/null || true
 fi
-[ "$pending" = 1 ] && echo "$(date -Is) wall time used up: the queued jobs (or a new submit_datagen.sh run) go on"
+if [ "$pending" = 1 ]; then      # started designs must go on: this job goes back into the queue (same id, log appended)
+  if [ "${SLURM_RESTART_COUNT:-0}" -lt "${MAX_REQUEUE:-8}" ] && scontrol requeue "${SLURM_JOB_ID:-0}" 2> /dev/null; then
+    echo "$(date -Is) wall time used up: job requeued"
+  else echo "$(date -Is) wall time used up: the queued jobs (or a new submit_datagen.sh run) go on"; fi
+fi
 exit "$failed"

@@ -256,8 +256,9 @@ def _run_queue(args: argparse.Namespace, man: dict[str, Any], p: Profile, by_id:
                 n_fail += 1
         finally:
             c.release()
-    _log(f"done: ok {n_ok}, failed {n_fail}; no free design left")
-    return 0
+    busy = sum(not q.done(d) for d in ids)
+    _log(f"done: ok {n_ok}, failed {n_fail}; no free design left" + (f", {busy} still with other processes" if busy else ""))
+    return 76 if busy else 0             # 76: this process is finished, the queue is not
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:

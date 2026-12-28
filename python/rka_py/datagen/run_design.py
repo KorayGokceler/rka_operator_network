@@ -48,13 +48,14 @@ class SolverRun:
         return [ip_ * n_pol + jp for ip_ in self.phi_idx for jp in self.pol_idx]
 
 
-def plan_solver_runs(excitations: list[int], n_pol: int, method: str) -> list[SolverRun]:
+def plan_solver_runs(excitations: list[int], n_pol: int, method: str, max_phi: int = 0) -> list[SolverRun]:
     """Group the requested global excitations into solver runs.
 
     ``mom`` (direct LU): ONE run covering the phi x polarization hull - extra excitations are almost free
     (the factorisation is shared) and are stored as labelled too.  ``mlfma``/iterative: runs with EXACT
     Cartesian blocks (phi indices grouped by the set of requested polarizations; at most 2^n_pol - 1 runs), so
-    no GMRES solve is wasted.
+    no GMRES solve is wasted.  ``max_phi`` > 0 cuts them into runs of at most that many angles: every finished
+    run is kept, so a long sweep survives short wall times (each run costs one more solver setup).
     """
     es = sorted(set(int(e) for e in excitations))
     if not es:
@@ -69,7 +70,11 @@ def plan_solver_runs(excitations: list[int], n_pol: int, method: str) -> list[So
     groups: dict[tuple[int, ...], list[int]] = {}
     for ip_, s in by_phi.items():
         groups.setdefault(tuple(sorted(s)), []).append(ip_)
-    return [SolverRun(sorted(v), list(k)) for k, v in sorted(groups.items())]
+    out = []
+    for k, v in sorted(groups.items()):
+        v, n = sorted(v), max_phi if max_phi > 0 else len(v)
+        out += [SolverRun(v[i:i + n], list(k)) for i in range(0, len(v), n)]
+    return out
 
 
 class RunTimeout(Exception):
@@ -371,7 +376,7 @@ class DesignRunner:
         method = ""
         done = skipped = 0
         for fi in sorted(label_map):
-            runs = plan_solver_runs(label_map[fi], Np, p.method)
+            runs = plan_solver_runs(label_map[fi], Np, p.method, int(os.environ.get("RKA_PHIS_PER_RUN") or 0))
             for run in runs:
                 kl = [fi, run.phi_idx, run.pol_idx, p.coeff_every, p.method, p.solver, p.mlfma,
                       [round(float(x), 6) for x in pv]]

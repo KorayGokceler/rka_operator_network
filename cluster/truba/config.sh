@@ -43,8 +43,9 @@ case "$PROFILE" in
   pilot) _P=barbun; _C=20; _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
   ship1) _P=barbun; _C=20; _MEM=48G; _T=1-00:00:00; _DPT=2 ;;   # generic frigate, MLFMA N~133k: 2 designs / task
   uav1)  _P=orfoz; _C=56; _MEM=""; _T=0-12:00:00; _DPT=1; QUEUE=${QUEUE:-1} ;;   # UAV N~400k: design queue, see below
-  uav2)  _P=orfoz; _C=56; _MEM=""; _T=1-00:00:00; _DPT=1; QUEUE=${QUEUE:-1}   # wide-range UAV N~1M: fewer, larger processes;
-         PROC_THREADS=${PROC_THREADS:-14}; PROC_MEM_GB=${PROC_MEM_GB:-24} ;;    # a full 0.2 deg sweep takes several hours
+  uav2)  _P=orfoz; _C=56; _MEM=""; _T=0-04:00:00; _DPT=1; QUEUE=${QUEUE:-1}   # wide-range UAV N~1M: fewer, larger processes;
+         PROC_THREADS=${PROC_THREADS:-14}; PROC_MEM_GB=${PROC_MEM_GB:-24}       # short jobs start sooner; a long
+         PHIS_PER_RUN=${PHIS_PER_RUN:-50} ;;                         # sweep is solved 50 angles at a time (~30 min) and goes on in the next job
   *)     _P=barbun; _C=20; _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
 esac
 # QUEUE=1 (default for uav1, uav2): worker jobs on every partition of GEN_PARTITIONS; each job runs processes of ~PROC_THREADS
@@ -106,6 +107,7 @@ container_prefix() {
   # apptainer refuses to bind a host path that does not exist (first TRUBA setup of the cavity project)
   if [ "${DRY_RUN:-0}" != 1 ]; then mkdir -p "$DATA_ROOT" "$CACHE_DIR"; fi
   CX=("$APPTAINER" exec --env "PYTHONPATH=$REPO_DIR/python" --env "MPLCONFIGDIR=/tmp/mplconfig-$USER" --env "RKA_MESH_DIR=$MESH_DIR" \
+      --env "RKA_PHIS_PER_RUN=${PHIS_PER_RUN:-0}" \
       --bind "$bind" --pwd "$REPO_DIR" "$CONTAINER")
 }
 

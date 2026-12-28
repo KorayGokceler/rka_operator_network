@@ -17,6 +17,7 @@ pytest.importorskip("gmsh")
 from rka_py.datagen import cli  # noqa: E402
 from rka_py.datagen.profiles import get_profile  # noqa: E402
 from rka_py.datagen.queue import DesignQueue  # noqa: E402
+from rka_py.datagen.run_design import DesignRunner, plan_solver_runs  # noqa: E402
 from rka_py.datagen.sampling import design_label_map, plan_designs, random_angles, read_manifest  # noqa: E402
 from rka_py.datagen.shard import ShardSet  # noqa: E402
 from rka_py.geometry.families import is_remeshed, kind_of, kind_of_params, params_of  # noqa: E402
@@ -123,6 +124,54 @@ def test_queue_job_splits_every_core(tmp_path):
     assert len(cpus) == 4 and len({c for c, _ in cpus}) == 4 and {o for _, o in cpus} == {"1"}
 
 
+def test_queue_job_requeue_and_cancel(tmp_path):
+    """Pending workers are cancelled only when the whole queue is finished; a job that ran out of time requeues itself."""
+    for name in ("scancel", "scontrol"):
+        f = tmp_path / name
+        f.write_text(f'#!/bin/bash\necho "{name.upper()} $*"\n')
+        f.chmod(0o755)
+    app = tmp_path / "app"
+    app.write_text("#!/bin/bash\nexit $FAKE_RC\n")
+    app.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("PARTITION", "CORE_LIMIT", "OMP_NUM_THREADS", "TIME")}
+    env.update(PROFILE="uav2", TRUBA_DIR=str(REPO / "cluster/truba"), DATA_ROOT=str(tmp_path), CACHE_DIR=str(tmp_path / "c"), APPTAINER=str(app),
+               CORE_LIMIT="224", SLURM_JOB_ID="7", SLURM_CPUS_PER_TASK="4", PROC_THREADS="4", USER="nobody_x", CPUS="4", PATH=f"{tmp_path}:{os.environ['PATH']}")
+
+    def run(rc, **k):
+        x = subprocess.run(["bash", str(REPO / "cluster/truba/queue.sbatch")], capture_output=True, text=True, env=dict(env, FAKE_RC=str(rc), **k))
+        return x.returncode, "SCANCEL" in x.stdout, "SCONTROL requeue 7" in x.stdout
+
+    assert run(0) == (0, True, False)
+    assert run(76) == (0, False, False)                      # designs still run in other jobs
+    assert run(75) == (0, False, True)
+    assert run(75, SLURM_RESTART_COUNT="8") == (0, False, False)
+    assert run(1) == (1, False, False)
+
+
+def test_long_sweeps_are_cut_and_resumed(tmp_path):
+    es = [2 * i + j for i in range(7) for j in (0, 1)]
+    runs = plan_solver_runs(es, 2, "mlfma", 3)
+    assert [len(r.phi_idx) for r in runs] == [3, 3, 1] and sorted(e for r in runs for e in r.global_excitations(2)) == es
+    assert len(plan_solver_runs(es, 2, "mlfma")) == 1
+    solver = os.environ.get("RKA_SOLVER_PATH")
+    if not solver or not Path(solver).is_file():
+        pytest.skip("RKA_SOLVER_PATH not set")
+    p = get_profile("uav1", frequencies_hz=[1.2e9], mesh_edge_m=0.02, phi_step=30.0, threads=4)
+    run = DesignRunner(p, None, None, tmp_path, solver=solver, log=lambda _: None)
+    os.environ["RKA_PHIS_PER_RUN"] = "2"
+    try:
+        assert run.run_design("d1", {}, "test", {0: [0, 1, 2, 3]}).runs_done == 1
+        r = run.run_design("d1", {}, "test", {0: list(range(2 * p.n_phi))})
+    finally:
+        del os.environ["RKA_PHIS_PER_RUN"]
+    assert r.status == "ok" and r.runs_skipped == 1 and r.runs_done == -(-p.n_phi // 2) - 1 and r.record.mask.all()
+    one = run.run_design("d2", {}, "test", {0: list(range(2 * p.n_phi))})
+    assert one.runs_done == 1
+    a, b = r.record.sigma, one.record.sigma
+    big = b > 1e-3 * b.max()
+    assert np.abs(10 * np.log10(a[big] / b[big])).max() < 0.1
+
+
 def test_end_to_end_two_processes(tmp_path):
     """Two processes share a queue; every design has its own number of unknowns; the pack keeps the topologies."""
     solver = os.environ.get("RKA_SOLVER_PATH")
@@ -139,10 +188,10 @@ def test_end_to_end_two_processes(tmp_path):
                      "--angles", "3", "--n-test-full", "0", "--eval-first"]) == 0
     q = tmp_path / "shards"
     cmd = [sys.executable, "-m", "rka_py.datagen", "run", "--manifest", str(man), "--queue", str(q), "--threads", "2"]
-    env = dict(os.environ, PYTHONPATH=str(REPO / "python"))
+    env = dict(os.environ, PYTHONPATH=str(REPO / "python"), RKA_PHIS_PER_RUN="2")                      # 3 angles: runs of 2 + 1
     ps = [subprocess.Popen(cmd, env=env, stderr=subprocess.PIPE, text=True) for _ in range(2)]
     logs = [x.communicate()[1] for x in ps]
-    assert all(x.returncode == 0 for x in ps), logs
+    assert all(x.returncode in (0, 76) for x in ps) and any(x.returncode == 0 for x in ps), logs     # 76: the other one was still solving
     assert sum(len(re.findall(r"d\d+: ok in", x)) for x in logs) == 4 and all(": ok in" in x for x in logs), logs
     files = sorted(q.glob("shard_*.h5"))
     assert len(files) == 4 and not list((q / "claims").glob("d*")) and not list((tmp_path / "work").glob("d*"))
