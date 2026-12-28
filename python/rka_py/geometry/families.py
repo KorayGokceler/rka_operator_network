@@ -4,6 +4,7 @@
 ``ship``      the procedural generic frigate: :class:`rka_py.geometry.ship.ShipMorph` (5 parameters).
 ``uav``       the parametric small UAV: :class:`rka_py.geometry.uav.UavMesher` (34 parameters).  NOT a morph: every design
               is meshed from scratch (own triangles, own number of unknowns), there is no base mesh (:func:`is_remeshed`).
+              ``generic-uav-v2`` is the same UAV over much wider parameter ranges.
 
 The family is found from the profile's ``base_geometry`` (datagen) or from a shard's parameter names (demo).
 """
@@ -16,7 +17,7 @@ import numpy as np
 
 from .morph import PARAM_NAMES, PARAMS, AircraftMorph, ParamSpec
 from .ship import SHIP_BASE_GEOMETRY, SHIP_PARAM_NAMES, SHIP_PARAMS, ShipMorph
-from .uav import UAV_BASE_GEOMETRY, UAV_PARAM_NAMES, UAV_PARAMS
+from .uav import UAV_BASE_GEOMETRY, UAV_PARAM_NAMES, UAV_PARAMS, UAV_WIDE_GEOMETRY, UAV_WIDE_PARAMS
 
 __all__ = ["kind_of", "kind_of_params", "params_of", "make_morph", "morph_for_params", "is_remeshed"]
 
@@ -45,6 +46,8 @@ def is_remeshed(base_geometry: str | None) -> bool:
 
 
 def params_of(base_geometry: str | None) -> tuple[ParamSpec, ...]:
+    if base_geometry == UAV_WIDE_GEOMETRY:
+        return UAV_WIDE_PARAMS
     return {"ship": SHIP_PARAMS, "uav": UAV_PARAMS}.get(kind_of(base_geometry), PARAMS)
 
 

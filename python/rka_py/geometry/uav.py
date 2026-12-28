@@ -18,11 +18,12 @@ from typing import Any
 import numpy as np
 
 from .morph import ParamSpec
+from .slivers import remove_slivers
 
 BOOM_Z = -0.039        # boom axis height, m
 CAMERA_MIN = 0.035     # smaller camera_d means "no camera"
 
-__all__ = ["UavSpec", "UAV_PARAMS", "UAV_REGION_NAMES", "generic_uav", "uav_regions", "spec_from_params"]
+__all__ = ["UavSpec", "UAV_PARAMS", "UAV_WIDE_PARAMS", "UAV_REGION_NAMES", "UavMesher", "uav_mesher", "generic_uav", "uav_regions", "spec_from_params"]
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,14 @@ class UavSpec:
             out.append("tail too close to the fuselage")
         if self.break_frac * self.span < self.fuse_width + 0.05:
             out.append("taper break inside the fuselage")
+        if self.wing_z > 0.47 * self.fuse_height:
+            out.append("wing above the fuselage")
+        if 0.5 * self.prop_d * np.tan(np.radians(self.te_sweep_deg)) > 0.045:
+            out.append("propeller hits the wing")
+        if self.camera_d >= CAMERA_MIN:                       # the ball must reach clearly into the fuselage
+            bottom = _fuselage_lines(np.array([self.camera_x]), self.nose_fullness, self.fuse_box)[0, 2]
+            if 0.28 * self.camera_d - 0.40 * self.fuse_height < bottom * self.fuse_height + 0.004:
+                out.append("camera does not touch the fuselage")
         return out
 
     def to_dict(self) -> dict[str, Any]:
@@ -140,6 +149,20 @@ UAV_PARAMS: tuple[ParamSpec, ...] = (
     ParamSpec("camera_d", 0.0, 0.08, "m", "camera ball diameter (below 0.035: none)"),
     ParamSpec("camera_x", 0.25, 0.55, "-", "camera position / fuselage length"),
 )
+# generic-uav-v2: the same 34 parameters over a 1.8 - 5 times wider box (the family is built larger by the profile's ``scale``)
+_WIDE = {
+    "span": (1.4, 2.6), "root_chord": (0.15, 0.30), "tip_chord": (0.04, 0.16), "break_frac": (0.25, 0.75), "te_sweep_deg": (-15.0, 20.0),
+    "twist_deg": (-8.0, 3.0), "dihedral_deg": (-3.0, 8.0), "dihedral_outer_deg": (-4.0, 12.0), "camber": (0.0, 0.08),
+    "thickness": (0.07, 0.18), "winglet_h": (0.03, 0.22), "winglet_cant_deg": (0.0, 70.0), "winglet_taper": (0.30, 0.95),
+    "wing_z": (0.040, 0.080), "fuse_length": (0.40, 0.75), "fuse_width": (0.06, 0.14), "fuse_height": (0.12, 0.25),
+    "nose_fullness": (0.50, 1.80), "fuse_box": (2.0, 6.0), "length": (0.90, 1.60), "boom_d": (0.012, 0.035),
+    "htail_span": (0.30, 0.80), "htail_chord": (0.07, 0.20), "htail_taper": (0.30, 1.0), "htail_inc_deg": (-10.0, 10.0),
+    "vtail_h": (0.08, 0.30), "vtail_chord": (0.10, 0.28), "vtail_taper": (0.30, 1.0), "pylon_h": (0.050, 0.110),
+    "prop_d": (0.12, 0.28), "prop_pitch_deg": (-12.0, 20.0), "prop_angle_deg": (0.0, 180.0), "camera_d": (0.0, 0.12),
+    "camera_x": (0.20, 0.70),
+}
+UAV_WIDE_PARAMS: tuple[ParamSpec, ...] = tuple(ParamSpec(p.name, *_WIDE[p.name], *(getattr(p, f.name) for f in fields(p)[3:]))
+                                               for p in UAV_PARAMS)
 UAV_REGION_NAMES = ("fuselage", "wing", "winglets", "propulsion", "boom", "tail")
 
 def _fuselage_lines(xi: np.ndarray, fullness: float = 1.0, box: float = 4.0) -> np.ndarray:
@@ -322,17 +345,23 @@ def spec_from_params(params: dict[str, float], base: UavSpec | None = None) -> U
 
 
 UAV_BASE_GEOMETRY = "generic-uav-v1"
+UAV_WIDE_GEOMETRY = "generic-uav-v2"
 UAV_PARAM_NAMES = tuple(p.name for p in UAV_PARAMS)
 
 
 class UavMesher:
     """Design parameters -> a NEW mesh.  Unlike the morph families every design has its own triangles and its own
-    number of unknowns."""
+    number of unknowns.  ``scale``: the finished model is this much larger than the parameters say; ``edge_length_m`` is
+    the edge of the finished model.  ``clean``: remove thin triangles (``slivers.py``; not for
+    uav1, whose finished runs keep their meshes).  If Gmsh fails or leaves a gap, the design is meshed again with a slightly different edge."""
 
     remesh = True
+    edge_factors = (1.0, 0.97, 1.03, 0.94)
 
-    def __init__(self, edge_length_m: float):
+    def __init__(self, edge_length_m: float, scale: float = 1.0, clean: bool = False):
         self.edge = float(edge_length_m)
+        self.scale = float(scale)
+        self.clean = bool(clean)
 
     def param_vector(self, params: dict[str, float] | np.ndarray) -> np.ndarray:
         if isinstance(params, dict):
@@ -350,4 +379,26 @@ class UavMesher:
         return spec_from_params(dict(zip(UAV_PARAM_NAMES, self.param_vector(params))))
 
     def mesh(self, params: dict[str, float] | np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return generic_uav(self.edge, self.spec(params))
+        spec, err = self.spec(params), None
+        if spec.problems():
+            raise ValueError("; ".join(spec.problems()))
+        for k in self.edge_factors:
+            try:
+                v, t = generic_uav(k * self.edge / self.scale, spec)
+            except Exception as e:  # noqa: BLE001 - Gmsh raises plain Exception
+                err = e
+                if "union gave" in str(e):                           # loose parts: another edge does not help
+                    break
+                continue
+            e2 = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+            if np.all(np.unique(e2, axis=0, return_counts=True)[1] == 2):
+                # single precision, as the mesh files store it: a mesh made during the run equals the one made beforehand
+                v = v * self.scale
+                return remove_slivers(v.astype(np.float32).astype(np.float64), t) if self.clean else (v, t)
+            err = RuntimeError("the surface mesh is not closed")
+        raise RuntimeError(f"no valid mesh: {err}")
+
+
+def uav_mesher(profile: Any) -> UavMesher:
+    """The mesher of a datagen profile."""
+    return UavMesher(profile.mesh_edge_m, profile.scale, clean=profile.base_geometry == UAV_WIDE_GEOMETRY)

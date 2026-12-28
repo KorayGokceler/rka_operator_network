@@ -211,6 +211,10 @@ bash cluster/truba/submit_datagen.sh run               # yalnız eksik görevler
 FORCE=1 bash cluster/truba/setup_env.sh                                   # bir kez: rka_solve 0.2 (8 uyarım birlikte)
 PROFILE=uav1 MAX_DESIGNS=256 bash cluster/truba/submit_datagen.sh run     # yetmezse MAX_DESIGNS=512 ile aynı komut
 
+# 5c) Geniş aralıklı İHA (uav2): 256 tasarım, 9,65 GHz, N ~ 1 milyon; ağlar istenirse önceden hazırlanır (README)
+PROFILE=uav2 bash cluster/truba/submit_datagen.sh pilot
+PROFILE=uav2 bash cluster/truba/submit_datagen.sh run
+
 # 6) toplama: scratch 30 gün sonra silinir! Her parti bittikçe:
 bash cluster/truba/collect.sh                          # shard + manifest + log → ~/rka_surrogate_backup/<TAG>/
 MAX_GB=15 bash cluster/truba/collect.sh export         # + Drive/Colab için ince kopya (boyutu yazar)

@@ -20,7 +20,7 @@ EXTRA_BIND=${EXTRA_BIND:-}             # more comma-separated host paths to moun
 BACKUP_DIR=${BACKUP_DIR:-$HOME/rka_surrogate_backup}   # collect.sh target (home: 2 TB quota, no purge)
 
 # ── which dataset ───────────────────────────────────────────────────────────
-PROFILE=${PROFILE:-large}              # pilot (18k MoM) | large / large2 (9 freq, MLFMA) | ship1 (frigate, N~133k) | uav1 (UAV, N~400k, own mesh per design) - datagen/profiles.py
+PROFILE=${PROFILE:-large}              # pilot (18k MoM) | large / large2 (9 freq, MLFMA) | ship1 (frigate, N~133k) | uav1 (UAV, N~400k, own mesh per design) | uav2 (wide ranges, N~1M) - datagen/profiles.py
 MANIFEST_SRC=${MANIFEST_SRC:-$REPO_DIR/cluster/truba/manifests/${PROFILE}_v1.json}   # committed manifest (plan output)
 TEST_PILOT=${TEST_PILOT:-0}            # 1: "pilot of the large profile": 3 designs x 1 frequency x all excitations
 if [ -z "${TAG:-}" ]; then             # one TAG = one consistent dataset; change it when the manifest / profile changes
@@ -43,9 +43,11 @@ case "$PROFILE" in
   pilot) _P=barbun; _C=20; _MEM=16G; _T=0-06:00:00; _DPT=4 ;;   # dense MoM N~18k: ~5 GB / task
   ship1) _P=barbun; _C=20; _MEM=48G; _T=1-00:00:00; _DPT=2 ;;   # generic frigate, MLFMA N~133k: 2 designs / task
   uav1)  _P=orfoz; _C=56; _MEM=""; _T=0-12:00:00; _DPT=1; QUEUE=${QUEUE:-1} ;;   # UAV N~400k: design queue, see below
+  uav2)  _P=orfoz; _C=56; _MEM=""; _T=1-00:00:00; _DPT=1; QUEUE=${QUEUE:-1}   # wide-range UAV N~1M: fewer, larger processes;
+         PROC_THREADS=${PROC_THREADS:-14}; PROC_MEM_GB=${PROC_MEM_GB:-24} ;;    # a full 0.2 deg sweep takes several hours
   *)     _P=barbun; _C=20; _MEM=24G; _T=1-00:00:00; _DPT=4 ;;   # MLFMA N<=155k: ~1-2 GB; 4 designs / task
 esac
-# QUEUE=1 (default for uav1): worker jobs on every partition of GEN_PARTITIONS; each job runs processes of ~PROC_THREADS
+# QUEUE=1 (default for uav1, uav2): worker jobs on every partition of GEN_PARTITIONS; each job runs processes of ~PROC_THREADS
 # cores and every process takes the next free design until none is left (queue.sbatch).  MAX_DESIGNS=n: only the first n
 # designs of the manifest (raise it later and run again: the finished ones are kept).
 QUEUE=${QUEUE:-0}
@@ -91,6 +93,7 @@ WORK_ROOT=$OUT_DIR/work
 LOG_DIR=$OUT_DIR/logs
 CACHE_DIR=${CACHE_DIR:-$DATA_ROOT/cache}   # base mesh / IGES cache (shared by tags)
 MANIFEST=$OUT_DIR/manifest.json
+MESH_DIR=${MESH_DIR:-$DATA_ROOT/meshes/$TAG}   # uav2: ready meshes <design id>.npz (missing ones are made by the run itself)
 TRUBA_DIR=${TRUBA_DIR:-$REPO_DIR/cluster/truba}
 SBATCH_CMD=${SBATCH_CMD:-sbatch}       # dry_sbatch.sh swaps in a printer (DRY_RUN=1)
 
@@ -102,7 +105,7 @@ container_prefix() {
   if [ -n "$EXTRA_BIND" ]; then bind+=,$EXTRA_BIND; fi
   # apptainer refuses to bind a host path that does not exist (first TRUBA setup of the cavity project)
   if [ "${DRY_RUN:-0}" != 1 ]; then mkdir -p "$DATA_ROOT" "$CACHE_DIR"; fi
-  CX=("$APPTAINER" exec --env "PYTHONPATH=$REPO_DIR/python" --env "MPLCONFIGDIR=/tmp/mplconfig-$USER" \
+  CX=("$APPTAINER" exec --env "PYTHONPATH=$REPO_DIR/python" --env "MPLCONFIGDIR=/tmp/mplconfig-$USER" --env "RKA_MESH_DIR=$MESH_DIR" \
       --bind "$bind" --pwd "$REPO_DIR" "$CONTAINER")
 }
 

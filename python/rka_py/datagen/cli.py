@@ -15,7 +15,8 @@ import numpy as np
 from .profiles import PROFILES, Profile, get_profile
 
 PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0),
-                 "ship1": (120, 12, 12, 6), "uav1": (960, 32, 32, 0)}   # large2_v1.json: see cluster/truba/manifests/make_large2.py
+                 "ship1": (120, 12, 12, 6), "uav1": (960, 32, 32, 0), "uav2": (192, 32, 32, 0)}
+# large2_v1.json: see cluster/truba/manifests/make_large2.py
 
 
 def _log(msg: str) -> None:
@@ -58,9 +59,44 @@ def cmd_base(args: argparse.Namespace) -> int:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
+    from .sampling import write_manifest
+
+    m = _plan(args)
+    write_manifest(args.out, m)
+    cnt: dict[str, int] = {}
+    for dd in m["designs"]:
+        cnt[dd["split"]] = cnt.get(dd["split"], 0) + 1
+    _log(f"manifest {args.out}: {len(m['designs'])} designs {cnt}, rejected by validity: {m['n_rejected']}")
+    return 0
+
+
+def cmd_meshes(args: argparse.Namespace) -> int:
+    from ..geometry.families import is_remeshed
+    from .meshes import build_meshes
+    from .sampling import read_manifest, write_manifest
+
+    if args.from_manifest:
+        m = read_manifest(args.from_manifest)
+        build_meshes(Profile.from_dict(m["profile"]), lambda _: m, Path(args.out), args.jobs, None, True, _log)
+        lost = [d["id"] for d in m["designs"] if not (Path(args.out) / f"{d['id']}.npz").is_file()]
+        _log(f"{len(m['designs']) - len(lost)} of {len(m['designs'])} meshes in {args.out}" + (f"; missing: {lost}" if lost else ""))
+        return 1 if lost else 0
+    if not args.manifest:
+        raise SystemExit("--manifest (new plan) or --from-manifest (finished plan) is needed")
+    p = _profile(args)
+    if not is_remeshed(p.base_geometry):
+        raise SystemExit(f"profile {p.name}: its designs share one base mesh, there is nothing to mesh beforehand")
+    m = build_meshes(p, lambda accept: _plan(args, accept), Path(args.out), args.jobs, args.max_unknowns, log=_log)
+    write_manifest(args.manifest, m)
+    _log(f"manifest {args.manifest}: {len(m['designs'])} designs, all with a checked mesh in {args.out}")
+    return 0
+
+
+def _plan(args: argparse.Namespace, accept: Any = None) -> dict[str, Any]:
+    """The manifest of the ``plan`` options; ``accept(params)``: an extra validity test (remeshed families)."""
     from ..geometry.families import is_remeshed, make_morph
     from ..geometry.meshcheck import check_design
-    from .sampling import plan_designs, write_manifest
+    from .sampling import plan_designs
 
     p = _profile(args)
     d = PLAN_DEFAULTS.get(p.name, PLAN_DEFAULTS["pilot"])
@@ -73,7 +109,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         from ..geometry.uav import spec_from_params
 
         def validate(params: dict[str, float]) -> bool:              # noqa: F811 - the mesh itself is checked by `run`
-            return not spec_from_params(params).problems()
+            return not spec_from_params(params).problems() and (accept is None or accept(params))
     elif not args.no_validate:
         bm = _base(args, p)
         morph = make_morph(p.base_geometry, bm.vertices, bm.triangles)
@@ -82,20 +118,12 @@ def cmd_plan(args: argparse.Namespace) -> int:
         def validate(params: dict[str, float]) -> bool:
             rep = check_design(morph.deform(params), bm.triangles, base=base_rep, lambda_min_m=p.lambda_min_m)
             return bool(rep["valid"])
-    m = plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin, test_seed=args.test_seed,
-                     frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
-                     validate=validate, id_offset=args.id_offset, n_angles=args.angles,
-                     sweep_freqs=[int(f) for f in args.sweep_freqs.split(",")] if args.sweep_freqs else None,
-                     eval_first=args.eval_first,
-                     sweep_splits=args.sweep_splits.split(",") if args.sweep_splits else ())
-    from .sampling import write_manifest as _w
-    _w(args.out, m)
-    n = len(m["designs"])
-    cnt: dict[str, int] = {}
-    for dd in m["designs"]:
-        cnt[dd["split"]] = cnt.get(dd["split"], 0) + 1
-    _log(f"manifest {args.out}: {n} designs {cnt}, rejected by validity: {m['n_rejected']}")
-    return 0
+    return plan_designs(p, n_train, n_val, n_test, n_ood, seed=args.seed, ood_margin=args.ood_margin, test_seed=args.test_seed,
+                        frac_exc=args.frac_exc, frac_freq=args.frac_freq, n_test_full=args.n_test_full,
+                        validate=validate, id_offset=args.id_offset, n_angles=args.angles,
+                        sweep_freqs=[int(f) for f in args.sweep_freqs.split(",")] if args.sweep_freqs else None,
+                        eval_first=args.eval_first,
+                        sweep_splits=args.sweep_splits.split(",") if args.sweep_splits else ())
 
 
 def _selection_map(path: str | Path) -> dict[str, dict[int, set[int]]]:
@@ -283,7 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(sp: argparse.ArgumentParser) -> None:
-        sp.add_argument("--profile", default="pilot", help="pilot | large | large2 | ship1 | uav1 | path to a profile JSON")
+        sp.add_argument("--profile", default="pilot", help="pilot | large | large2 | ship1 | uav1 | uav2 | path to a profile JSON")
         sp.add_argument("--cache-dir", default=None, help="base-mesh / IGES cache (default $RKA_DATAGEN_CACHE or ./datagen_cache)")
         sp.add_argument("--cad", default=None, help="path of Closed-Duct_PRIME_model_s7.igs (default: download; not used by ship1)")
         sp.add_argument("--base-mesh", default=None, help="a ready base-mesh .npz (skips the CAD pipeline)")
@@ -294,27 +322,39 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true")
     sp.set_defaults(fn=cmd_base)
 
+    def plan_args(sp: argparse.ArgumentParser) -> None:
+        common(sp)
+        sp.add_argument("--seed", type=int, default=0)
+        for k in ("train", "val", "test", "ood"):
+            sp.add_argument(f"--n-{k}", type=int, default=None)
+        sp.add_argument("--ood-margin", type=float, default=0.15, help="OOD box expansion (fraction of the range width)")
+        sp.add_argument("--test-seed", type=int, default=None)
+        sp.add_argument("--frac-exc", type=float, default=1.0, help="fraction of excitations simulated for train/val designs")
+        sp.add_argument("--frac-freq", type=float, default=1.0, help="fraction of frequencies simulated for train/val designs")
+        sp.add_argument("--n-test-full", type=int, default=None, help="number of test designs simulated fully (default all)")
+        sp.add_argument("--id-offset", type=int, default=0,
+                        help="first design number (d{offset:06d}): a new manifest that extends an existing dataset")
+        sp.add_argument("--angles", type=int, default=None, help="random angles per design and frequency (both polarizations)")
+        sp.add_argument("--sweep-splits", default=None, help="with --angles: splits (e.g. val,test) whose designs all get a "
+                        "full phi sweep at one frequency, the frequencies in turn")
+        sp.add_argument("--sweep-freqs", default=None, help="with --angles: frequency indices of the full phi sweeps of the "
+                        "first --n-test-full test designs (default all)")
+        sp.add_argument("--eval-first", action="store_true", help="order test, ood, val, train: the first n designs are a dataset")
+        sp.add_argument("--no-validate", action="store_true", help="do not reject geometrically invalid designs")
+
     sp = sub.add_parser("plan", help="write the manifest (designs, splits, excitation subsets)")
-    common(sp)
+    plan_args(sp)
     sp.add_argument("--out", required=True)
-    sp.add_argument("--seed", type=int, default=0)
-    for k in ("train", "val", "test", "ood"):
-        sp.add_argument(f"--n-{k}", type=int, default=None)
-    sp.add_argument("--ood-margin", type=float, default=0.15, help="OOD box expansion (fraction of the range width)")
-    sp.add_argument("--test-seed", type=int, default=None)
-    sp.add_argument("--frac-exc", type=float, default=1.0, help="fraction of excitations simulated for train/val designs")
-    sp.add_argument("--frac-freq", type=float, default=1.0, help="fraction of frequencies simulated for train/val designs")
-    sp.add_argument("--n-test-full", type=int, default=None, help="number of test designs simulated fully (default all)")
-    sp.add_argument("--id-offset", type=int, default=0,
-                    help="first design number (d{offset:06d}): a new manifest that extends an existing dataset")
-    sp.add_argument("--angles", type=int, default=None, help="random angles per design and frequency (both polarizations)")
-    sp.add_argument("--sweep-splits", default=None, help="with --angles: splits (e.g. val,test) whose designs all get a "
-                    "full phi sweep at one frequency, the frequencies in turn")
-    sp.add_argument("--sweep-freqs", default=None, help="with --angles: frequency indices of the full phi sweeps of the "
-                    "first --n-test-full test designs (default all)")
-    sp.add_argument("--eval-first", action="store_true", help="order test, ood, val, train: the first n designs are a dataset")
-    sp.add_argument("--no-validate", action="store_true", help="do not reject geometrically invalid designs")
     sp.set_defaults(fn=cmd_plan)
+
+    sp = sub.add_parser("meshes", help="plan a remeshed family (uav2) and mesh + check every design beforehand")
+    plan_args(sp)
+    sp.add_argument("--out", required=True, help="folder of the meshes, one .npz per design (resumable)")
+    sp.add_argument("--manifest", default=None, help="manifest file to write")
+    sp.add_argument("--from-manifest", default=None, help="mesh the designs of this finished manifest instead of planning")
+    sp.add_argument("--jobs", type=int, default=4, help="parallel processes")
+    sp.add_argument("--max-unknowns", type=int, default=None, help="replace designs with more unknowns (solver memory)")
+    sp.set_defaults(fn=cmd_meshes)
 
     sp = sub.add_parser("run", help="simulate a slice of the manifest (or a selection) into one shard")
     common(sp)

@@ -10,13 +10,13 @@ command -v module > /dev/null && module purge || true
 container_prefix
 CORES=${SLURM_CPUS_PER_TASK:-$CPUS}
 W=$OUT_DIR/scaling_${SLURM_JOB_ID:-x}; mkdir -p "$W"
-"${CX[@]}" python3 - "$W" <<'PY'
+"${CX[@]}" python3 - "$W" "$PROFILE" <<'PY'
 import json, sys
 from rka_py.datagen.profiles import get_profile
 from rka_py.geometry import write_obj
-from rka_py.geometry.uav import generic_uav
-p, w = get_profile("uav1"), sys.argv[1]
-v, t = generic_uav(p.mesh_edge_m)
+from rka_py.geometry.uav import uav_mesher
+p, w = get_profile(sys.argv[2]), sys.argv[1]
+v, t = uav_mesher(p).mesh({})
 write_obj(f"{w}/mesh.obj", v, t)
 json.dump({"mesh": {"file": f"{w}/mesh.obj", "scale": 1.0}, "frequency_hz": 9.65e9, "method": "mlfma", "solver": p.solver, "mlfma": p.mlfma,
            "excitation": {"mode": "monostatic", "theta_deg": 85.0, "phi_deg": [10, 50, 100, 150], "polarizations": ["theta", "phi"]},

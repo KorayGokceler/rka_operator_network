@@ -175,3 +175,42 @@ def test_end_to_end_two_processes(tmp_path):
             ok = np.isfinite(u).all(2)
             assert np.array_equal(ok, np.isfinite(w).all(2)) and ok.any()
             assert np.linalg.norm(u[ok] - w[ok]) < 1e-3 * np.linalg.norm(u[ok]) and np.array_equal(x.sigma, y.sigma, equal_nan=True)
+
+
+def test_uav2_ready_meshes(tmp_path, monkeypatch):
+    """The wide family: larger model, meshes made beforehand, bad designs replaced, `run` picks the ready mesh up."""
+    from rka_py.datagen.meshes import key_of
+    from rka_py.datagen.run_design import ready_mesh
+    from rka_py.geometry.uav import UAV_WIDE_PARAMS
+
+    p = get_profile("uav2", mesh_edge_m=0.024, frequencies_hz=[1.2e9], phi_step=5.0)
+    assert params_of(p.base_geometry) == UAV_WIDE_PARAMS and is_remeshed(p.base_geometry)
+    assert all(w.lo <= n.lo and w.hi >= n.hi and w.name == n.name and w.unit == n.unit for w, n in zip(UAV_WIDE_PARAMS, UAV_PARAMS))
+    pj, out, man = tmp_path / "p.json", tmp_path / "meshes", tmp_path / "m.json"
+    pj.write_text(json.dumps(p.to_dict()))
+    cmd = ["meshes", "--profile", str(pj), "--n-train", "2", "--n-val", "0", "--n-test", "1", "--n-ood", "0", "--angles", "3", "--n-test-full", "1",
+           "--eval-first", "--out", str(out), "--manifest", str(man), "--jobs", "2"]
+    (out / "by_params").mkdir(parents=True)
+    assert cli.main(["plan", *cmd[1:-6], "--out", str(man)]) == 0
+    first = read_manifest(man)["designs"]
+    (out / "rejected.json").write_text(json.dumps({key_of(first[1]["params"]): "test"}))
+    assert cli.main(cmd) == 0
+    m = read_manifest(man)
+    assert len(m["designs"]) == 3 and first[1]["params"] not in [d["params"] for d in m["designs"]]
+    assert [len(d["labels"]["0"]) for d in m["designs"]] == [74, 6, 6]
+    monkeypatch.setenv("RKA_MESH_DIR", str(out))
+    for d in m["designs"]:
+        v, t, rep = ready_mesh(d["id"], np.array(d["params"]))
+        assert rep["valid"] and rep["n_unknowns"] == 3 * len(t) // 2
+        assert 1.5 * d["params"][0] * 0.95 < np.ptp(v[:, 1]) < 1.5 * (d["params"][0] + 0.6)
+    assert ready_mesh(m["designs"][0]["id"], np.array(m["designs"][1]["params"])) is None
+    again = tmp_path / "again"                                             # the same meshes from the finished manifest
+    assert cli.main(["meshes", "--from-manifest", str(man), "--out", str(again), "--jobs", "2"]) == 0
+    for d in m["designs"]:
+        a, b = np.load(out / f"{d['id']}.npz"), np.load(again / f"{d['id']}.npz")
+        assert np.array_equal(a["t"], b["t"]) and np.array_equal(a["v"], b["v"])
+
+
+def test_uav_design_checks():
+    s = lambda **k: spec_from_params(k).problems()  # noqa: E731
+    assert not s() and s(wing_z=0.08, fuse_height=0.12) and s(te_sweep_deg=20, prop_d=0.28) and s(camera_d=0.045, camera_x=0.2, nose_fullness=0.6)

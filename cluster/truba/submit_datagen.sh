@@ -12,7 +12,7 @@
 # tasks start wherever cores are free.  GEN_PARTITIONS="barbun:40,orfoz:56" changes the pool; PARTITION=barbun gives
 # one partition only (the old behaviour).  Re-running while workers are queued or running is safe (claims).
 #
-# Design queue (QUEUE=1, default for PROFILE=uav1; queue.sbatch):
+# Design queue (QUEUE=1, default for PROFILE=uav1 and uav2; queue.sbatch):
 #   PROFILE=uav1 bash cluster/truba/submit_datagen.sh scaling                 # cores per process: a 15 min measurement
 #   PROFILE=uav1 bash cluster/truba/submit_datagen.sh pilot                   # 8 train designs, one job; they count
 #   PROFILE=uav1 MAX_DESIGNS=256 bash cluster/truba/submit_datagen.sh run     # the first 256 designs of the manifest
@@ -25,7 +25,7 @@ DRY=0; EXTRA=()
 for a in "$@"; do [ "$a" = --dry-run ] && DRY=1 || EXTRA+=("$a"); done
 if [ "$DRY" = 1 ]; then export DRY_RUN=1 SBATCH_CMD="$TRUBA_DIR/dry_sbatch.sh"; fi
 QPILOT=0
-if [ "$MODE" = pilot ] && [ "${PROFILE:-}" = uav1 ]; then QPILOT=1; MODE=run; fi
+if [ "$MODE" = pilot ] && [[ "${PROFILE:-}" == uav* ]]; then QPILOT=1; MODE=run; fi
 if [ "$MODE" = pilot ]; then export TEST_PILOT=1 PROFILE=${PROFILE:-large}; MODE=run; fi
 [ "${TEST_PILOT:-0}" = 1 ] && [ "$MODE" = run ] && export GEN_PILOT_SELECTION=1
 if [ "${TEST_PILOT:-0}" = 1 ]; then   # one design per task, 3 tasks, shorter limit
@@ -50,12 +50,16 @@ prepare() {
   [ -f "$MANIFEST_SRC" ] || { echo "manifest $MANIFEST_SRC not found (python -m rka_py.datagen plan ...)" >&2; exit 1; }
   if [ "$QUEUE" = 1 ]; then cp "$MANIFEST_SRC" "$MANIFEST"; else cp -n "$MANIFEST_SRC" "$MANIFEST"; fi   # queue: finished designs are skipped anyway
   container_prefix
-  if [ "$PROFILE" = uav1 ]; then                             # every design has its own mesh: no base mesh
+  if [[ "$PROFILE" == uav* ]]; then                          # every design has its own mesh: no base mesh
     local v; v=$("${CX[@]}" rka_solve --version 2> /dev/null | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1 || true)
     case "$v" in
       ""|0.1.*) echo "the image $CONTAINER has rka_solve ${v:-?}; the UAV profile needs 0.2 (8 excitations solved together)." >&2
                 echo "rebuild it first:  FORCE=1 bash cluster/truba/setup_env.sh" >&2; exit 1 ;;
     esac
+    if [ "$PROFILE" = uav2 ]; then
+      local k; k=$( (ls "$MESH_DIR"/d*.npz 2> /dev/null || true) | wc -l)
+      echo "ready meshes in $MESH_DIR: $k of $(n_designs "$MANIFEST_SRC") (missing ones are made during the run, ~1 min each)"
+    fi
     return 0
   fi
   # base mesh (heals the IGES model, ~25 s; needs the IGES file in $CACHE_DIR or internet to download it)

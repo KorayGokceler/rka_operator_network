@@ -21,6 +21,9 @@ without the code that made it.  Built-in profiles
             every design meshed from scratch at 3.1 mm (N ~ 340-460k, different for every design), theta 85 deg, phi grid
             0-180 step 0.5 deg of which the manifest picks ~20 random angles per design and frequency (both
             polarizations, `plan --angles`); every solved current is stored; block GMRES (8 excitations together).
+``uav2``    the same UAV over much wider parameter ranges and 1.5 times larger (span 2.1-3.9 m), 9.65 GHz (X band, real size),
+            N ~ 1 million; phi grid 0-180 step 0.2 deg; 20 random angles per design, 8 test designs with the full sweep.
+            The meshes are made and checked beforehand (`meshes`) and read from RKA_MESH_DIR.
 """
 
 from __future__ import annotations
@@ -204,6 +207,14 @@ PROFILES["uav1"] = Profile(
     solve_timeout_s=11 * 3600, design_timeout_s=23 * 3600,
     description="parametric small UAV 8.7-9.65 GHz (3 freq), own mesh per design (N 340-460k), theta 85, random angles, "
                 "block GMRES(8), every solved current stored")
+
+# uav2: wide ranges, real size at X band, about 1 million unknowns.  A full sweep needs steps below lambda / (4 a) = 0.208 deg
+# for the widest aircraft (a: half of 4.28 m, winglet tips included).
+PROFILES["uav2"] = replace(
+    PROFILES["uav1"], name="uav2", family="uav-34-wide", base_geometry="generic-uav-v2", scale=1.5, frequencies_hz=[9.65e9],
+    phi_step=0.2, freq_jitter=0.0, threads=14, mem_gb=96, time_limit="1-00:00:00", solve_timeout_s=22 * 3600, design_timeout_s=23 * 3600,
+    description="parametric UAV, wide ranges, span 2.1-3.9 m, 9.65 GHz, own mesh per design (N ~ 1M), theta 85, 20 random angles, "
+                "8 full sweeps of 0.2 deg, block GMRES(8), every solved current stored")
 
 
 def get_profile(spec: str | dict | Profile, **overrides: Any) -> Profile:

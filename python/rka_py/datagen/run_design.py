@@ -107,6 +107,26 @@ class _Acc:
     sources: dict[tuple[int, int], tuple[str, int]] = field(default_factory=dict)
 
 
+def remesh_report(v: np.ndarray, t: np.ndarray, profile: Profile, intersections: bool = True) -> dict[str, Any]:
+    """Validity report of a design that was meshed from scratch."""
+    rep = check_design(v, t, lambda_min_m=profile.lambda_min_m, intersections=intersections)
+    if rep["min_angle_deg"] < 0.05:
+        rep["valid"] = False
+        rep["reasons"].append(f"degenerate triangle ({rep['min_angle_deg']:.3f} deg)")
+    return rep
+
+
+def ready_mesh(design_id: str, params: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, dict[str, Any]]]:
+    """The mesh made beforehand by ``python -m rka_py.datagen meshes`` (folder RKA_MESH_DIR), if it belongs to these parameters."""
+    f = Path(os.environ.get("RKA_MESH_DIR") or ".") / f"{design_id}.npz"
+    if not os.environ.get("RKA_MESH_DIR") or not f.is_file():
+        return None
+    with np.load(f, allow_pickle=False) as d:
+        if not np.array_equal(d["params"], params):
+            return None
+        return d["v"].astype(np.float64), d["t"], json.loads(str(d["report"]))
+
+
 class DesignRunner:
     """Runs designs of one profile against a base mesh (``None`` for a family whose designs are meshed one by one)."""
 
@@ -125,8 +145,8 @@ class DesignRunner:
         self.log = log
         self.validate_geometry = validate_geometry
         if morph is None and self.remesh:
-            from ..geometry.uav import UavMesher
-            morph = UavMesher(profile.mesh_edge_m)
+            from ..geometry.uav import uav_mesher
+            morph = uav_mesher(profile)
         self.morph = morph or make_morph(profile.base_geometry, self.v0, self.tri)
         self.extra_args = extra_solver_args or []
         self._base_report: Optional[dict[str, Any]] = None
@@ -159,11 +179,12 @@ class DesignRunner:
                         return d["v"], d["t"], json.loads(str(d["report"]))
             except Exception:  # noqa: BLE001 - cut off while being written: mesh again
                 pass
-        v, t = self.morph.mesh(pv)
-        rep = check_design(v, t, lambda_min_m=self.profile.lambda_min_m, intersections=self.validate_geometry)
-        if rep["min_angle_deg"] < 0.05:
-            rep["valid"] = False
-            rep["reasons"].append(f"degenerate triangle ({rep['min_angle_deg']:.3f} deg)")
+        ready = ready_mesh(ddir.name, pv)
+        if ready is not None:
+            v, t, rep = ready
+        else:
+            v, t = self.morph.mesh(pv)
+            rep = remesh_report(v, t, self.profile, self.validate_geometry)
         for old in ddir.glob("f*"):                                       # solver runs of another mesh
             old.unlink()
         (ddir / "mesh.obj").unlink(missing_ok=True)

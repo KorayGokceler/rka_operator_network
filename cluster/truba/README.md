@@ -12,7 +12,7 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
-| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`, `ship1_v1.json`, `uav1_v1.json`) |
+| `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`, `ship1_v1.json`, `uav1_v1.json`, `uav2_v1.json`) |
 | `train.def`, `setup_train_env.sh` | GPU training image (PyTorch + Lightning; repo code via PYTHONPATH, no rebuild after `git pull`) |
 | `submit_dataset.sh`, `dataset.sbatch` | one dataset file for the UI: `pack` (every design, every label) / `subset` (a smaller file cut from it), see below |
 | `submit_sweep.sh`, `sweep.sbatch` | surrogate architecture sweep: one variant per GPU array task, resumable (`docs/SURROGATE_RESEARCH.md` §5) |
@@ -48,6 +48,32 @@ PROFILE=uav1 bash cluster/truba/submit_dataset.sh subset uav1_egitim --coef all 
 ```
 
 Settings: `PROC_THREADS` (7), `PROC_MEM_GB` (10), `JOB_ROUNDS` (3: at most that many wall times are queued per slot).
+
+## Wide-range UAV: `uav2` (N ~ 1 million, meshes made beforehand)
+
+The same 34 parameters over 2 to 3 times wider ranges, built 1.5 times larger (span 2.1-3.9 m, up to 4.3 m with
+the winglets): real size at 9.65 GHz (X band), one frequency, 256 designs (32 test, 32 val, 192 train). 20 random angles x 2 polarizations per design; the first 8 test designs
+have the full phi sweep, 0-180 deg in steps of 0.2 deg (1802 solves). Designs whose parts do not touch or collide, whose
+mesh fails the checks or has more than 1.5 million unknowns were replaced by the next Sobol point. Thin triangles were removed.
+
+The meshes are optional: a design without a ready mesh is meshed during the run (~1 min on one core, same result). To use ready ones
+(`notebooks/uav2_mesh_colab.ipynb` writes them to Google Drive), unpack them once:
+
+```bash
+mkdir -p /arf/scratch/$USER/rka_surrogate/meshes/uav2_v1
+for f in uav2_mesh_*.tar; do tar -xf "$f" -C /arf/scratch/$USER/rka_surrogate/meshes/uav2_v1; done
+PROFILE=uav2 bash cluster/truba/submit_datagen.sh pilot      # 8 train designs, one job (they count)
+PROFILE=uav2 bash cluster/truba/status.sh                    # core-hours per design
+PROFILE=uav2 bash cluster/truba/submit_datagen.sh run
+```
+
+4 processes of 14 cores per 56-core job, 24 GB each (`PROC_THREADS`, `PROC_MEM_GB`; not yet measured at this size: check
+the peak memory of the pilot). All solved currents together take about 200 GB. How the meshes and the manifest were made:
+
+```bash
+python -m rka_py.datagen meshes --profile uav2 --n-test-full 8 --angles 20 --eval-first --max-unknowns 1500000 \
+    --out meshes --manifest cluster/truba/manifests/uav2_v1.json --jobs 4
+```
 
 ## Ship family: `ship1` (generic frigate, N ~ 133k)
 
