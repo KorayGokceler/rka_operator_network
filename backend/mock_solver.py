@@ -60,6 +60,20 @@ def delay(seconds: float) -> None:
         time.sleep(seconds / _SPEED)
 
 
+def peak_memory() -> int:
+    """Peak resident memory in bytes; 0 when unknown (Windows without psutil)."""
+    try:
+        import resource
+        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * (1 if sys.platform == "darwin" else 1024)
+    except ImportError:                              # Windows
+        pass
+    try:
+        import psutil  # type: ignore[import-untyped]
+        return int(getattr(psutil.Process().memory_info(), "peak_wset", 0))
+    except ImportError:
+        return 0
+
+
 def _on_signal(signum: int, frame: Any) -> None:  # noqa: ARG001
     raise Terminated()
 
@@ -368,8 +382,7 @@ def run(cfg: dict[str, Any], output: Path, threads: int) -> int:
     emit({"event": "stage", "stage": "write", "message": "Sonuçlar yazılıyor"})
     delay(0.05)
     total = time.monotonic() - _T0
-    import resource
-    peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+    peak = peak_memory()
     tmp = output.with_name(output.name + ".tmp")
     write_result(
         tmp, vertices=v, triangles=t, theta_deg=th_i, phi_deg=ph_i, polarizations=pols, sigma_m2=sigma,

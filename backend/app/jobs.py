@@ -5,14 +5,14 @@ import asyncio
 import collections
 import json
 import logging
-import signal
+import time
 from pathlib import Path
 from typing import Any, Optional, TextIO
 
 from .geometry_service import now_iso
 from .settings import Settings
-from .storage import Store
-from .targets import JobSpec, LocalTarget
+from .storage import Store, read_json, write_json_atomic
+from .targets import SOLVER_LOG, SOLVER_OUT, Handle, JobSpec, JobState, LocalTarget
 
 log = logging.getLogger("rka.jobs")
 
@@ -23,11 +23,52 @@ STAGE_RANGE = {
     "farfield": (0.95, 0.98), "write": (0.98, 1.0),
 }
 RESTART_MESSAGE = "İş yarıda kesildi: sunucu yeniden başlatıldı"
+RUN_FILE = "run.json"                  # handle of the started job; with solver.out only there while the job runs
+MAX_LINE = 16 * 1024 * 1024
 
 
 def initial_progress() -> dict[str, Any]:
     return {"stage": "queued", "fraction": 0.0, "excitation": None, "n_excitations": None,
             "iteration": None, "residual": None}
+
+
+class LineReader:
+    """Complete lines of a growing file."""
+
+    def __init__(self, path: Path):
+        self.path, self.pos, self.buf = path, 0, b""
+        self.overrun = False                   # a line longer than MAX_LINE: nothing is read any more
+
+    def read(self, final: bool = False) -> list[bytes]:
+        """The lines written since the last call; ``final``: also a last line without a newline."""
+        out: list[bytes] = []
+        try:
+            with open(self.path, "rb") as fh:
+                fh.seek(self.pos)
+                while not self.overrun:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    self.pos += len(chunk)
+                    *lines, self.buf = (self.buf + chunk).split(b"\n")
+                    out += lines
+                    self.overrun = len(self.buf) > MAX_LINE
+        except OSError:
+            pass
+        if final and self.buf and not self.overrun:
+            out.append(self.buf)
+            self.buf = b""
+        return out
+
+
+def tail_lines(path: Path, n: int = 20) -> list[str]:
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 65536))
+            return [x.decode("utf-8", errors="replace").rstrip() for x in fh.read().splitlines()[-n:]]
+    except OSError:
+        return []
 
 
 class JobManager:
@@ -37,13 +78,13 @@ class JobManager:
         self.target = LocalTarget(settings)
         self._queue: Optional[asyncio.Queue[str]] = None
         self._workers: list[asyncio.Task[None]] = []
-        self._procs: dict[str, asyncio.subprocess.Process] = {}
+        self._handles: dict[str, Handle] = {}          # started jobs
         self._cancel: set[str] = set()
         self._finished: dict[str, asyncio.Event] = {}
         self._subs: dict[str, set[asyncio.Queue[Optional[dict[str, Any]]]]] = {}
         self._events: dict[str, list[dict[str, Any]]] = {}
         self._fh: dict[str, TextIO] = {}
-        self._stderr_tail: dict[str, collections.deque[str]] = {}
+        self._bad_lines: dict[str, collections.deque[str]] = {}
         self._closing = False
         self._last_err: dict[str, Optional[str]] = {}
         self._bg: set[asyncio.Task[None]] = set()
@@ -55,13 +96,50 @@ class JobManager:
         pending: list[dict[str, Any]] = []
         for job in list(self.store.jobs.values()):
             if job["status"] == "running":
-                self._mark_failed_on_restart(job)
+                try:
+                    await self._recover(job)
+                except Exception:  # noqa: BLE001 - one broken folder must not stop the server
+                    log.exception("iş %s kurtarılamadı", job["id"])
+                    self._mark_failed_on_restart(job)
             elif job["status"] == "queued":
                 pending.append(job)
         for job in sorted(pending, key=lambda j: j["created_at"]):
             self._queue.put_nowait(job["id"])
         for i in range(self.settings.max_jobs):
             self._workers.append(asyncio.create_task(self._worker(), name=f"rka-job-worker-{i}"))
+
+    async def _recover(self, job: dict[str, Any]) -> None:
+        """A job that was running when the server ended: follow it again if its process still runs, take over the
+        result if it finished in the meantime, else mark it failed."""
+        jid = job["id"]
+        handle = read_json(self.store.job_dir(jid) / RUN_FILE)
+        if not isinstance(handle, dict) or not self.target.attach(handle):
+            self._mark_failed_on_restart(job)
+            return
+        self._handles[jid] = handle
+        if handle.get("cancel"):
+            self._cancel.add(jid)
+        self._replay(job)
+        if self.target.poll(handle).running:
+            log.info("iş %s hâlâ çalışıyor: izlemeye devam ediliyor", jid)
+            assert self._queue is not None
+            self._queue.put_nowait(jid)
+        else:
+            handle["ended_offline"] = True
+            await self._follow(job, handle)
+
+    def _replay(self, job: dict[str, Any]) -> None:
+        """solver.out is read from its start again: keep only the status records of events.jsonl."""
+        jid = job["id"]
+        keep = [ev for ev in self.snapshot(jid) if ev.get("event") == "status"]
+        path = self.store.job_dir(jid) / "events.jsonl"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(json.dumps(ev, ensure_ascii=False) + "\n" for ev in keep), encoding="utf-8")
+        tmp.replace(path)
+        self._events[jid] = keep
+        self._finished[jid] = asyncio.Event()
+        job["progress"] = initial_progress()
+        job["progress"]["stage"] = "start"
 
     def _mark_failed_on_restart(self, job: dict[str, Any]) -> None:
         job["status"] = "failed"
@@ -76,20 +154,23 @@ class JobManager:
             pass
 
     async def stop(self) -> None:
-        """Server shutdown: stop children; running jobs stay 'running' on disk and are
-        marked failed by the next startup (restart recovery)."""
+        """Server shutdown: stop the solvers (unless the target keeps them); running jobs stay 'running' on disk
+        and are followed again or marked failed by the next startup."""
         self._closing = True
-        for proc in list(self._procs.values()):
-            self._signal(proc, signal.SIGTERM)
-        deadline = self.settings.kill_timeout_s
-        for proc in list(self._procs.values()):
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=deadline)
-            except asyncio.TimeoutError:
-                self._signal(proc, signal.SIGKILL)
-        for w in self._workers:
-            w.cancel()
-        await asyncio.gather(*self._workers, return_exceptions=True)
+        if not self.target.detached:
+            for jid, handle in list(self._handles.items()):
+                self._save_handle(jid, server_stop=True)
+                await asyncio.to_thread(self.target.stop, handle)
+            for handle in list(self._handles.values()):
+                t_end = time.monotonic() + self.settings.kill_timeout_s
+                while (await asyncio.to_thread(self.target.poll, handle)).running:
+                    if time.monotonic() > t_end:
+                        await asyncio.to_thread(self.target.stop, handle, True)
+                        break
+                    await asyncio.sleep(0.05)
+        for t in (*self._workers, *self._bg):
+            t.cancel()
+        await asyncio.gather(*self._workers, *self._bg, return_exceptions=True)
         self._workers.clear()
         for jid in list(self._subs):
             self._close_subscribers(jid)
@@ -118,9 +199,9 @@ class JobManager:
             return job
         self._cancel.add(job_id)
         ev = self._finished.get(job_id)
-        proc = self._procs.get(job_id)
-        if proc is not None:
-            self._terminate(proc)
+        if job_id in self._handles:
+            self._save_handle(job_id, cancel=True)
+            self._terminate(job_id)
         if ev is not None:
             try:
                 await asyncio.wait_for(ev.wait(), timeout=self.settings.kill_timeout_s + 5)
@@ -167,26 +248,26 @@ class JobManager:
         self.store.delete_job(job_id)
 
     # ------------------------------------------------------------------ internals
-    @staticmethod
-    def _signal(proc: asyncio.subprocess.Process, sig: int) -> None:
-        if proc.returncode is None:
-            try:
-                proc.send_signal(sig)
-            except ProcessLookupError:
-                pass
+    def _save_handle(self, job_id: str, **flags: Any) -> None:
+        handle = self._handles[job_id]
+        handle.update(flags)
+        try:
+            write_json_atomic(self.store.job_dir(job_id) / RUN_FILE, handle)
+        except OSError as exc:
+            log.warning("%s yazılamadı: %s", RUN_FILE, exc)
 
-    def _terminate(self, proc: asyncio.subprocess.Process) -> None:
-        """SIGTERM now, SIGKILL after the grace period."""
-        self._signal(proc, signal.SIGTERM)
-
-        async def _killer() -> None:
+    def _terminate(self, job_id: str) -> None:
+        """Ask the solver to end now, kill it after the grace period."""
+        async def _end() -> None:
+            handle, done = self._handles[job_id], self._finished[job_id]
+            await asyncio.to_thread(self.target.stop, handle)
             try:
-                await asyncio.wait_for(proc.wait(), timeout=self.settings.kill_timeout_s)
+                await asyncio.wait_for(done.wait(), timeout=self.settings.kill_timeout_s)
             except asyncio.TimeoutError:
                 log.warning("çözücü SIGTERM'e yanıt vermedi; SIGKILL gönderiliyor")
-                self._signal(proc, signal.SIGKILL)
+                await asyncio.to_thread(self.target.stop, handle, True)
 
-        t = asyncio.create_task(_killer())
+        t = asyncio.create_task(_end())
         self._bg.add(t)
         t.add_done_callback(self._bg.discard)
 
@@ -233,7 +314,13 @@ class JobManager:
         if fh:
             fh.close()
         self._cancel.discard(jid)
-        self._procs.pop(jid, None)
+        self._handles.pop(jid, None)
+        self._bad_lines.pop(jid, None)
+        for name in (RUN_FILE, SOLVER_OUT):
+            try:
+                (self.store.job_dir(jid) / name).unlink(missing_ok=True)
+            except OSError:
+                pass
         done = self._finished.get(jid)
         if done:
             done.set()
@@ -292,23 +379,21 @@ class JobManager:
                 if job and job["status"] not in TERMINAL:
                     self._finish(job, "failed", f"İç hata: {exc}")
 
-    async def _drain_stderr(self, jid: str, stream: asyncio.StreamReader, log_path: Path) -> None:
-        tail = self._stderr_tail.setdefault(jid, collections.deque(maxlen=20))
-        with open(log_path, "ab") as fh:
-            while True:
-                chunk = await stream.readline()
-                if not chunk:
-                    break
-                fh.write(chunk)
-                fh.flush()
-                tail.append(chunk.decode("utf-8", errors="replace").rstrip())
+    def _submit(self, jid: str, spec: JobSpec) -> None:
+        self._handles[jid] = self.target.submit(spec)
+        self._save_handle(jid)
 
     async def _run_job(self, jid: str) -> None:
         job = self.store.jobs.get(jid)
-        if self._closing or job is None or job["status"] != "queued":
+        if self._closing or job is None:
+            return
+        if job["status"] == "running" and jid in self._handles:          # found again after a server restart
+            if jid in self._cancel:
+                self._terminate(jid)
+            await self._follow(job, self._handles[jid])
+            return
+        if job["status"] != "queued":
             return  # shutting down (stays queued on disk), or cancelled/deleted while queued
-        d = self.store.job_dir(jid)
-        result = d / "result.h5"
         job["status"] = "running"
         job["started_at"] = now_iso()
         job["progress"] = initial_progress()
@@ -318,28 +403,29 @@ class JobManager:
         if jid not in self._events:
             self._events[jid] = []
         self._publish(jid, {"event": "status", "status": "running"})
-
+        spec = JobSpec("solve", jid, self.store.job_dir(jid), threads=self.settings.solver_threads)
         try:
-            proc = await self.target.open_solver(JobSpec("solve", jid, d, threads=self.settings.solver_threads))
+            await asyncio.to_thread(self._submit, jid, spec)
         except OSError as exc:
             self._finish(job, "failed", f"Çözücü başlatılamadı: {exc}")
             return
-        self._procs[jid] = proc
         if jid in self._cancel:
-            self._terminate(proc)
-        assert proc.stdout is not None and proc.stderr is not None
-        err_task = asyncio.create_task(self._drain_stderr(jid, proc.stderr, d / "solver.log"))
-        overrun = False
-        try:
-            while True:
-                try:
-                    raw = await proc.stdout.readline()
-                except (ValueError, asyncio.LimitOverrunError):
-                    overrun = True
-                    self._terminate(proc)
-                    break
-                if not raw:
-                    break
+            self._terminate(jid)
+        await self._follow(job, self._handles[jid])
+
+    async def _follow(self, job: dict[str, Any], handle: Handle) -> None:
+        """Publish the events of a started job until it ends, then decide its outcome."""
+        jid = job["id"]
+        reader = LineReader(self.store.job_dir(jid) / SOLVER_OUT)
+        seen_done = False
+
+        def advance() -> tuple[JobState, list[bytes]]:
+            st = self.target.poll(handle)              # before the read: nothing is written after the end
+            return st, reader.read(final=not st.running)
+
+        while True:
+            state, lines = await asyncio.to_thread(advance)
+            for raw in lines:
                 line = raw.decode("utf-8", errors="replace").strip()
                 if not line:
                     continue
@@ -348,24 +434,33 @@ class JobManager:
                     if not isinstance(ev, dict) or "event" not in ev:
                         raise ValueError
                 except ValueError:
-                    self._stderr_tail.setdefault(jid, collections.deque(maxlen=20)).append("stdout: " + line[:200])
+                    self._bad_lines.setdefault(jid, collections.deque(maxlen=20)).append("stdout: " + line[:200])
                     continue
                 self._apply_event(job, ev)
                 self._publish(jid, ev)
-            rc = await proc.wait()
-            await err_task
-        except asyncio.CancelledError:
-            self._terminate(proc)
-            raise
+                seen_done = seen_done or ev["event"] == "done"
+            if not state.running:
+                break
+            if reader.overrun and not handle.get("overrun"):
+                handle["overrun"] = True
+                self._terminate(jid)
+            await asyncio.sleep(self.target.poll_s)
         if self._closing:
-            return  # leave state as is; restart recovery handles it
-        # --- decide the outcome
+            return  # leave state as is; the next startup handles it
+        await self._decide(job, handle, state.exit_code, seen_done, reader.overrun)
+
+    async def _decide(self, job: dict[str, Any], handle: Handle, rc: Optional[int], seen_done: bool,
+                      overrun: bool) -> None:
+        jid = job["id"]
+        d = self.store.job_dir(jid)
+        result = d / "result.h5"
         last_err = self._last_err.pop(jid, None)
-        tail = list(self._stderr_tail.pop(jid, []))
         if jid in self._cancel:
             self._finish(job, "cancelled", None)
             result.unlink(missing_ok=True)
             return
+        if rc is None and seen_done:
+            rc = 0                     # not our child (server restarted): the exit code is unknown, "done" comes last
         if rc == 0 and result.is_file() and not overrun:
             ok, info = await asyncio.to_thread(self._inspect_result, result)
             if ok:
@@ -376,13 +471,18 @@ class JobManager:
                 return
             self._finish(job, "failed", f"Sonuç dosyası geçersiz: {info}")
             return
+        tail = (tail_lines(d / SOLVER_LOG) + list(self._bad_lines.get(jid, ())))[-20:]
         if overrun:
             msg = "Çözücü çıktısı beklenmedik biçimde büyük bir satır içeriyor"
         elif rc == 0:
             msg = "Çözücü başarıyla çıktı ancak sonuç dosyası üretilmedi"
+        elif rc is None and (handle.get("server_stop") or handle.get("ended_offline") and not last_err):
+            msg = RESTART_MESSAGE
         else:
-            how = f"{-rc} numaralı sinyal ile" if rc < 0 else f"{rc} koduyla"
-            msg = f"Çözücü {how} sonlandı"
+            if rc is None:
+                msg = "Çözücü sonlandı"
+            else:
+                msg = f"Çözücü {-rc} numaralı sinyal ile sonlandı" if rc < 0 else f"Çözücü {rc} koduyla sonlandı"
             if last_err:
                 msg += f": {last_err}"
             elif tail:

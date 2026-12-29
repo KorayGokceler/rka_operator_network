@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+SOLVER_OUT = "solver.out"        # stdout of the solver (JSON Lines) while the job runs
+SOLVER_LOG = "solver.log"        # stderr
+
 Handle = dict[str, Any]          # JSON-able description of a started job, enough to find it again
 
 
@@ -35,6 +38,8 @@ class Target(ABC):
     id: str = ""
     kind: str = ""
     label: str = ""
+    poll_s: float = 1.0          # how often the state of a running job is read
+    detached: bool = False       # its solver jobs go on when the server is shut down
 
     @abstractmethod
     def probe(self) -> dict[str, Any]:
@@ -43,6 +48,10 @@ class Target(ABC):
     @abstractmethod
     def submit(self, spec: JobSpec) -> Handle:
         """Start the job of ``spec.dir``; it must survive the end of this process."""
+
+    @abstractmethod
+    def attach(self, handle: Handle) -> bool:
+        """After a server restart: can the job of ``handle`` be followed again from here (running or not)?"""
 
     @abstractmethod
     def poll(self, handle: Handle) -> JobState:

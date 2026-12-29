@@ -1,30 +1,31 @@
 """This machine: jobs are child processes in their own session."""
 from __future__ import annotations
 
-import asyncio
 import os
 import platform
-import signal
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from .. import REPO_ROOT
 from . import procs
-from .base import Handle, JobSpec, JobState, Target
+from .base import SOLVER_LOG, SOLVER_OUT, Handle, JobSpec, JobState, Target
 
 
 class LocalTarget(Target):
     id = "local"
     kind = "local"
     label = "Bu bilgisayar"
+    poll_s = 0.1
 
     def __init__(self, settings: Any):
         self.settings = settings
-        self._children: dict[int, subprocess.Popen] = {}       # pid -> our child, reaped by poll()
+        # a solver is stopped together with the server unless RKA_KEEP_JOBS=1; training runs always go on
+        self.detached = os.environ.get("RKA_KEEP_JOBS", "").strip() in ("1", "true", "yes")
+        self._children: dict[int, tuple[subprocess.Popen, Optional[float]]] = {}       # pid -> (our child, start time)
         self._lock = threading.Lock()
 
     # ---------------------------------------------------------------------------------------------- hardware
@@ -61,51 +62,51 @@ class LocalTarget(Target):
         return cmd + (["--resume", spec.resume] if spec.resume else []), env
 
     # ---------------------------------------------------------------------------------------------- jobs
-    async def open_solver(self, spec: JobSpec) -> asyncio.subprocess.Process:
-        """The solver with piped stdout (events) / stderr (log), read by JobManager."""
-        return await asyncio.create_subprocess_exec(
-            *self.solver_command(spec), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024, start_new_session=True)
-
     def submit(self, spec: JobSpec) -> Handle:
-        if spec.kind != "train":
+        if spec.kind == "solve":
+            # files instead of pipes: the solver neither fails nor loses events when the server goes away
+            cmd = self.solver_command(spec)
+            with open(spec.dir / SOLVER_OUT, "wb") as out, open(spec.dir / SOLVER_LOG, "ab") as err:
+                proc = procs.spawn(cmd, stdout=out, stderr=err)
+        elif spec.kind == "train":
+            cmd, env = self._train_command(spec)
+            with open(spec.dir / "train.log", "ab") as logf:
+                if spec.resume:
+                    t = time.strftime("%Y-%m-%d %H:%M:%S")
+                    logf.write(f"\n===== devam: {t} ({Path(spec.resume).name}) =====\n".encode())
+                    logf.flush()
+                proc = procs.spawn(cmd, cwd=str(spec.dir), env=env, stdout=logf, stderr=subprocess.STDOUT)
+        else:
             raise ValueError(f"bilinmeyen iş türü: {spec.kind}")
-        cmd, env = self._train_command(spec)
-        with open(spec.dir / "train.log", "ab") as logf:
-            if spec.resume:
-                logf.write(f"\n===== devam: {time.strftime('%Y-%m-%d %H:%M:%S')} ({Path(spec.resume).name}) =====\n".encode())
-                logf.flush()
-            proc = subprocess.Popen(cmd, cwd=str(spec.dir), env=env, stdout=logf, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        start = procs.start_time(proc.pid)
         with self._lock:
-            self._children[proc.pid] = proc
-        return {"dir": str(spec.dir), "pid": proc.pid, "pid_start": procs.start_time(proc.pid), "command": cmd,
-                "host": procs.host_name()}
+            self._children[proc.pid] = (proc, start)
+        return {"pid": proc.pid, "pid_start": start, "command": cmd, "host": procs.host_name()}
+
+    def attach(self, handle: Handle) -> bool:
+        return handle.get("host") == procs.host_name() and bool(handle.get("pid"))
 
     def poll(self, handle: Handle) -> JobState:
-        pid = handle.get("pid")
+        pid, start = handle.get("pid"), handle.get("pid_start")
         with self._lock:
-            proc = self._children.get(pid)              # type: ignore[arg-type]
+            proc, started = self._children.get(pid, (None, None))              # type: ignore[arg-type]
         if proc is not None:
-            rc = proc.poll()
-            if rc is not None:
-                with self._lock:
-                    self._children.pop(proc.pid, None)          # reaped (no zombie)
-                return JobState(False, rc)
-        return JobState(procs.pid_alive(pid, handle.get("pid_start")))
+            if start != started:                         # a job of an earlier process with the same pid
+                return JobState(False)
+            rc = proc.poll()                             # reaps the child (no zombie)
+            return JobState(rc is None, rc)
+        return JobState(procs.pid_alive(pid, start))
 
     def stop(self, handle: Handle, force: bool = False) -> None:
-        if force:
-            procs.send(int(handle["pid"]), signal.SIGKILL, group=True)
-        else:
-            procs.send(int(handle["pid"]), signal.SIGTERM)
+        if self.poll(handle).running:
+            procs.end(int(handle["pid"]), force)
 
     def kill_children(self) -> None:
         with self._lock:
-            children, self._children = list(self._children.values()), {}
+            children, self._children = [p for p, _ in self._children.values()], {}
         for proc in children:
             if proc.poll() is None:
-                procs.send(proc.pid, signal.SIGKILL, group=True)
+                procs.end(proc.pid, force=True)
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
