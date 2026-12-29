@@ -976,6 +976,8 @@ export const en: Strings = {
       },
       otherDesign: 'The computation of the previous settings is still running',
       cancelled: 'Computation stopped.',
+      cutPartial: (i, n) => `RCS cut incomplete: ${i} / ${n} angles`,
+      resume: 'Continue',
       noModel: 'No model has been trained on this dataset yet. You can change the shape and look at the solver results of the designs in the dataset.',
       noModelCustom: 'The current of your own design can only be computed with a model.',
       preview: 'Preview',

@@ -447,6 +447,8 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
     </div>
   );
   const jobError = startError ?? (jobHere && job?.state === 'failed' ? bt(job.error ?? '') : null);
+  // stopped while the cut was being filled in: the curve on the screen has only some of its angles
+  const partial = entry && model && jobHere && !running && !starting && asked.current === wish && job?.state !== 'done' ? { done: job?.cut?.done ?? 0, total: job?.cut?.total ?? 0 } : null;
   const canStart = !invalid && !starting && !(running && jobHere) && !entry && (!!model || !!source);
   const footer = (
     <>
@@ -471,6 +473,14 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
       {entry && !running && (
         <div className="small muted" data-testid="uav-finished">
           {U.unknowns(entry.n_unknowns.toLocaleString(getLocale()))}
+        </div>
+      )}
+      {partial && (
+        <div className="row" style={{ justifyContent: 'space-between' }} data-testid="uav-partial">
+          <span className="small muted">{partial.total ? U.cutPartial(partial.done, partial.total) : U.cancelled}</span>
+          <button type="button" className="btn sm" data-testid="uav-resume" onClick={compute}>
+            {U.resume}
+          </button>
         </div>
       )}
       {!entry && !(running && jobHere) && (

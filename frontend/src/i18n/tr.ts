@@ -990,6 +990,8 @@ export const tr = {
       } as Record<string, string>,
       otherDesign: 'Önceki ayarların hesabı sürüyor',
       cancelled: 'Hesap durduruldu.',
+      cutPartial: (i: number, n: number) => `RCS kesiti yarım: ${i} / ${n} açı`,
+      resume: 'Sürdür',
       noModel: 'Bu veri seti için eğitilmiş model henüz yok. Şekli değiştirebilir, veri setindeki tasarımların çözücü sonuçlarına bakabilirsiniz.',
       noModelCustom: 'Kendi tasarımınızın akımı ancak bir modelle hesaplanır.',
       preview: 'Önizleme',

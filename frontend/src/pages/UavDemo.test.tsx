@@ -219,6 +219,23 @@ describe('live design of the UAV', () => {
     expect(s.bodies.some((b) => b.url.endsWith('/jobs/j1/cancel'))).toBe(true);
   });
 
+  it('a stopped RCS cut is marked as incomplete and can be continued', async () => {
+    const s = renderPage(family([RUN]));
+    await waitFor(() => expect(screen.getByTestId('uav-compute')).toBeEnabled());
+    const cut = { phi_deg: [0, 17.4], co_dbsm: [1, 2], cross_dbsm: [0, 0], frequency_hz: 9.65e9, pol: 'theta', done: 2, total: 38 };
+    s.finished = [{ key: 'k1', design: 'd1', n_unknowns: 9, runs: ['/m/uav'], params: D1 }];
+    s.job = { ready: true, stage: 'cut', cut };
+    fireEvent.click(screen.getByTestId('uav-compute'));
+    await waitFor(() => expect(screen.getByTestId('demo-viewer')).toHaveAttribute('data-colored', '1'));
+    fireEvent.click(screen.getByTestId('uav-cancel'));
+    expect(await screen.findByTestId('uav-partial')).toHaveTextContent('RCS kesiti yarım: 2 / 38 açı');
+    expect(calls(s, '/compute')).toHaveLength(1);
+    s.job = { ready: true, stage: 'cut', state: 'done', cut: { ...cut, done: 38 } };
+    fireEvent.click(screen.getByTestId('uav-resume'));
+    await waitFor(() => expect(screen.queryByTestId('uav-partial')).toBeNull());
+    expect(calls(s, '/compute')).toHaveLength(2);
+  });
+
   it('without a model it says so and shows solver results of data set designs only', async () => {
     const s = renderPage(family([]));
     expect(await screen.findByTestId('demo-no-model')).toHaveTextContent('Bu veri seti için eğitilmiş model henüz yok.');
