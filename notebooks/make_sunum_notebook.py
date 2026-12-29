@@ -1,6 +1,8 @@
 """Writes notebooks/rka_sunum.ipynb: the whole UI (solver + backend + frontend + surrogate) from ONE Colab cell.
 
     python notebooks/make_sunum_notebook.py
+
+This file is the source: edit INTRO / CELL here and regenerate (backend/tests/test_notebooks.py compares both).
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ INTRO = """# RKA arayüzü — tek hücre (sunum)
 1. Google Drive'ı bağlar (izin penceresini onaylayın).
 2. Depoyu indirir / günceller, gerekli paketleri kurar.
 3. Çözücüyü ve arayüzü derler — sonuçlar Drive'da `rka/.cache` altında saklanır, ikinci açılışta derleme yapılmaz.
+   Saklanan çözücü her açılışta küçük bir çözümle denenir; bu makinede çalışmazsa yeniden derlenir.
 4. Arayüzü başlatır ve bağlantıyı yazar.
 
 Arayüz yalnızca Drive'daki **`MyDrive/rka`** klasörünü (alt klasörleriyle) tarar: shard dosyalarını
@@ -23,11 +26,15 @@ dosyalar okunur. Eğitilmiş modeller `MyDrive/rka/models` (ve `rka` altında `c
 altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
 `MyDrive/rka/models` altına yazılır. GPU'lu bir çalışma zamanı (L4/A100/T4) seçerseniz model tahmini GPU'da yapılır.
 
+**GENEL_BAGLANTI** işaretlenirse bir Cloudflare tüneli açılır; tünelden gelen her istek anahtar ister
+(Colab gizli değişkeni `RKA_TUNNEL_TOKEN`, yoksa her çalıştırmada yeni bir anahtar üretilir). Colab'ın kendi
+bağlantısı yalnızca sizin Google hesabınızla açıldığı için anahtar istemez.
+
 Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
 """
 
 CELL = r'''#@title ▶ RKA arayüzünü başlat { display-mode: "form" }
-BRANCH = "demo/sunum"  #@param {type:"string"}
+BRANCH = "surrogate/abupt"  #@param {type:"string"}
 DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
@@ -77,7 +84,9 @@ step(f"kod: {BRANCH} @ {COMMIT[:80]}")
 
 def tree_key(*paths):
     """Cache key: the git tree hash of the given paths (unchanged sources -> no rebuild)."""
-    return sh(f"git -C {ROOT} rev-parse " + " ".join(f"HEAD:{p}" for p in paths)).replace("\n", "")[:24]
+    import hashlib
+    trees = sh(f"git -C {ROOT} rev-parse " + " ".join(f"HEAD:{p}" for p in paths)).split()
+    return trees[0][:24] if len(trees) == 1 else hashlib.sha1(" ".join(trees).encode()).hexdigest()[:24]
 
 # 3) sistem paketleri + python paketleri (bir kez)
 if IN_COLAB and not os.path.exists("/content/.rka_apt_ok"):
@@ -85,25 +94,62 @@ if IN_COLAB and not os.path.exists("/content/.rka_apt_ok"):
        "libhdf5-dev nlohmann-json3-dev libglu1-mesa libxcursor1 libxft2 libxinerama1 > /dev/null")
     open("/content/.rka_apt_ok", "w").close()
     step("apt paketleri kuruldu")
-pip_mark = os.path.join(WORK, f".pip_{tree_key('python', 'surrogate')}")
+pip_mark = os.path.join(WORK, f".pip_{tree_key('backend/requirements.txt', 'python', 'surrogate')}")
 if not os.path.exists(pip_mark):
-    sh(f"{sys.executable} -m pip install -q -e {ROOT}/python -e {ROOT}/surrogate fastapi 'uvicorn[standard]' "
-       "python-multipart h5py gmsh psutil nvidia-ml-py pyyaml 'pytorch-lightning>=2.0'")
+    # Colab's own torch satisfies surrogate/pyproject.toml and stays
+    sh(f"{sys.executable} -m pip install -q -r {ROOT}/backend/requirements.txt -e {ROOT}/python -e {ROOT}/surrogate")
     open(pip_mark, "w").close()
     step("python paketleri kuruldu")
 
 # 4) çözücü (Drive önbelleği)
-solver_cache = os.path.join(CACHE, "solver", tree_key("core", "apps", "CMakeLists.txt"))
-RKA_SOLVE = os.environ.get("RKA_SOLVER_PATH") or os.path.join(solver_cache, "rka_solve")
-if not os.path.exists(RKA_SOLVE):
-    b = os.path.join(ROOT, "build", "colab")
-    step(f"çözücü derleniyor ({NPROC} çekirdek, ilk seferde ~5-10 dk)…")
-    sh(f"cmake -S {ROOT} -B {b} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=OFF > /dev/null")
-    sh(f"cmake --build {b} -j{NPROC} --target rka_solve > /dev/null")
-    os.makedirs(solver_cache, exist_ok=True)
-    shutil.copy2(os.path.join(b, "apps", "rka_solve", "rka_solve"), RKA_SOLVE)
-os.chmod(RKA_SOLVE, 0o755)
-step("çözücü hazır")
+def solver_error(path):
+    """Tiny test solves on this machine: "" = works, else why not (other CPU, missing library, damaged copy)."""
+    p = subprocess.run([sys.executable, "-c", "import sys; from backend.app.settings import check_solver; "
+                        "print(check_solver(sys.argv[1]) or '')", path], cwd=ROOT, text=True, capture_output=True)
+    return p.stdout.strip() if p.returncode == 0 else p.stderr.strip()[-500:]
+
+def cpu_target():
+    """(cache key part, cmake flags): one binary per instruction set level (Colab has CPUs with and without AVX-512),
+    for a CPU without AVX2 one for exactly this CPU."""
+    import hashlib, platform
+    flags = set()
+    if os.path.exists("/proc/cpuinfo"):
+        for line in open("/proc/cpuinfo"):
+            if line.split(":")[0].strip().lower() in ("flags", "features"):
+                flags = set(line.split(":", 1)[1].split()); break
+    if platform.machine() == "x86_64" and {"avx2", "fma", "bmi1", "bmi2", "f16c", "movbe"} <= flags:
+        v4 = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"} <= flags
+        level = "x86-64-v4" if v4 else "x86-64-v3"
+        return level, f"-DRKA_NATIVE=OFF -DRKA_ARCH={level}"
+    return f"{platform.machine()}-{hashlib.sha1(' '.join(sorted(flags)).encode()).hexdigest()[:10]}", "-DRKA_NATIVE=ON"
+
+RKA_SOLVE = os.environ.get("RKA_SOLVER_PATH", "")
+if RKA_SOLVE:
+    err = solver_error(RKA_SOLVE)
+    if err:
+        raise RuntimeError(f"RKA_SOLVER_PATH={RKA_SOLVE} kullanılamıyor: {err}")
+else:
+    cpu_key, cpu_flags = cpu_target()
+    cached = os.path.join(CACHE, "solver", f"{tree_key('core', 'apps', 'CMakeLists.txt')}-{cpu_key}", "rka_solve")
+    RKA_SOLVE = os.path.join(WORK, "rka_solve")          # runs from the local disk, not from Drive
+    def install(src):
+        shutil.copyfile(src, RKA_SOLVE + ".new"); os.chmod(RKA_SOLVE + ".new", 0o755)
+        os.replace(RKA_SOLVE + ".new", RKA_SOLVE)
+        return solver_error(RKA_SOLVE)
+    err = install(cached) if os.path.exists(cached) else "önbellekte yok"
+    if err:
+        if os.path.exists(cached):
+            step(f"önbellekteki çözücü kullanılamıyor ({err})")
+        b = os.path.join(ROOT, "build", "colab")
+        step(f"çözücü derleniyor ({cpu_key}, {NPROC} çekirdek, ilk seferde ~5-10 dk)…")
+        sh(f"cmake -S {ROOT} -B {b} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=OFF {cpu_flags} > /dev/null")
+        sh(f"cmake --build {b} -j{NPROC} --target rka_solve > /dev/null")
+        err = install(os.path.join(b, "apps", "rka_solve", "rka_solve"))
+        if err:
+            raise RuntimeError(f"derlenen çözücü bu makinede çalışmıyor: {err}")
+        os.makedirs(os.path.dirname(cached), exist_ok=True)
+        shutil.copyfile(RKA_SOLVE, cached + ".new"); os.replace(cached + ".new", cached)
+step("çözücü hazır (deneme çözümü geçti)")
 
 # 5) arayüz (Drive önbelleği)
 dist_cache = os.path.join(CACHE, "frontend", tree_key("frontend"))
@@ -147,9 +193,21 @@ model_dirs = ":".join(dict.fromkeys(d for d in (DRIVE_MODELS.strip(), DRIVE_DATA
 env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{ROOT}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
            RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"), RKA_FRONTEND_DIST=DIST,
            RKA_DATASET_DIRS=data_dirs, RKA_MODEL_DIRS=model_dirs, RKA_SURROGATE_DEVICE=DEVICE,
-           RKA_CATALOG_CACHE=os.path.join(CACHE, "dataset_catalog.json"))
+           RKA_CATALOG_CACHE=os.path.join(CACHE, "dataset_catalog.json"),
+           RKA_EXPORT_DIR=os.path.join(DRIVE_DATA if DRIVE_OK else WORK, "exports"))   # Demo "PNG → Drive"
+TUNNEL_TOKEN = ""
+if GENEL_BAGLANTI:   # tunnel requests need this key: Colab secret RKA_TUNNEL_TOKEN, else a new one each run
+    import secrets
+    try:
+        from google.colab import userdata
+        TUNNEL_TOKEN = (userdata.get("RKA_TUNNEL_TOKEN") or "").strip()
+    except Exception:
+        TUNNEL_TOKEN = ""
+    TUNNEL_TOKEN = TUNNEL_TOKEN or secrets.token_urlsafe(24)
+    env["RKA_TUNNEL_TOKEN"] = TUNNEL_TOKEN
+    env["RKA_TRUST_LOCAL_PROXY"] = "1"   # the Colab port proxy (owner's Google login) needs no key, the tunnel does
 LOG = os.path.join(WORK, "backend.log")
-BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
+BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1",
                             "--port", str(PORT)], cwd=ROOT, env=env, stdout=open(LOG, "w"),
                            stderr=subprocess.STDOUT, start_new_session=True)
 for _ in range(90):
@@ -178,7 +236,11 @@ else:
     URL = f"http://localhost:{PORT}"
     print("Arayüz:", URL)
 
-if GENEL_BAGLANTI:   # başka bir bilgisayardan/telefondan açmak için herkese açık geçici adres
+try:
+    TUNNEL.terminate(); TUNNEL.wait(5)   # noqa: F821 (a previous run of this cell)
+except Exception:
+    pass
+if GENEL_BAGLANTI:   # başka bir bilgisayardan / Claude'dan erişim için anahtarlı geçici adres (Cloudflare tüneli)
     import re
     CF = os.path.join(WORK, "cloudflared")
     if not os.path.exists(CF):
@@ -190,14 +252,21 @@ if GENEL_BAGLANTI:   # başka bir bilgisayardan/telefondan açmak için herkese 
     for _ in range(60):
         m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(cf_log).read())
         if m:
-            print("🌐 Herkese açık adres:", m.group(0)); break
+            PUBLIC_URL = m.group(0)
+            print("🌐 Genel adres :", PUBLIC_URL)
+            print("   tarayıcıda  :", f"{PUBLIC_URL}/?token={TUNNEL_TOKEN}")
+            print("   anahtar     :", TUNNEL_TOKEN)
+            print("   Claude için : adresi sohbete yazın; anahtarı sohbete değil, Claude'un açtığı güvenli forma girin.")
+            break
         time.sleep(1)
+    else:
+        print(open(cf_log).read()[-2000:]); print("⚠️ tünel adresi alınamadı (günlük yukarıda)")
 step("tamam")
 '''
 
 
-def main() -> None:
-    nb = {
+def notebook() -> dict:
+    return {
         "nbformat": 4, "nbformat_minor": 0,
         "metadata": {"colab": {"provenance": [], "gpuType": "L4"}, "accelerator": "GPU",
                      "kernelspec": {"name": "python3", "display_name": "Python 3"},
@@ -208,8 +277,11 @@ def main() -> None:
              "source": CELL.splitlines(keepends=True)},
         ],
     }
+
+
+def main() -> None:
     out = Path(__file__).with_name("rka_sunum.ipynb")
-    out.write_text(json.dumps(nb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(notebook(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print("wrote", out)
 
 
