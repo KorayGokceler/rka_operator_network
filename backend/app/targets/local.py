@@ -20,6 +20,7 @@ class LocalTarget(Target):
     kind = "local"
     label = "Bu bilgisayar"
     poll_s = 0.1
+    kinds = ("solve", "train")
 
     def __init__(self, settings: Any):
         self.settings = settings
@@ -27,6 +28,8 @@ class LocalTarget(Target):
         self.detached = os.environ.get("RKA_KEEP_JOBS", "").strip() in ("1", "true", "yes")
         self._children: dict[int, tuple[subprocess.Popen, Optional[float]]] = {}       # pid -> (our child, start time)
         self._lock = threading.Lock()
+        self.max_jobs = settings.max_jobs
+        self.threads = settings.solver_threads
 
     # ---------------------------------------------------------------------------------------------- hardware
     def probe(self) -> dict[str, Any]:

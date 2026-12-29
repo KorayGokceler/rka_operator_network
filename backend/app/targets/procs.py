@@ -21,7 +21,8 @@ def spawn(cmd: Sequence[str], **kw: Any) -> subprocess.Popen:
             | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(list(cmd), stdin=subprocess.DEVNULL, **kw)
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    return subprocess.Popen(list(cmd), **kw)
 
 
 def start_time(pid: int) -> Optional[float]:
