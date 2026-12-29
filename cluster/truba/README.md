@@ -204,6 +204,7 @@ bash cluster/truba/send_hf.sh uav2_egitim.h5    # asks for the token once, then 
 ```
 
 In `notebooks/rka_sunum.ipynb` write the file name into `HF_DOSYA`.
+To keep a copy on Google Drive run `notebooks/hf_drive.ipynb` (CPU runtime, 50 GB free disk).
 
 ### Straight to Colab, without Google Drive
 
