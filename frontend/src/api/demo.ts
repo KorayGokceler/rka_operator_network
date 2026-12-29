@@ -16,9 +16,15 @@ export interface DemoParamSpec {
   lo: number;
   hi: number;
   default: number;
-  /** "deg" or "-" (relative change) */
+  /** "deg" or "-" (relative change); families with their own mesh per design also "m" and "factor" */
   unit: string;
   description: string;
+  /* only in families with their own mesh per design (kind "remesh"), whose values are absolute */
+  group?: string;
+  /** shown value = value * display_scale */
+  display_scale?: number;
+  /** the part is absent below this value */
+  none_below?: number | null;
 }
 
 export interface DemoModel {
@@ -38,6 +44,9 @@ export interface DemoModel {
 
 export interface DemoFamily {
   id: string;
+  /** morph: one mesh that follows the sliders; remesh: every design has its own mesh (api/uav.ts) */
+  kind?: 'morph' | 'remesh';
+  default_design?: string | null;
   name: string;
   family: string;
   profile: string;
@@ -50,7 +59,7 @@ export interface DemoFamily {
   phi_deg: number[];
   theta_deg: number[];
   polarizations: string[];
-  base_mesh: string;
+  base_mesh: string | null;
   base_ready: boolean;
   models: DemoModel[];
   other_models: DemoModel[];
@@ -237,20 +246,26 @@ export function decodeF16(u16: Uint16Array, scale = 1): Float32Array {
   return out;
 }
 
-export function parseDemoPayload(buf: ArrayBuffer, clientMs = 0): DemoPayload {
+/** Header and arrays of an "RKAD" payload; f16 arrays stay u16 (decodeF16). */
+export function readRkad<M>(buf: ArrayBuffer): { meta: M; raw: Record<string, Float32Array | Uint16Array | Uint32Array> } {
   const magic = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   if (buf.byteLength < 8 || String.fromCharCode(...magic) !== 'RKAD') throw new Error(getT().errors.demoCorrupt);
   const n = new DataView(buf).getUint32(4, true);
-  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, n))) as DemoMeta & {
-    arrays: { name: string; dtype: 'f32' | 'f16'; offset: number; count: number }[];
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, n))) as M & {
+    arrays: { name: string; dtype: 'f32' | 'f16' | 'u32'; offset: number; count: number }[];
   };
-  const raw: Record<string, Float32Array | Uint16Array> = {};
+  const raw: Record<string, Float32Array | Uint16Array | Uint32Array> = {};
   for (const a of meta.arrays) {
-    const bytes = a.count * (a.dtype === 'f32' ? 4 : 2);
+    const bytes = a.count * (a.dtype === 'f16' ? 2 : 4);
     if (a.offset + bytes > buf.byteLength) throw new Error(getT().errors.demoShort);
     const slice = buf.slice(a.offset, a.offset + bytes);
-    raw[a.name] = a.dtype === 'f32' ? new Float32Array(slice) : new Uint16Array(slice);
+    raw[a.name] = a.dtype === 'f32' ? new Float32Array(slice) : a.dtype === 'u32' ? new Uint32Array(slice) : new Uint16Array(slice);
   }
+  return { meta, raw };
+}
+
+export function parseDemoPayload(buf: ArrayBuffer, clientMs = 0): DemoPayload {
+  const { meta, raw } = readRkad<DemoMeta>(buf);
   const out: DemoPayload = { meta, clientMs };
   if (raw.vertices instanceof Float32Array) out.vertices = raw.vertices;
   if (raw.current instanceof Uint16Array) out.current = decodeF16(raw.current, meta.current?.max ?? 1);

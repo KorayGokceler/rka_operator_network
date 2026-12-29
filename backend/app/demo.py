@@ -24,6 +24,9 @@ geometry-branch inputs (``abupt_item_keys``: the same RWG indices for every morp
 on the morphed midpoints), and per (design, params, frequency) the results of ``model.encode`` (geometry + anchor
 branch) and ``model.decode_queries`` (all N RWGs as queries) are memoised across the excitation chunks and requests.
 
+Families without a base mesh (the parametric UAV: every design is meshed anew) are listed here as well, with
+``kind`` "remesh"; their previews, meshes and predictions are in ``demo_uav``.
+
 Everything heavy (families, base meshes, loaded models, design caches) lives in process memory.
 """
 from __future__ import annotations
@@ -76,11 +79,11 @@ class DemoError(RuntimeError):
 def pack(meta: dict[str, Any], arrays: Sequence[tuple[str, np.ndarray]]) -> bytes:
     """``RKAD`` | u32 json length | json | pad to 4 | arrays (each 4-byte aligned).
 
-    ``meta["arrays"]`` lists ``{name, dtype ("f32" | "f16"), offset, count}``; offsets count from the buffer start."""
+    ``meta["arrays"]`` lists ``{name, dtype ("f32" | "f16" | "u32"), offset, count}``; offsets count from the buffer start."""
     descs, blobs = [], []
     for name, a in arrays:
         a = np.ascontiguousarray(a)
-        dt = {np.dtype("float32"): "f32", np.dtype("float16"): "f16"}[a.dtype]
+        dt = {np.dtype("float32"): "f32", np.dtype("float16"): "f16", np.dtype("uint32"): "u32"}[a.dtype]
         b = a.astype(a.dtype.newbyteorder("<"), copy=False).tobytes()
         descs.append({"name": name, "dtype": dt, "count": int(a.size), "nbytes": len(b)})
         blobs.append(b + b"\0" * (-len(b) % 4))
@@ -106,7 +109,7 @@ def unpack(buf: bytes) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
     meta = json.loads(buf[8:8 + n])
     out = {}
     for d in meta["arrays"]:
-        dt = {"f32": "<f4", "f16": "<f2"}[d["dtype"]]
+        dt = {"f32": "<f4", "f16": "<f2", "u32": "<u4"}[d["dtype"]]
         out[d["name"]] = np.frombuffer(buf, dt, count=d["count"], offset=d["offset"])
     return meta, out
 
@@ -168,25 +171,42 @@ class ShardMeta:
     n_rwg: int
     n_tri: int
     has_base: bool
+    # families meshed anew for every design: the datagen profile's {base_geometry, scale, mesh_edge_m}
+    remesh: Optional[dict[str, Any]] = None
+
+
+def _remesh_info(a: Any, names: list[str]) -> Optional[dict[str, Any]]:
+    """{base_geometry, scale, mesh_edge_m} of a shard whose designs have their own meshes (uav), else None."""
+    from rka_py.geometry.families import kind_of_params
+    if kind_of_params(names) != "uav":
+        return None
+    try:
+        p = json.loads(_s(a.get("profile_json", "")) or "{}")
+    except ValueError:
+        p = {}
+    return {"base_geometry": str(p.get("base_geometry") or _s(a.get("base_geometry", ""))),
+            "scale": float(p.get("scale") or 1.0), "mesh_edge_m": float(p.get("mesh_edge_m") or 0.0)}
 
 
 def read_shard_meta(path: str) -> Optional[ShardMeta]:
     with h5py.File(path, "r") as f:
         a = f.attrs
-        if _s(a.get("format", "")) != "rka-surrogate" or "designs" not in f or "topology" not in f:
-            return None
-        topo = f["topology"]
-        if "triangles" not in topo or "rwg" not in topo:
+        if _s(a.get("format", "")) != "rka-surrogate" or "designs" not in f:
             return None
         names = [_s(x) for x in np.asarray(a.get("param_names", []))]
+        remesh = _remesh_info(a, names)
+        topo = f["topology"] if "topology" in f else {}
+        if remesh is None and ("triangles" not in topo or "rwg" not in topo):
+            return None
         return ShardMeta(
             path=path, family=_s(a.get("family", "")), profile=_s(a.get("profile_name", "")), param_names=names,
             lo=np.asarray(a.get("param_lo", np.zeros(len(names))), np.float64),
             hi=np.asarray(a.get("param_hi", np.zeros(len(names))), np.float64),
             freqs=np.asarray(a["frequencies_hz"], np.float64), theta=np.asarray(a["theta_deg"], np.float64),
             phi=np.asarray(a["phi_deg"], np.float64), pols=[_s(p) for p in np.asarray(a["polarizations"])],
-            n_rwg=int(topo["rwg"]["tri_plus"].shape[0]), n_tri=int(topo["triangles"].shape[0]),
-            has_base=("vertices" in topo or "base_vertices" in topo))
+            n_rwg=0 if remesh else int(topo["rwg"]["tri_plus"].shape[0]),      # remesh: differs from design to design
+            n_tri=0 if remesh else int(topo["triangles"].shape[0]),
+            has_base=("vertices" in topo or "base_vertices" in topo), remesh=remesh)
 
 
 @dataclass
@@ -205,6 +225,11 @@ class Family:
     morph: Any = None
     base_info: dict[str, Any] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def kind(self) -> str:
+        """"morph" (one base mesh that the sliders move) or "remesh" (every design has its own mesh, demo_uav)."""
+        return "remesh" if self.meta.remesh else "morph"
 
     @property
     def loaded(self) -> bool:
@@ -242,13 +267,16 @@ class Family:
 
 
 def family_key(m: ShardMeta) -> str:
+    if m.remesh:                       # no common mesh size: the recipe of the meshes and the angle grid instead
+        grid = [m.freqs.tolist(), int(m.phi.size), float(m.phi[0]), float(m.phi[-1]), float(m.theta[0])]
+        return hashlib.sha1(json.dumps([m.family, m.profile, m.remesh, grid, m.param_names]).encode()).hexdigest()[:12]
     return hashlib.sha1(json.dumps([m.family, m.profile, m.n_rwg, m.n_tri, m.param_names]).encode()).hexdigest()[:12]
 
 
-def morphable(m: ShardMeta) -> bool:
-    """The sliders need one mesh that a morph moves; families meshed anew for every design (uav) have none."""
+def offered(m: ShardMeta) -> bool:
+    """Families the page can show: a morph of one base mesh, or designs meshed anew from known parameters (uav)."""
     from rka_py.geometry.families import kind_of_params
-    return kind_of_params(m.param_names) not in (None, "uav")
+    return kind_of_params(m.param_names) is not None
 
 
 def _base_cache_path(cache_dir: Optional[Path], fam: Family) -> Optional[Path]:
@@ -867,7 +895,7 @@ class DemoService:
         groups: dict[str, list[ShardMeta]] = {}
         for f in sorted(files, key=lambda r: r["path"]):
             m = self._shard_meta(f["path"])
-            if m is None or not morphable(m):
+            if m is None or not offered(m):
                 continue
             k = family_key(m)
             self._fam_of_file[str(Path(m.path).resolve())] = k
@@ -880,10 +908,14 @@ class DemoService:
                 if old is not None and old.files == paths:
                     out[k] = old
                     continue
-                designs = []
+                designs, seen = [], set()
                 for m in metas:
                     for r in designs_of.get(m.path) or []:
+                        if m.remesh and r["id"] in seen:       # the same design in a second file (shards + their subset)
+                            continue
+                        seen.add(r["id"])
                         designs.append({"id": r["id"], "file": m.path, "split": r.get("split", "?"),
+                                        "n_unknowns": int(r.get("n_unknowns") or 0),
                                         "params": [float(r.get("params", {}).get(n, 0.0)) for n in m.param_names],
                                         "freqs": [float(x) for x in (r.get("frequencies_hz") or [])]})
                 m0 = metas[0]
@@ -899,6 +931,8 @@ class DemoService:
         fam = self.families.get(fid)
         if fam is None:
             raise DemoError(f"aile bulunamadı: {fid}", 404)
+        if fam.kind == "remesh":
+            raise DemoError("bu veri setinde ortak ağ yok: her tasarımın kendi ağı var")
         return load_family(fam, self.cache_dir)
 
     def run_config(self, run: str) -> dict[str, Any]:
@@ -932,12 +966,15 @@ class DemoService:
         return sorted(out, key=lambda m: (rank[m["match"]], m["val_loss"] is None, m["val_loss"] or 0.0, m["name"]))
 
     def describe(self, fam: Family, runs: Sequence[dict[str, Any]], all_runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        if fam.kind == "remesh":
+            from .demo_uav import describe
+            return describe(fam, self.models_for(fam, runs))
         m = fam.meta
         theta = np.unique(np.round(m.theta, 9))
         models = self.models_for(fam, runs)
         known = {x["path"] for x in models}
         return {
-            "id": fam.id, "name": fam.name, "family": fam.family, "profile": fam.profile,
+            "id": fam.id, "kind": fam.kind, "name": fam.name, "family": fam.family, "profile": fam.profile,
             "files": [{"path": p, "name": Path(p).name} for p in fam.files],
             "n_designs": len(fam.designs), "n_unknowns": m.n_rwg, "n_triangles": m.n_tri,
             "params": fam.specs(), "frequencies_hz": [float(x) for x in m.freqs],
@@ -1159,8 +1196,12 @@ _SERVICES: dict[tuple, DemoService] = {}
 _SLOCK = threading.Lock()
 
 
+def service_key(settings) -> tuple[str, str]:
+    return str(settings.data_dir), settings.surrogate_device
+
+
 def get_service(settings) -> DemoService:
-    key = (str(settings.data_dir), settings.surrogate_device)
+    key = service_key(settings)
     with _SLOCK:
         s = _SERVICES.get(key)
         if s is None:

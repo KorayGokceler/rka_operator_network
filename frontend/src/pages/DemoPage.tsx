@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bt, getLocale, useT } from '../i18n';
-import { BRAND } from '../lib/brand';
-import { ApiError } from '../api/client';
+import { bt, useT } from '../i18n';
 import type { Polarization } from '../api/types';
 import {
   benchmarkDemo,
@@ -18,33 +16,20 @@ import {
 } from '../api/demo';
 import { Field, Loading, Spinner, Toggle } from '../components/ui';
 import { Colorbar } from '../components/Colorbar';
-import { ColormapField } from '../components/ColormapField';
-import { Dock, Menu, Section, StageTitle, Workspace } from '../components/Shell';
+import { Dock, Section, StageTitle, Workspace } from '../components/Shell';
 import { computeBounds } from '../three/meshUtils';
 import { colorizeToBytes, normalizeValues } from '../lib/colormap';
 import { clampParams, defaults, formatParam, frequencyOptions, interpAt, randomParams, sliderStep, valFrequency } from '../lib/demo';
 import { formatFrequency } from '../lib/format';
 import { DemoScene } from './demo/DemoScene';
-import type { ViewPreset } from '../three/Scene3D';
-import { savePng } from '../api/exports';
-import { loadPlotly, PLOT_COLORS } from '../charts/PlotlyChart';
+import { UavDemo } from './demo/UavDemo';
 import { usePrefs, useUi } from '../store/ui';
-import { SCENE } from '../three/palette';
-import { chartSize, composeSnapshot, downloadBlob, fileStem, type SnapshotPanel } from '../lib/snapshot';
 import { RcsCutChart } from './demo/RcsCutChart';
+import { errorText, ms, percentile, STAGE_VIEW, StageTools, useDebounced, useStageExport, useViews, withView, type StagePng } from './demo/common';
 
 const MORPH_DEBOUNCE_MS = 15;
 const PREDICT_DEBOUNCE_MS = 120;
 const RCS_DEBOUNCE_MS = 220;
-
-function useDebounced<V>(value: V, ms: number): V {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 /** Shallow-stable object: a new identity only when a value changes (debounce + query keys). */
 function useStableParams(p: Record<string, number>): Record<string, number> {
@@ -53,20 +38,6 @@ function useStableParams(p: Record<string, number>): Record<string, number> {
     .join('|');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => p, [key]);
-}
-
-const ms = (x: number | undefined) => (x == null ? '–' : x < 10 ? x.toFixed(1) : Math.round(x).toString());
-
-function percentile(values: Float32Array, q: number): number {
-  const s = Float32Array.from(values).sort();
-  const v = s[Math.min(s.length - 1, Math.max(0, Math.round(q * (s.length - 1))))];
-  return v > 0 ? v : s[s.length - 1] || 1;
-}
-
-function errorText(e: unknown): string | null {
-  if (!e) return null;
-  if (e instanceof ApiError && e.status === 499) return null;
-  return bt(e instanceof Error ? e.message : String(e));
 }
 
 /** Only payloads that belong to the shown family / mesh are drawn (placeholder data may lag one family behind). */
@@ -99,7 +70,8 @@ export default function DemoPage() {
         )}
       </div>
     );
-  return <DemoFamilyView key={fam.id} fam={fam} families={list} onFamily={setFamSel} device={families.data?.device ?? 'cpu'} />;
+  const View = fam.kind === 'remesh' ? UavDemo : DemoFamilyView;
+  return <View key={fam.id} fam={fam} families={list} onFamily={setFamSel} device={families.data?.device ?? 'cpu'} />;
 }
 
 function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFamily: (id: string) => void; device: string }) {
@@ -116,13 +88,10 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const phiHi = Math.max(...fam.phi_deg);
   const [phi, setPhi] = useState<number>(Math.min(phiHi, Math.max(phiLo, 30)));
   const [pol, setPol] = useState<Polarization>('theta');
-  const [scaleMode, setScaleMode] = useState<'auto' | 'fixed'>('auto');
-  const [fixedMax, setFixedMax] = useState<number | null>(null);
-  const [db, setDb] = useState(false);
-  const [range, setRange] = useState(40);
+  const [stageView, setStageView] = useState(STAGE_VIEW);
+  const { layout, db, range, scaleMode, fixedMax } = stageView;
   const [compare, setCompare] = useState(false);
   const [view, setView] = useState<'polar' | 'cartesian'>('cartesian');
-  const [layout, setLayout] = useState<'single' | 'three'>('single');
   // current-difference map |J_model - J_ref| in place of the σ cut (closing it brings the cut back)
   const [showDiff, setShowDiff] = useState(false);
   const [diffScale, setDiffScale] = useState<'same' | 'own'>('same');
@@ -230,79 +199,30 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
 
   // ---- viewers: one 3-D view, or top / bottom / side in a row (dataset solution beside it / in a second row)
   const showRef = !!(compare && refData?.refVertices && ref?.current);
-  const views: { v: ViewPreset; label: string }[] =
-    layout === 'three'
-      ? [
-          { v: 'top', label: T.viewTop },
-          { v: 'bottom', label: T.viewBottom },
-          { v: 'side', label: T.viewSide },
-        ]
-      : [{ v: 'iso', label: '' }];
+  const views = useViews(layout);
   const modelTitle = model ? `${T.modelCurrent}${modelInfo ? ` · ${modelInfo.name}` : ''}` : T.modelOff;
   const refTitle = ref?.current ? `${T.truthCurrent(ref.current.phi_deg.toFixed(0))} · ${ref.design}` : '';
-  const withView = (title: string, label: string) => (label ? `${label} · ${title}` : title);
 
   // ---- PNG export: the viewers as shown + colour bar + σ(φ) cut + caption -> Drive (backend export folder) / download
   const theme = useUi((s) => s.theme);
   const viewersRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
-  const [exportState, setExportState] = useState<{ busy: boolean; msg: string | null; err: boolean }>({ busy: false, msg: null, err: false });
-  const makePng = async (): Promise<{ blob: Blob; stem: string }> => {
-    const panels: SnapshotPanel[] = [];
-    viewersRef.current?.querySelectorAll<HTMLElement>('[data-snap-title]').forEach((el) => {
-      const canvas = el.querySelector<HTMLCanvasElement>('.viewport canvas');
-      if (canvas) panels.push({ canvas, title: el.dataset.snapTitle ?? '' });
-    });
-    if (!panels.length) throw new Error(i18n.errors.noViewer);
-    const canvases = panels.map((p) => p.canvas);
-    const columns = layout === 'three' ? 3 : showRef ? 2 : 1;
-    const scale = canvases[0].width / Math.max(1, canvases[0].clientWidth);
-    const c = PLOT_COLORS[theme];
-    let chart: { url: string; title: string } | null = null;
-    const gd = chartRef.current?.querySelector<HTMLElement>('.plot-host');
-    if (gd && gd.querySelector('.plotly')) {
-      const P = await loadPlotly();
-      const sz = chartSize(panels, columns, scale);
-      chart = { url: await P.toImage(gd, { format: 'png', width: sz.width, height: sz.height, scale }), title: T.rcsTitle(thetaDeg.toFixed(0)) };
-    }
-    const polText = pol === 'theta' ? T.polTheta : T.polPhi;
-    const caption = [
-      `${T.captionModel}: ${modelInfo?.name ?? T.captionNone} · ${T.frequency} ${formatFrequency(freq)} · ${T.polarization} ${polText} · ` +
+  const [exportState, runExport] = useStageExport();
+  const png: StagePng = {
+    viewers: viewersRef,
+    chart: chartRef,
+    columns: layout === 'three' ? 3 : showRef ? 2 : 1,
+    theme,
+    colormap: cmap,
+    view: stageView,
+    scaleMax: colors ? scaleMax : null,
+    chartTitle: T.rcsTitle(thetaDeg.toFixed(0)),
+    caption: [
+      `${T.captionModel}: ${modelInfo?.name ?? T.captionNone} · ${T.frequency} ${formatFrequency(freq)} · ${T.polarization} ${pol === 'theta' ? T.polTheta : T.polPhi} · ` +
         `φ = ${phi.toFixed(0)}° (θ = ${thetaDeg.toFixed(0)}°) · ${fam.id}`,
       fam.params.map((p) => `${T.paramLabels[p.name] ?? p.name} ${formatParam(params[p.name], p.unit)}`).join(' · '),
-      `${BRAND.company} · ${new Date().toLocaleString(getLocale())}`,
-    ];
-    const blob = await composeSnapshot(
-      {
-        panels,
-        columns,
-        colorbar: scaleMax && colors ? { colormap: cmap, lo: db ? -range : 0, hi: db ? 0 : scaleMax, title: db ? T.legendDb : T.legend } : null,
-        chart,
-        caption,
-        colors: { bg: SCENE[theme].bg, panel: c.paper, text: c.text, dim: c.dim },
-      },
-      scale,
-    );
-    const now = new Date();
-    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-` +
-      `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-    const stem = fileStem(['demo', layout === 'three' ? '3view' : null, modelInfo?.name, ref?.design, `${(freq / 1e9).toFixed(2)}GHz`, `phi${phi.toFixed(0)}`, pol, stamp]);
-    return { blob, stem };
-  };
-  const exportPng = async (where: 'drive' | 'download') => {
-    setExportState({ busy: true, msg: T.exporting, err: false });
-    try {
-      const { blob, stem } = await makePng();
-      if (where === 'download') {
-        downloadBlob(blob, `${stem}.png`);
-        setExportState({ busy: false, msg: null, err: false });
-      } else {
-        const r = await savePng(blob, stem);
-        setExportState({ busy: false, msg: T.exported(r.path), err: false });
-      }
-    } catch (e) {
-      setExportState({ busy: false, msg: `${T.exportError}: ${errorText(e)}`, err: true });
-    }
+    ],
+    stem: ['demo', layout === 'three' ? '3view' : null, modelInfo?.name, ref?.design, `${(freq / 1e9).toFixed(2)}GHz`, `phi${phi.toFixed(0)}`, pol],
   };
 
   const cut = rcsData?.meta.rcs ?? null;
@@ -531,43 +451,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
     </>
   );
 
-  const tools = (
-    <div className="stage-tools">
-      {exportState.busy && <Spinner />}
-      <Menu label={i18n.shell.view} icon="view" testId="demo-view-menu">
-        <Field group label={T.layout}>
-          <Toggle value={layout} onChange={setLayout} options={[{ value: 'single', label: T.layoutSingle }, { value: 'three', label: T.layoutThree }]} />
-        </Field>
-        <Field group label="|J|">
-          <Toggle value={db ? 'db' : 'linear'} onChange={(v) => setDb(v === 'db')} options={[{ value: 'linear', label: T.linear }, { value: 'db', label: T.db }]} />
-        </Field>
-        {db && (
-          <Field label={`${T.range}: ${range} dB`}>
-            <input type="range" min={10} max={60} step={5} value={range} onChange={(e) => setRange(Number(e.target.value))} aria-label={T.range} />
-          </Field>
-        )}
-        <Field group label={T.colorScale}>
-          <Toggle
-            value={scaleMode}
-            onChange={(v) => {
-              setScaleMode(v);
-              if (v === 'fixed') setFixedMax(autoMax);
-            }}
-            options={[{ value: 'auto', label: T.scaleAuto }, { value: 'fixed', label: T.scaleFixed }]}
-          />
-        </Field>
-        <ColormapField />
-      </Menu>
-      <Menu label={i18n.shell.more} icon="more" closeOnClick>
-        <button type="button" className="menu-item" data-testid="demo-export-download" disabled={exportState.busy} onClick={() => void exportPng('download')}>
-          {T.exportDownload}
-        </button>
-        <button type="button" className="menu-item" data-testid="demo-export-drive" disabled={exportState.busy} title={T.exportDriveTitle} onClick={() => void exportPng('drive')}>
-          {T.exportDrive}
-        </button>
-      </Menu>
-    </div>
-  );
+  const tools = <StageTools view={stageView} onView={setStageView} autoMax={autoMax} exportState={exportState} onExport={(where) => void runExport(where, png)} />;
 
   const bar = (max: number | null, title: string, titleDb: string) =>
     max ? <Colorbar colormap={cmap} lo={db ? -range : 0} hi={db ? 0 : max} title={db ? titleDb : title} /> : null;

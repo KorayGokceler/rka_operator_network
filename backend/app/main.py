@@ -17,12 +17,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .catalog import get_catalog
+from .demo_uav import close_uav
 from .geom_jobs import GeometryManager
 from .jobs import JobManager
 from .routers import datasets, geometries, jobs, reference, results, system
 from .routers import training as training_router
 from .sysmon import get_monitor
 from .routers import demo as demo_router
+from .routers import demo_uav as demo_uav_router
 from .routers import exports as exports_router
 from .settings import Settings
 from .state import AppState
@@ -69,6 +71,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             yield
         finally:
             get_monitor().stop()
+            close_uav(settings)                  # jobs and mesh processes of the UAV page
             await manager.stop()
             await geoms.stop()
 
@@ -95,6 +98,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         app.include_router(r)
     app.include_router(training_router.router)
     app.include_router(demo_router.router)
+    app.include_router(demo_uav_router.router)
     app.include_router(exports_router.router)
 
     _mount_frontend(app, settings.frontend_dist)

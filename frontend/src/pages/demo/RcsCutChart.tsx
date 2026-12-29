@@ -15,6 +15,10 @@ export function RcsCutChart(props: {
   pinned?: DemoRcsCut | null;
   truthLabel?: string;
   phiDeg: number;
+  /** single angles of the solver (a data set that has only some of them), drawn as points */
+  points?: Pick<DemoRcsCut, 'phi_deg' | 'co_dbsm'> | null;
+  /** fixed φ axis, for a cut that is still being filled in */
+  phiRange?: [number, number];
   view: 'polar' | 'cartesian';
   height?: number;
   /** click on the curve: φ in degrees */
@@ -22,7 +26,8 @@ export function RcsCutChart(props: {
 }) {
   const T = useT().demo;
   const theme = useUi((s) => s.theme);
-  const { model, truth, pinned, phiDeg, view } = props;
+  const { model, truth, pinned, phiDeg, view, points } = props;
+  const [phiLo, phiHi] = props.phiRange ?? [null, null];
   const plot = useMemo(() => {
     const c = PLOT_COLORS[theme];
     const series: { name: string; x: number[]; y: (number | null)[]; color: string; dash?: string; width: number; hidden?: boolean }[] = [];
@@ -32,12 +37,13 @@ export function RcsCutChart(props: {
       series.push({ name: T.rcsCross, x: model.phi_deg, y: model.cross_dbsm, color: c.series[2], width: 1.4, hidden: true });
     }
     if (truth) series.push({ name: props.truthLabel ?? T.truthDefault, x: truth.phi_deg, y: truth.co_dbsm, color: c.series[1], dash: 'dash', width: 1.8 });
-    const vals = series.filter((s) => !s.hidden).flatMap((s) => s.y.filter((v): v is number => v != null && Number.isFinite(v)));
+    const vals = [...series.filter((s) => !s.hidden).map((s) => s.y), points?.co_dbsm ?? []].flat().filter((v): v is number => v != null && Number.isFinite(v));
     const hi = vals.length ? Math.ceil((Math.max(...vals) + 2) / 5) * 5 : 0;
     const lo = vals.length ? Math.max(Math.floor(Math.min(...vals) / 5) * 5, hi - 60) : -40;
     const markerSrc = model ?? truth;
     const markerY = markerSrc ? interpAt(markerSrc.phi_deg, markerSrc.co_dbsm, phiDeg) : null;
-    const maxPhi = Math.max(0, ...(markerSrc?.phi_deg ?? [0]));
+    const minPhi = phiLo ?? Math.min(...(markerSrc?.phi_deg ?? [0]));
+    const maxPhi = phiHi ?? Math.max(0, ...(markerSrc?.phi_deg ?? [0]));
     const data: Data[] = [];
     for (const s of series) {
       const line = { color: s.color, width: s.width, dash: s.dash };
@@ -45,6 +51,14 @@ export function RcsCutChart(props: {
         view === 'polar'
           ? ({ type: 'scatterpolar', mode: 'lines', theta: s.x, r: s.y, name: s.name, line, visible: s.hidden ? 'legendonly' : true, hovertemplate: '%{theta:.0f}°: %{r:.2f} dBsm' } as Data)
           : ({ type: 'scatter', mode: 'lines', x: s.x, y: s.y, name: s.name, line, visible: s.hidden ? 'legendonly' : true, hovertemplate: '%{y:.2f} dBsm' } as Data),
+      );
+    }
+    if (points?.phi_deg.length) {
+      const pt = { mode: 'markers', name: props.truthLabel ?? T.truthDefault, marker: { size: 7, color: c.series[1], symbol: 'diamond' } };
+      data.push(
+        view === 'polar'
+          ? ({ type: 'scatterpolar', theta: points.phi_deg, r: points.co_dbsm, ...pt, hovertemplate: '%{theta:.1f}°: %{r:.2f} dBsm' } as Data)
+          : ({ type: 'scatter', x: points.phi_deg, y: points.co_dbsm, cliponaxis: false, ...pt, hovertemplate: '%{y:.2f} dBsm' } as Data),
       );
     }
     if (markerY != null) {
@@ -81,13 +95,13 @@ export function RcsCutChart(props: {
       } as Partial<Layout>;
     } else {
       layout = {
-        xaxis: { title: { text: T.phiAxis }, range: [Math.min(...(markerSrc?.phi_deg ?? [0])), maxPhi], zeroline: false },
+        xaxis: { title: { text: T.phiAxis }, range: [minPhi, maxPhi], zeroline: false },
         yaxis: { title: { text: T.rcsAxis }, range: [lo, hi], zeroline: false },
         shapes: [{ type: 'line', x0: phiDeg, x1: phiDeg, yref: 'paper', y0: 0, y1: 1, line: { color: c.ref, width: 1.5 } }],
         hovermode: 'x unified',
       } as Partial<Layout>;
     }
     return { data, layout };
-  }, [model, truth, pinned, props.truthLabel, phiDeg, view, theme, T]);
+  }, [model, truth, pinned, points, phiLo, phiHi, props.truthLabel, phiDeg, view, theme, T]);
   return <PlotlyChart data={plot.data} layout={plot.layout} height={props.height ?? 360} testId="demo-rcs-chart" onClick={props.onPick ? (h) => props.onPick!(h.x) : undefined} />;
 }

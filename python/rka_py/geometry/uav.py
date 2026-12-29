@@ -191,10 +191,12 @@ def _airfoil(camber: float, thick: float, te: float, n: int = 26) -> tuple[np.nd
 
 
 def generic_uav(edge_length_m: float = 3.1e-3, spec: UavSpec | None = None,
-                small_factor: float = 0.6) -> tuple[np.ndarray, np.ndarray]:
+                small_factor: float = 0.6, *, union: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """Closed, outward-oriented surface mesh ``(vertices (Nv,3) m, triangles (Nt,3) int32)`` of the UAV.
 
-    ``edge_length_m``: target edge (lambda / 10 at 9.65 GHz = 3.1 mm); ``small_factor``: smallest edge relative to it."""
+    ``edge_length_m``: target edge (lambda / 10 at 9.65 GHz = 3.1 mm); ``small_factor``: smallest edge relative to it.
+    ``union=False``: the parts are meshed one by one without the (slow) boolean union.  They overlap inside the body, so this
+    mesh is for looking at the shape only, and it does not notice parts that do not touch."""
     import gmsh
 
     from .cad import _extract_triangles, repair_mesh
@@ -291,12 +293,13 @@ def generic_uav(edge_length_m: float = 3.1e-3, spec: UavSpec | None = None,
         if sp.camera_d >= CAMERA_MIN:
             parts.append((3, occ.addSphere(sp.camera_x * sp.fuse_length, 0, -0.40 * sp.fuse_height - 0.22 * sp.camera_d,
                                            0.5 * sp.camera_d)))
-        occ.fuse([fuse], parts)
+        if union:
+            occ.fuse([fuse], parts)
         occ.synchronize()
         vols = gmsh.model.getEntities(3)
-        if len(vols) != 1:
+        if union and len(vols) != 1:
             raise RuntimeError(f"UAV union gave {len(vols)} volumes")
-        faces = [tag for _, tag in gmsh.model.getBoundary(vols, combined=True, oriented=False, recursive=False)]
+        faces = [tag for _, tag in gmsh.model.getBoundary(vols, combined=union, oriented=False, recursive=False)]
         for k, val in (("MeshSizeMax", edge_length_m), ("MeshSizeMin", small_factor * edge_length_m),
                        ("MeshSizeFromCurvature", 0), ("MeshSizeExtendFromBoundary", 0), ("Algorithm", 6)):
             gmsh.option.setNumber("Mesh." + k, val)
@@ -305,6 +308,8 @@ def generic_uav(edge_length_m: float = 3.1e-3, spec: UavSpec | None = None,
         v, t = _extract_triangles(gmsh, faces)
     finally:
         gmsh.finalize()
+    if not union:
+        return v, t.astype(np.int32)
     v, t, _ = repair_mesh(v, t, edge_length_m)
     v, t, _ = refine_long_edges(v, t, 1.5 * edge_length_m)
     return v, t.astype(np.int32)
