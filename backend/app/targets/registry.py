@@ -9,10 +9,11 @@ import json
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
-from .base import Target
+from .base import Target, TargetError, TargetUnreachable
 from .local import LocalTarget
 from .ssh import ID_RE, SshTarget
 
@@ -20,6 +21,7 @@ log = logging.getLogger("rka.targets")
 
 TYPES = {"ssh": SshTarget}
 MAX_TARGETS = 32
+PROBE_TTL_S = 60.0
 
 
 class TargetRegistry:
@@ -32,6 +34,8 @@ class TargetRegistry:
         self._raw: dict[str, Any] = {}                    # id -> definition the object below was made from
         self._targets: dict[str, Target] = {}
         self.errors: list[dict[str, Any]] = []            # entries that cannot be used: {"id", "message"}
+        self._probes: dict[Target, dict[str, Any]] = {}    # last state of each target
+        self._probing: dict[Target, threading.Thread] = {}
 
     def _load(self) -> None:
         try:
@@ -80,3 +84,45 @@ class TargetRegistry:
     def get(self, target_id: Optional[str]) -> Optional[Target]:
         """The target with this id (None -> local), or None when there is no such target."""
         return next((t for t in self.all() if t.id == (target_id or self.local.id)), None)
+
+    # ---------------------------------------------------------------------------------------------- state
+    def _probe(self, target: Target) -> None:
+        hw, state, message = None, "ready", None
+        try:
+            hw = target.probe()
+            if hw.get("solver") is False:
+                state, message = "error", "Çözücü hedefte bulunamadı"
+        except TargetUnreachable as exc:
+            state, message = "unreachable", str(exc)
+        except TargetError as exc:
+            state, message = "error", str(exc)
+        except Exception:  # noqa: BLE001 - shown as a state, never as a failed page
+            log.exception("hedef %s sorgulanamadı", target.id)
+            state, message = "error", "Hedef sorgulanamadı"
+        with self._lock:
+            self._probes[target] = {"state": state, "message": message, "checked_at": time.time(),
+                                    "hardware": {k: v for k, v in hw.items() if k not in ("hostname", "solver")}
+                                    if hw else None}
+            self._probing.pop(target, None)
+
+    def status(self, wait_s: float = 1.0) -> list[dict[str, Any]]:
+        """Every target with its last known state. Old states are renewed in the background; only targets without any
+        state yet are waited for, all together at most ``wait_s``."""
+        targets = self.all()
+        now, new = time.time(), []
+        with self._lock:
+            self._probes = {t: p for t, p in self._probes.items() if t in targets}
+            for t in targets:
+                p = self._probes.get(t)
+                if (p is None or now - p["checked_at"] > PROBE_TTL_S) and t not in self._probing:
+                    self._probing[t] = threading.Thread(target=self._probe, args=(t,), name=f"probe-{t.id}", daemon=True)
+                    self._probing[t].start()
+                if p is None:
+                    new.append(self._probing[t])
+        t_end = time.monotonic() + wait_s
+        for th in new:
+            th.join(max(0.0, t_end - time.monotonic()))
+        with self._lock:
+            none = {"state": "checking", "message": None, "checked_at": None, "hardware": None}
+            return [{"id": t.id, "kind": t.kind, "label": t.label, "kinds": list(t.kinds), "max_jobs": t.max_jobs,
+                     **self._probes.get(t, none)} for t in targets]

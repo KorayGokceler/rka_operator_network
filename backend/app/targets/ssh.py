@@ -240,6 +240,7 @@ class SshTarget(Target):
         self.paths = [(Path(p["local"]).expanduser().resolve(), p["target"].rstrip("/")) for p in paths]
         self.probe_timeout_s = 20.0
         self._closed = threading.Event()
+        self._calls: set[subprocess.Popen] = set()            # running ssh programs
         self._put_lock = threading.Lock()
         self._digests: dict[tuple[str, int, int], str] = {}
 
@@ -263,6 +264,7 @@ class SshTarget(Target):
         except OSError as exc:
             log.warning("hedef %s: ssh başlatılamadı: %s", self.id, exc)
             raise TargetUnreachable("ssh programı bulunamadı") from exc
+        self._calls.add(proc)
         t_end = time.monotonic() + timeout
         why = None
         while True:
@@ -278,6 +280,7 @@ class SshTarget(Target):
                     proc.kill()
                     out, err = proc.communicate()
                     break
+        self._calls.discard(proc)
         rc = proc.returncode
         text = err.decode("utf-8", errors="replace").strip()
         i = 0 if out.startswith(MARK) else out.find(b"\n" + MARK) + 1
@@ -298,6 +301,8 @@ class SshTarget(Target):
 
     def close(self) -> None:
         self._closed.set()
+        for proc in list(self._calls):              # their threads may not get another turn before the server exits
+            proc.kill()
 
     # ---------------------------------------------------------------------------------------------- hardware
     def probe(self) -> dict[str, Any]:

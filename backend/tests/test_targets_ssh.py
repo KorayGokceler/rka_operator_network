@@ -367,11 +367,16 @@ def test_close_ends_a_waiting_call(tmp_path, monkeypatch):
     prog.chmod(0o755)
     monkeypatch.setenv("RKA_SSH", str(prog))
     t = make_target(tmp_path)
-    threading.Timer(0.3, t.close).start()
+    calls: list[subprocess.Popen] = []
+
+    def close() -> None:
+        calls.extend(t._calls)
+        t.close()
+    threading.Timer(0.3, close).start()
     t0 = time.time()
     with pytest.raises(TargetUnreachable):
         t.probe()
-    assert time.time() - t0 < 5
+    assert time.time() - t0 < 5 and calls[0].returncode is not None
 
 
 # ------------------------------------------------------------------------------------------------ definitions
@@ -411,3 +416,52 @@ def test_probe(tmp_path, remote):
     hw = make_target(tmp_path).probe()
     assert hw["cpu_count"] >= 1 and hw["memory_total_bytes"] > 0 and hw["disk_free_bytes"] > 0 and hw["solver"]
     assert make_target(tmp_path, solver="no-such-solver").probe()["solver"] is False
+
+
+# ------------------------------------------------------------------------------------------------ API
+def test_list_targets(app, make_sphere, remote, monkeypatch):
+    r = app.get("/api/targets").json()
+    assert r["default"] == "local" and [t["id"] for t in r["targets"]] == ["local", "lab"] and r["errors"] == []
+    wait_until(lambda: all(t["state"] == "ready" for t in app.get("/api/targets").json()["targets"]))
+    for t in app.get("/api/targets").json()["targets"]:
+        assert t["hardware"]["cpu_count"] >= 1 and t["hardware"]["memory_total_bytes"] > 0
+    assert t["kinds"] == ["solve"] and t["jobs"] == {"running": 0, "queued": 0}
+    text = app.get("/api/targets").text
+    assert "lab-gpu" not in text and "my bin" not in text                     # no host names or paths
+    # an old state is shown at once while a new one is fetched
+    monkeypatch.setattr("backend.app.targets.registry.PROBE_TTL_S", 0.0)
+    remote.down()
+    assert app.get("/api/targets").status_code == 200
+    wait_until(lambda: app.get("/api/targets").json()["targets"][1]["state"] == "unreachable")
+
+
+def test_a_hanging_host_does_not_block_the_list(tmp_path, monkeypatch):
+    prog = tmp_path / "hang"
+    prog.write_text("#!/bin/sh\nexec sleep 60\n")
+    prog.chmod(0o755)
+    monkeypatch.setenv("RKA_SSH", str(prog))
+    define(tmp_path)
+    with TestClient(create_app(make_settings(tmp_path))) as c:
+        for limit in (2.5, 2.5):
+            t0 = time.time()
+            r = c.get("/api/targets").json()
+            assert time.time() - t0 < limit
+        assert {t["id"]: t["state"] for t in r["targets"]} == {"local": "ready", "lab": "checking"}
+
+
+def test_definitions_cannot_be_changed_over_the_api(app, tmp_path):
+    before = (tmp_path / "data" / "targets.json").read_bytes()
+    for method in ("post", "put", "patch", "delete"):
+        assert getattr(app, method)("/api/targets").status_code == 405
+        assert getattr(app, method)("/api/targets/lab").status_code in (404, 405)
+    assert (tmp_path / "data" / "targets.json").read_bytes() == before
+
+
+def test_training_target(app):
+    body = {"shards": ["/x"], "preset": "hizli", "device": "cpu"}
+    r = app.post("/api/training/runs", json={**body, "target": "nope"})
+    assert r.status_code == 422 and "tanımlı değil" in r.json()["detail"]
+    r = app.post("/api/training/runs", json={**body, "target": "lab"})
+    assert r.status_code == 422 and "eğitim" in r.json()["detail"]
+    assert app.post("/api/training/runs", json={**body, "target": "local"}).status_code == 403     # as without the field
+    assert app.post("/api/training/runs", json=body).status_code == 403

@@ -24,6 +24,7 @@ from .routers import training as training_router
 from .sysmon import get_monitor
 from .routers import demo as demo_router
 from .routers import exports as exports_router
+from .routers import targets as targets_router
 from .settings import Settings
 from .state import AppState
 from .storage import Store
@@ -96,6 +97,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(training_router.router)
     app.include_router(demo_router.router)
     app.include_router(exports_router.router)
+    app.include_router(targets_router.router)
 
     _mount_frontend(app, settings.frontend_dist)
     return app
