@@ -10,6 +10,7 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `setup_env.sh` | build + check the `.sif` on a `debug` node |
 | `submit_datagen.sh` | `prepare` / `run` / `pilot` / `select`: array job over the missing tasks (resumable) |
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
+| `send_colab.sh`, `colab_receive.py` | send a dataset file straight to a running Colab notebook |
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
 | `manifests/` | committed design manifests (`large_v1.json`, `large2_v1.json`, `pilot_v1.json`, `ship1_v1.json`, `uav1_v1.json`, `uav2_v1.json`) |
@@ -179,6 +180,18 @@ Size: one current label = 532 kB (N = 66,474). `stride:K` keeps ~362 / K excitat
 `INPUTS="$DATA_ROOT/large_v1/shards/*.h5 $DATA_ROOT/large2_v1/shards/*.h5"` (a design id found twice: the ok group of
 the higher round, then the one with more stored currents). Inputs in `$HOME`: `EXTRA_BIND=$HOME/rka_surrogate_backup`.
 `DS_CPUS`, `DS_MEM`, `DS_TIME`, `DS_PARTITION` set the job size (default 20 cores, 24 GB, 12 h).
+
+### Straight to Colab, without Google Drive
+
+TRUBA accepts no connection from outside, so TRUBA sends: run `notebooks/truba_veri_colab.ipynb` in the runtime that will
+train (its disk is lost when the runtime ends), then the command it prints, on the login node:
+
+```bash
+RKA_COLAB='https://....trycloudflare.com#KEY' bash cluster/truba/send_colab.sh uav2_egitim.h5
+```
+
+The transfer runs in the background, 8 parts of 32 MB at a time, each checked by md5. After a cut run the cell again and use
+the new command: finished parts are kept.
 
 ## Sunum modeli (presentation model from the ~200 large shards)
 
