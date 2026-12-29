@@ -11,8 +11,9 @@ endif()
 option(RKA_BUILD_TESTS "Build unit tests" ON)
 # Instruction set.  The default binary runs on every x86-64 CPU with AVX2 + FMA (x86-64-v3: Intel Haswell 2013 /
 # AMD Zen 2017 and later), so it can be cached, copied to another machine or put in a container image.
-#   -DRKA_NATIVE=ON          only for a binary that stays on the machine it is built on (AVX-512 etc.)
-#   -DRKA_ARCH=x86-64-v2     older CPUs; x86-64-v4: AVX-512 machines only; empty: compiler default
+#   -DRKA_NATIVE=ON          only for a binary that stays on the machine it is built on
+#   -DRKA_ARCH=x86-64-v4     AVX-512 machines only: as fast as native there; v3 needs about 1.5x the time for dense MoM
+#                            and 1.07x for MLFMA (Xeon 2.3 GHz, 1 thread).  x86-64-v2: older CPUs; empty: compiler default
 # Other processors (ARM) get no flag.  A -march / -mcpu in CMAKE_CXX_FLAGS wins over all of this.
 option(RKA_NATIVE "Compile for the CPU of this machine (-march=native); the binary may crash elsewhere" OFF)
 set(RKA_ARCH "x86-64-v3" CACHE STRING "x86-64 instruction set level when RKA_NATIVE is OFF (-march value)")

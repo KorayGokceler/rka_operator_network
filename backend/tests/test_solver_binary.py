@@ -91,8 +91,8 @@ def test_notebook_solver_cache(tmp_path, monkeypatch):
     configure = next(x for x in log if x.startswith("cmake -S"))
     assert exe == str(tmp_path / "work" / "rka_solve") and check_solver(exe) is None
     (cached,) = (tmp_path / "cache" / "solver").glob("tree0-*/rka_solve")
-    assert ("x86-64-v3" in cached.parent.name) == ("-DRKA_ARCH=x86-64-v3" in configure)
-    assert ("-DRKA_NATIVE=ON" in configure) == ("x86-64-v3" not in configure)
+    level = cached.parent.name.removeprefix("tree0-")
+    assert f"-DRKA_ARCH={level}" in configure if level.startswith("x86-64-v") else "-DRKA_NATIVE=ON" in configure
     run()
     assert not any("cmake" in x for x in log)                        # second start: from the cache
     cached.write_text(OTHER_CPU)
@@ -107,6 +107,24 @@ def test_notebook_solver_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("RKA_SOLVER_PATH", str(tmp_path / "none"))
     with pytest.raises(RuntimeError, match="kullanılamıyor"):
         run()
+
+
+def test_notebook_picks_the_level_of_the_cpu(monkeypatch):
+    code = notebook_section("rka_sunum.ipynb", "def cpu_target", "RKA_SOLVE = os.environ")
+    v3 = "fpu avx2 fma bmi1 bmi2 f16c movbe"
+
+    def target(flags: str, machine: str = "x86_64") -> tuple[str, str]:
+        import io
+        monkeypatch.setattr("platform.machine", lambda: machine)
+        ns = {"os": os, "open": lambda _: io.StringIO(f"processor\t: 0\nflags\t\t: {flags}\n\n")}
+        exec(code, ns)
+        return ns["cpu_target"]()
+    assert target(v3) == ("x86-64-v3", "-DRKA_NATIVE=OFF -DRKA_ARCH=x86-64-v3")
+    assert target(v3 + " avx512f")[0] == "x86-64-v3"
+    assert target(v3 + " avx512f avx512bw avx512cd avx512dq avx512vl")[0] == "x86-64-v4"
+    old, other = target("fpu sse4_2"), target("fpu sse4_2 avx")
+    assert old[1] == other[1] == "-DRKA_NATIVE=ON" and old[0] != other[0]
+    assert target("asimd", "aarch64")[0].startswith("aarch64-")
 
 
 def test_notebook_cache_key_depends_on_every_path():

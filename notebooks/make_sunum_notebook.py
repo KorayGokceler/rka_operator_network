@@ -109,7 +109,8 @@ def solver_error(path):
     return p.stdout.strip() if p.returncode == 0 else p.stderr.strip()[-500:]
 
 def cpu_target():
-    """(cache key part, cmake flags): AVX2 binary for every such CPU, else one for exactly this CPU."""
+    """(cache key part, cmake flags): one binary per instruction set level (Colab has CPUs with and without AVX-512),
+    for a CPU without AVX2 one for exactly this CPU."""
     import hashlib, platform
     flags = set()
     if os.path.exists("/proc/cpuinfo"):
@@ -117,7 +118,9 @@ def cpu_target():
             if line.split(":")[0].strip().lower() in ("flags", "features"):
                 flags = set(line.split(":", 1)[1].split()); break
     if platform.machine() == "x86_64" and {"avx2", "fma", "bmi1", "bmi2", "f16c", "movbe"} <= flags:
-        return "x86-64-v3", "-DRKA_NATIVE=OFF -DRKA_ARCH=x86-64-v3"
+        v4 = {"avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl"} <= flags
+        level = "x86-64-v4" if v4 else "x86-64-v3"
+        return level, f"-DRKA_NATIVE=OFF -DRKA_ARCH={level}"
     return f"{platform.machine()}-{hashlib.sha1(' '.join(sorted(flags)).encode()).hexdigest()[:10]}", "-DRKA_NATIVE=ON"
 
 RKA_SOLVE = os.environ.get("RKA_SOLVER_PATH", "")
