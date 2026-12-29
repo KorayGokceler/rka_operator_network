@@ -68,14 +68,14 @@ PROBLEMS = {
     "propeller hits the wing": "Pervane kanada değiyor",
     "camera does not touch the fuselage": "Kamera gövdeye değmiyor",
 }
-APART = "Parçalar birbirine değmiyor"
+APART = "Bu ölçülerle parçalar birbirine değmiyor"
 NO_MESH = "Bu ölçülerle ağ kurulamadı; bir ölçüyü biraz değiştirin"
 GONE = "Bu tasarım artık bellekte değil; yeniden hesaplayın"
 NO_MODEL = "Bu veri seti için eğitilmiş model yok"
 
 
 def problem_text(problems: Sequence[str]) -> str:
-    return "; ".join(PROBLEMS.get(p, p) for p in problems)
+    return "Bu ölçüler birlikte olmuyor: " + "; ".join(PROBLEMS.get(p, p) for p in problems)
 
 
 # ----------------------------------------------------------------------------------------------- family description
@@ -557,6 +557,7 @@ class UavDemo:
         self._checked: OrderedDict[tuple, Optional[str]] = OrderedDict()
         self._mesh_rate = 34.0e-6                            # s per triangle of the last real mesh
         self._n = 0
+        self._viewers = 0                                    # current requests in progress: the cut makes way
 
     def close(self) -> None:
         for j in list(self.jobs.values()):
@@ -905,6 +906,8 @@ class UavDemo:
         size = 16 if st.pred.device.startswith("cuda") else 4 if d.n_unknowns < 200_000 else 1
         for a in range(0, len(todo), size):
             job.check()
+            while self._viewers and not job.cancel.is_set():      # the angle on the screen goes first
+                time.sleep(0.01)
             if job.want != want:
                 return
             part = todo[a:a + size]
@@ -972,7 +975,13 @@ class UavDemo:
             st = self._state(fam, d, run, freq_hz, lambda *_: None, check)
             check()
             t0 = time.perf_counter()
-            coef, sigma = st.waves([(theta, phi, pi)], True)
+            with self.lock:
+                self._viewers += 1
+            try:
+                coef, sigma = st.waves([(theta, phi, pi)], True)
+            finally:
+                with self.lock:
+                    self._viewers -= 1
             times["model_ms"] = (time.perf_counter() - t0) * 1e3
             j_model = d.currents(coef)
             q, mx, mn = dm.compact_current(np.sqrt((np.abs(j_model) ** 2).sum(1)))

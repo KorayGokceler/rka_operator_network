@@ -17,6 +17,17 @@ export function formatParam(value: number, unit: string): string {
   return `${sign}${a.toPrecision(3)} ${unit}`;
 }
 
+/** Shown value of an absolute parameter (families with their own mesh per design); null: the part is absent. */
+export function absoluteParam(value: number, p: { unit: string; hi: number; display_scale?: number; none_below?: number | null }): string | null {
+  if (p.none_below != null && value < p.none_below) return null;
+  const x = value * (p.display_scale ?? 1);
+  const num = (y: number, digits: number) => y.toFixed(digits).replace(/^-(?=0(\.0*)?$)/, '').replace('-', '−');
+  if (p.unit === 'deg') return `${num(x, 1)}°`;
+  if (p.unit === 'm') return p.hi * (p.display_scale ?? 1) < 1.2 ? `${num(1000 * x, 0)} mm` : `${num(x, 2)} m`;
+  if (p.unit === '-') return `${num(100 * x, 1)} %`;
+  return num(x, 2);
+}
+
 export function sliderStep(p: ParamLike): number {
   const span = p.hi - p.lo;
   return span > 0 ? Number((span / 200).toPrecision(2)) : 1;

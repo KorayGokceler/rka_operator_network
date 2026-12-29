@@ -243,7 +243,7 @@ def test_check_reports_parts_that_do_not_touch(client, fam, monkeypatch):
     monkeypatch.setattr(u.meshes, "call", lambda *a, **k: ({"ok": False, "kind": "apart"}, None, None))
     p["span"] = 2.32
     r = client.post("/api/demo/uav/check", json={"family": fam["id"], "params": p, "client": "a"}).json()
-    assert r == {"ok": False, "error": "Parçalar birbirine değmiyor"}
+    assert r == {"ok": False, "error": "Bu ölçülerle parçalar birbirine değmiyor"}
 
 
 def test_a_worker_reports_loose_parts():
