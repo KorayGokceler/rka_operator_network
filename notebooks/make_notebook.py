@@ -102,7 +102,8 @@ md("""## 4. C++ çözücüyü derle
 derlenir. 2 vCPU'da ~2–4 dk sürer.""")
 code(r'''
 t0 = time.time()
-sh(f"cmake -S {ROOT} -B {BUILD} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=ON > /dev/null", quiet=True)
+sh(f"cmake -S {ROOT} -B {BUILD} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=ON -DRKA_NATIVE=ON > /dev/null",
+   quiet=True)                                    # built and used on this machine only, never cached
 sh(f"cmake --build {BUILD} -j{NPROC} --target rka_solve rka_mlfma_bench_scaling 2>&1 | tail -n 3")
 RKA_SOLVE = os.path.join(BUILD, "apps", "rka_solve", "rka_solve")
 RKA_BENCH = os.path.join(BUILD, "core", "mlfma", "rka_mlfma_bench_scaling")

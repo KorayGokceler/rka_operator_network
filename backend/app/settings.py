@@ -1,8 +1,13 @@
 """Runtime settings (environment driven)."""
 from __future__ import annotations
 
+import itertools
+import json
 import logging
 import os
+import signal
+import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -28,6 +33,57 @@ def find_solver() -> Optional[Path]:
         for p in sorted(REPO_ROOT.glob(pattern)):
             if p.is_file() and os.access(p, os.X_OK):
                 return p.resolve()
+    return None
+
+
+def _test_sphere(n: int = 3) -> str:
+    """OBJ text of a unit sphere: an octahedron with every edge split into ``n`` (8 n^2 triangles, closed)."""
+    ids: dict[tuple[float, ...], int] = {}
+    verts, faces = [], []
+
+    def vid(*p: float) -> int:
+        if p not in ids:
+            r = sum(x * x for x in p) ** 0.5
+            ids[p] = len(ids) + 1
+            verts.append("v " + " ".join(f"{x / r:.9f}" for x in p))
+        return ids[p]
+    for sx, sy, sz in itertools.product((1, -1), repeat=3):
+        def at(i: int, j: int) -> int:
+            return vid(sx * i, sy * j, sz * (n - i - j))
+        for i in range(n):
+            for j in range(n - i):
+                tris = [(at(i, j), at(i + 1, j), at(i, j + 1))]
+                if i + j < n - 1:
+                    tris.append((at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)))
+                faces += [t if sx * sy * sz > 0 else t[::-1] for t in tris]
+    return "\n".join(verts + ["f %d %d %d" % t for t in faces]) + "\n"
+
+
+def check_solver(path: Path | str, timeout: float = 60.0) -> Optional[str]:
+    """Run two tiny jobs (dense MoM and MLFMA); None if ``path`` works on this machine, else the reason.
+
+    Finds a binary built for another CPU (illegal instruction), missing shared libraries and damaged files, which
+    ``--version`` alone does not."""
+    with tempfile.TemporaryDirectory(prefix="rka_check_") as tmp:
+        d = Path(tmp)
+        (d / "s.obj").write_text(_test_sphere())
+        for method in ("mom", "mlfma"):
+            job = {"mesh": {"file": str(d / "s.obj")}, "frequency_hz": 1.5e8, "method": method,
+                   "excitation": {"mode": "monostatic", "theta_deg": 0, "phi_deg": 0, "polarizations": ["theta"]}}
+            (d / "job.json").write_text(json.dumps(job))
+            out = d / f"{method}.h5"
+            try:
+                r = subprocess.run([str(path), "--config", str(d / "job.json"), "--output", str(out), "--threads", "1"],
+                                   capture_output=True, text=True, errors="replace", timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return f"deneme çözümü {timeout:.0f} s içinde bitmedi"
+            except OSError as exc:
+                return f"çalıştırılamadı: {exc}"
+            if r.returncode == -signal.SIGILL:
+                return "bu işlemcide çalışmıyor (başka bir işlemci için derlenmiş)"
+            if r.returncode != 0 or not out.is_file():
+                tail = (r.stderr.strip() or r.stdout.strip()).splitlines()[-1:] or [""]
+                return f"deneme çözümü başarısız ({method}, çıkış kodu {r.returncode}): {tail[0][:300]}"
     return None
 
 

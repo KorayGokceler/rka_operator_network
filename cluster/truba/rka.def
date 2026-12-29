@@ -42,7 +42,7 @@ From: ubuntu:22.04
     # all of them, unlike a build on a node with -march=native.
     test -f /opt/rka/src/core/mlfma/CMakeLists.txt || { echo "core/mlfma missing: refusing to build a MoM-only solver"; exit 1; }
     cmake -S /opt/rka/src -B /opt/rka/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRKA_NATIVE=OFF \
-        -DRKA_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS="-march=x86-64-v3 -mtune=generic"
+        -DRKA_ARCH=x86-64-v3 -DRKA_BUILD_TESTS=OFF
     cmake --build /opt/rka/build --target rka_solve -j "$(nproc)"
     mkdir -p /opt/rka/bin
     cp /opt/rka/build/apps/rka_solve/rka_solve /opt/rka/bin/rka_solve
