@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rka-cli"
+version = "0.1.0"
+description = "rka: checks a computer (doctor) and starts the RKA product on it (up / status / down)"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+rka = "rka_cli.cli:main"
+rka-entry = "rka_cli.entry:main"
+
+[tool.setuptools]
+packages = ["rka_cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
