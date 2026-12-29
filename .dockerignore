@@ -1,0 +1,30 @@
+# Allow list: only what the Dockerfile copies reaches the build. A data set, key or checkpoint lying in the checkout
+# never does.
+*
+!CMakeLists.txt
+!core
+!apps
+!backend
+!python
+!surrogate
+!frontend
+!tools/rka
+
+backend/data
+backend/tests
+python/tests
+surrogate/tests
+tools/rka/tests
+frontend/node_modules
+frontend/dist
+frontend/screenshots
+**/build
+**/build-*
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+**/.venv
+**/.env*
+**/*.h5
+**/*.ckpt
