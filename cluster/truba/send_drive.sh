@@ -46,11 +46,12 @@ if [ "${1:-}" = --worker ]; then
         say "$((off / 1000000)) / $((size / 1000000)) MB, $((100 * off / size)) %, $((rate / 1000000)) MB/s$eta" ;;
       400 | 401 | 403 | 404 | 410)
         if grep -q -i 'ratelimit' "$W/body" 2> /dev/null; then     # Google asks to wait: say why, try for ~3 hours
+          # the limit counts the requests of ALL Colab users per minute: come back about every minute, not in step
           limited=$((limited + 1)); off=-1
-          w=$(( limited < 6 ? limited : 6 )); w=$(( w * w * ${RETRY_S:-10} ))
+          w=$(( limited < 5 ? limited : 5 )); w=$(( w * ${RETRY_S:-10} + (${RETRY_S:-10} ? RANDOM % 20 : 0) ))
           say "Google: too many requests ($code), next try in $w s: $(tr -s ' \n' ' ' < "$W/body" | cut -c1-${ERR_CHARS:-600})"
           ERR_CHARS=120
-          [ "$limited" -lt "${LIMIT_TRIES:-34}" ] || { say "STOPPED: Google still refuses; give the same command again later, it goes on where it was"; exit 1; }
+          [ "$limited" -lt "${LIMIT_TRIES:-180}" ] || { say "STOPPED: Google still refuses; give the same command again later, it goes on where it was"; exit 1; }
           sleep "$w"
         else
           say "$(tr '\n' ' ' < "$W/body" | cut -c1-300)"
