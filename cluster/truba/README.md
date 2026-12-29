@@ -10,6 +10,7 @@ Everything needed to build the image and run `python -m rka_py.datagen` as SLURM
 | `setup_env.sh` | build + check the `.sif` on a `debug` node |
 | `submit_datagen.sh` | `prepare` / `run` / `pilot` / `select`: array job over the missing tasks (resumable) |
 | `gen_shard.sbatch` | one array task: `python -m rka_py.datagen run --start .. --count ..` (OMP threads = CPUS) |
+| `send_drive.sh` | send a dataset file straight to Google Drive |
 | `send_colab.sh`, `colab_receive.py` | send a dataset file straight to a running Colab notebook |
 | `status.sh`, `collect.sh` | progress / copy shards off scratch (30-day purge) and make the slim Drive export |
 | `dry_sbatch.sh` | prints the sbatch commands without submitting (`bash cluster/truba/dry_sbatch.sh`) |
@@ -180,6 +181,16 @@ Size: one current label = 532 kB (N = 66,474). `stride:K` keeps ~362 / K excitat
 `INPUTS="$DATA_ROOT/large_v1/shards/*.h5 $DATA_ROOT/large2_v1/shards/*.h5"` (a design id found twice: the ok group of
 the higher round, then the one with more stored currents). Inputs in `$HOME`: `EXTRA_BIND=$HOME/rka_surrogate_backup`.
 `DS_CPUS`, `DS_MEM`, `DS_TIME`, `DS_PARTITION` set the job size (default 20 cores, 24 GB, 12 h).
+
+### Straight to Google Drive
+
+Run `notebooks/truba_drive.ipynb` once (no GPU, a few seconds): it opens an upload place in `MyDrive/rka` and prints the
+command for the login node. TRUBA sends the file itself, in the background; neither Colab nor the phone must stay open. The
+address is valid for a week and good for this one file only; the same command goes on after a cut. The md5 is compared at the end.
+
+```bash
+RKA_DRIVE='https://www.googleapis.com/upload/...' bash cluster/truba/send_drive.sh uav2_egitim.h5
+```
 
 ### Straight to Colab, without Google Drive
 
