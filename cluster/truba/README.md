@@ -200,7 +200,7 @@ checked by sha256. Needs a free account (100 GB private) and a token of the type
 
 ```bash
 bash cluster/truba/send_hf.sh check             # is Hugging Face reachable from the login node?
-bash cluster/truba/send_hf.sh uav2_egitim.h5    # asks for the token once, then runs in the background
+bash cluster/truba/send_hf.sh uav2_egitim.h5    # asks for the token once, then runs as a `debug` job
 ```
 
 In `notebooks/rka_sunum.ipynb` write the file name into `HF_DOSYA`.

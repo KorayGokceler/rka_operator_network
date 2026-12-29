@@ -50,6 +50,16 @@ def _sizes(api, repo: str, folder: str = "") -> dict[str, int]:
             if getattr(e, "size", None) is not None and e.path.startswith(folder)}
 
 
+def _hashes(api, repo: str, folder: str) -> dict[str, str]:
+    """sha256 of the parts already there, as the server knows it: no need to read and compute them again."""
+    out = {}
+    for e in api.list_repo_tree(repo, repo_type="dataset", recursive=True):
+        lfs = getattr(e, "lfs", None)
+        if e.path.startswith(folder) and lfs:
+            out[e.path] = lfs["sha256"] if isinstance(lfs, dict) else lfs.sha256
+    return out
+
+
 def _repo(api, repo: str) -> str:
     return f"{api.whoami()['name']}/{repo}"
 
@@ -88,16 +98,22 @@ def upload(path: str, repo: str = REPO, *, api=None, part: int = PART, workers: 
     say(f"{os.path.basename(path)}: {st.st_size / 1e6:.0f} MB in {n} parts, {len(have)} already there")
     rate, sums, one = _Rate(st.st_size, sum(length[i] for i in have), say), [""] * n, threading.Lock()
 
+    known = _again(lambda: _hashes(api, rid, folder), say, wait=wait) if have else {}
+
     def send(i: int) -> None:
+        if i in have and known.get(names[i]):
+            sums[i] = known[names[i]]
+            return
         with open(path, "rb") as fh:
             fh.seek(i * part)
             data = fh.read(length[i])
-        sums[i] = hashlib.sha256(data).hexdigest()
         if i in have:
+            sums[i] = hashlib.sha256(data).hexdigest()
             return
+        op = CommitOperationAdd(path_in_repo=names[i], path_or_fileobj=data)         # computes the sha256 itself
+        sums[i] = op.upload_info.sha256.hex()
 
         def go() -> None:
-            op = CommitOperationAdd(path_in_repo=names[i], path_or_fileobj=data)
             api.preupload_lfs_files(rid, [op], repo_type="dataset", free_memory=False)     # the slow step, in parallel
             with one:                                                                      # commits one after the other
                 api.create_commit(rid, [op], repo_type="dataset", commit_message=f"part {i + 1}/{n}")

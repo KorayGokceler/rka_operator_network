@@ -1,4 +1,5 @@
 """cluster/truba/hf_copy.py against a small stand-in for the Hugging Face library."""
+import hashlib
 import importlib.util
 import os
 import sys
@@ -16,11 +17,12 @@ spec.loader.exec_module(hf_copy)
 class Op:
     def __init__(self, path_in_repo, path_or_fileobj):
         self.name, self.data = path_in_repo, path_or_fileobj
+        self.upload_info = types.SimpleNamespace(sha256=hashlib.sha256(path_or_fileobj).digest())
 
 
 class Hub:
     def __init__(self, private=True):
-        self.files, self.private, self.fail, self.sent = {}, private, 0, 0
+        self.files, self.private, self.fail, self.sent, self.lfs = {}, private, 0, 0, True
 
     def whoami(self):
         return {"name": "someone"}
@@ -32,7 +34,9 @@ class Hub:
         return types.SimpleNamespace(private=self.private)
 
     def list_repo_tree(self, rid, *, repo_type, recursive):
-        return [types.SimpleNamespace(path="a_folder")] + [types.SimpleNamespace(path=k, size=len(v)) for k, v in self.files.items()]
+        return [types.SimpleNamespace(path="a_folder")] + [types.SimpleNamespace(
+            path=k, size=len(v), lfs=types.SimpleNamespace(sha256=hashlib.sha256(v).hexdigest()) if self.lfs else None)
+            for k, v in self.files.items()]
 
     def preupload_lfs_files(self, rid, ops, *, repo_type, free_memory):
         if self.fail:
@@ -71,7 +75,8 @@ def _down(hub, src, dest):
     return Path(hf_copy.download(src.name, str(dest), api=hub, say=lambda s: None, wait=0))
 
 
-def test_there_and_back_with_cuts(tmp_path, src):
+@pytest.mark.parametrize("lfs", [True, False])
+def test_there_and_back_with_cuts(tmp_path, src, lfs):
     hub = Hub()
     hub.fail = 3
     folder = _up(hub, src)
@@ -82,6 +87,7 @@ def test_there_and_back_with_cuts(tmp_path, src):
     del hub.files[folder + "part-1M-0002"]
     with pytest.raises(FileNotFoundError):
         _down(hub, src, tmp_path / "early")
+    hub.lfs = lfs
     _up(hub, src)
     assert hub.sent == 7 and _down(hub, src, tmp_path / "again").read_bytes() == src.read_bytes()
 
