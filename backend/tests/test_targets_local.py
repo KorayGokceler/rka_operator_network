@@ -24,9 +24,8 @@ CRASH = textwrap.dedent("""
     from pathlib import Path
     from fastapi.testclient import TestClient
     from backend.app.main import create_app
-    from backend.app.settings import Settings
-    s = Settings(data_dir=Path(sys.argv[1]), solver_path=None, threads=1)
-    with TestClient(create_app(s)) as c:
+    from backend.tests.conftest import make_settings
+    with TestClient(create_app(make_settings(Path(sys.argv[1])))) as c:
         g = c.post("/api/geometries/generate", json={"shape": "sphere", "params": {"radius": 0.5},
                                                      "mesh": {"edge_length_m": 0.1}}).json()
         jid = c.post("/api/jobs", json={"geometry_id": g["id"], "config": %r}).json()["id"]
@@ -39,7 +38,7 @@ CRASH = textwrap.dedent("""
 
 def crash(tmp_path: Path, speed: str) -> tuple[str, dict]:
     env = dict(os.environ, RKA_MOCK_SPEED=speed, PYTHONPATH=os.pathsep.join([str(ROOT), str(ROOT / "python")]))
-    p = subprocess.run([sys.executable, "-c", CRASH, str(tmp_path / "data")], env=env, capture_output=True, text=True,
+    p = subprocess.run([sys.executable, "-c", CRASH, str(tmp_path)], env=env, capture_output=True, text=True,
                        timeout=60)
     assert p.returncode == -signal.SIGKILL, p.stderr
     jid = p.stdout.split()[-1]
