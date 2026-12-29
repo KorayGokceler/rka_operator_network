@@ -78,6 +78,8 @@ def resolve_derived(cfg: dict) -> dict:
     if arch == "abupt":
         d = cfg.setdefault("data", {})
         d.update(abupt=True, fine_features=True, query=False, anchors=None)
+        # training steps read only their anchors, queries and geometry points; a full step (ff_every) reads every RWG
+        d["compact"] = not int((cfg.get("train") or {}).get("ff_every", 0) or 0)
         return cfg
     if (cfg.get("data") or {}).get("abupt"):          # derived key of an abupt config reused with another arch
         cfg["data"]["abupt"] = False

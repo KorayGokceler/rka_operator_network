@@ -20,12 +20,15 @@ from . import REPO_ROOT
 SURROGATE_DIR = REPO_ROOT / "surrogate"
 CONFIG_DIR = SURROGATE_DIR / "configs"
 SUNUM_SWEEP = CONFIG_DIR / "sweeps" / "prime_akim.yaml"
+IHA_SWEEP = CONFIG_DIR / "sweeps" / "uav_1m.yaml"
 SECTIONS = ("data", "model", "loss", "train", "metrics")
 SECTION_TITLES = {"general": "Genel", "data": "Veri", "model": "Model", "loss": "Kayıp fonksiyonu", "train": "Eğitim",
                   "metrics": "Metrikler"}
 READ_ONLY = {"data.shards", "exp_name", "log_dir",            # set by the backend (shard selection, run directory)
              "data.query",                                     # derived from model.decoder (config.resolve_derived)
-             "data.abupt"}                                     # derived from model.arch (config.resolve_derived)
+             "data.abupt",                                     # derived from model.arch (config.resolve_derived)
+             "data.compact",                                   # derived from model.arch and train.ff_every
+             "data.eval_labelled_only"}                        # set for the validation set (train.build_datasets)
 DICT_KEYS = {"train.trainer_kwargs"}                          # edited as one YAML mapping
 
 CHOICES: dict[str, list[Any]] = {
@@ -95,6 +98,9 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "model.geo_blocks": {"type": "int", "help": "model.arch=abupt: self-attention blocks of the geometry branch (1)"},
     "model.geo_max_degree": {"type": "int",
                              "help": "model.arch=abupt: neighbours per supernode in the supernode pooling (32)"},
+    "data.compact": {"type": "bool", "help": "abupt training: send only the RWGs used by the step to the GPU (set "
+                     "automatically: on unless train.ff_every > 0)"},
+    "data.eval_labelled_only": {"type": "bool", "help": "validation: only the labelled excitations (set automatically)"},
     "data.abupt": {"type": "bool", "help": "ship AB-UPT anchors / geometry points / supernodes (set automatically by "
                                            "model.arch=abupt)"},
     "data.n_anchor": {"type": "int", "default": 16384,
@@ -340,6 +346,11 @@ def sunum_sweep() -> Optional[dict[str, Any]]:
     return sw
 
 
+def iha_sweep() -> Optional[dict[str, Any]]:
+    """The UAV sweep file (N ~ 1 million), or None when it is not in this checkout."""
+    return load_yaml(IHA_SWEEP) if IHA_SWEEP.is_file() else None
+
+
 def presets() -> list[dict[str, Any]]:
     out = [
         {"id": "hizli", "label": "Hızlı (demo)", "variants": [],
@@ -358,6 +369,12 @@ def presets() -> list[dict[str, Any]]:
                                       "akim_query: AB-UPT sorgu çözücüsü (rastgele RWG'lerde noktasal akım kaybı); "
                                       "akim_abupt / akim_abupt_q: makaledeki AB-UPT mimarisi (16k rastgele çapa RWG, "
                                       "ViT-tiny, Lion, batch 1; _q: ayrıca 16k sorgu RWG'sinde kayıp)."})
+    iha = iha_sweep()
+    if iha is not None:
+        out.insert(1 if sw is not None else 0, {
+            "id": "iha_1m", "label": "İHA (1 milyon bilinmeyen)", "variants": list(iha["variants"]),
+            "description": "Her tasarımın kendi ağı olan İHA seti için. iha_8m: 8,1 milyon parametre, 32 bin çapa; "
+                           "iha_3m: 2,6 milyon parametre; iha_8m_16k: 16 bin çapa, daha hızlı adım. A100 önerilir."})
     return out
 
 
@@ -365,6 +382,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
     """(base yaml file name, dotted overrides) of a preset on "cpu" or "gpu".
 
     sunum    : prime_akim.yaml (common + variant: T4096 / T8192) on gpu24.yaml
+    iha_1m   : uav_1m.yaml (common + variant) on gpu24.yaml
     hizli    : small model, a few minutes (demo): T 256 (CPU) / 1024 (GPU)
     standart : current-oriented (the sunum settings without the sweep file): anchor, loss.coef 3, max_coef_exc 8,
                EMA 0.999, val/coef_rel, freq_terms 3; T 2048 (CPU) / 4096 (GPU)
@@ -381,14 +399,15 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
     }
     if gpu:
         common.update({"data.prefetch_factor": 4, "data.anchors": "auto", "train.matmul_precision": "high"})
-    if preset == "sunum":
-        sw = sunum_sweep()
+    if preset in ("sunum", "iha_1m"):
+        name, path = ("Sunum", SUNUM_SWEEP) if preset == "sunum" else ("İHA", IHA_SWEEP)
+        sw = sunum_sweep() if preset == "sunum" else iha_sweep()
         if sw is None:
-            raise ValueError("Sunum hazır ayarı bu sürümde yok (surrogate/configs/sweeps/prime_akim.yaml).")
+            raise ValueError(f"{name} hazır ayarı bu sürümde yok (surrogate/configs/sweeps/{path.name}).")
         variants = list(sw["variants"])
         v = variant or variants[0]
         if v not in sw["variants"]:
-            raise ValueError(f"Sunum hazır ayarının '{v}' değişkeni yok ({', '.join(variants)}).")
+            raise ValueError(f"{name} hazır ayarının '{v}' değişkeni yok ({', '.join(variants)}).")
         base = Path(str(sw.get("base") or "../base.yaml")).name
         o = dict(sw.get("common") or {})
         o.update(sw["variants"][v] or {})
@@ -398,7 +417,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
         if not gpu:
             o.update({"data.num_workers": 0, "data.pin_memory": False, "model.grad_checkpoint": False})
         # validate on a step schedule (~every 10 min on a large GPU; autotune refines it from the measured step time)
-        o["train.trainer_kwargs"] = {"val_check_interval": 2000, "check_val_every_n_epoch": None}
+        o.setdefault("train.trainer_kwargs", {"val_check_interval": 2000, "check_val_every_n_epoch": None})
         return base, o
     if preset == "hizli":
         p = {"data.token_budget": 1024 if gpu else 256, "data.n_exc_per_item": 32 if gpu else 16,

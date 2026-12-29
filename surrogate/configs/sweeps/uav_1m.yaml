@@ -1,0 +1,46 @@
+# UAV family uav2 (N ~ 1 million, max 1.5 million; every design has its own mesh; 9.65 GHz; 192 train / 32 val designs,
+# 20 random angles x 2 polarizations each = 7,680 train currents). Data: uav2_egitim.h5
+#   (cluster/truba/submit_dataset.sh subset uav2_egitim --splits train,val --coef all --coef-dtype f16)
+# UI preset "iha_1m". One step = one design with 8 of its 40 currents; the loss is taken at n_anchor + n_query of the ~1M
+# unknowns, drawn anew every step. Only those points (and the geometry points) are sent to the GPU (data.compact).
+# Copy the file to a local disk first; the features take ~150 MB of RAM per design (34 GB for all 224).
+# Attention cost per block ~ n_anchor * (n_anchor + n_query): 32k + 32k is ~4 times 16k + 16k.
+name: uav_1m
+base: ../gpu24.yaml
+seeds: [0]
+common:
+  model.arch: abupt
+  model.dim: 192
+  model.n_heads: 3
+  model.n_blocks: 12
+  model.grad_checkpoint: false
+  model.query_chunk: 32768         # validation decodes all unknowns in pieces of this size
+  data.n_anchor: 32768
+  data.n_query: 32768
+  data.geo_points: 65536
+  data.geo_supernodes: 16384
+  data.batch_size: 1
+  data.token_budget: 1024          # not used by AB-UPT; keeps the shared design cache cheap
+  data.n_exc_per_item: 8
+  data.max_coef_exc: 8
+  data.val_fraction: 0.0           # the file has its own val designs
+  data.num_workers: 4
+  train.optimizer: lion
+  train.lr: 5.0e-5
+  train.weight_decay: 0.05
+  train.warmup_steps: 2000
+  train.min_lr_ratio: 0.02
+  train.gradient_clip_val: 1.0
+  train.ema_decay: 0.9995
+  train.max_steps: 40000
+  train.max_epochs: 100000
+  train.precision: "bf16-mixed"
+  train.val_coef: true
+  train.val_coef_exc: 8
+  train.monitor: val/coef_rel
+  train.progress_bar: false
+  train.trainer_kwargs: {val_check_interval: 4000, check_val_every_n_epoch: null}
+variants:
+  iha_8m: {}                                                             # 8.1 M parameters (the size used for PRIME)
+  iha_3m: {model.dim: 128, model.n_heads: 2, model.n_blocks: 8}          # 2.6 M: the answer to "is 8 M too large here?"
+  iha_8m_16k: {data.n_anchor: 16384, data.n_query: 32768}                # ~2.7 times cheaper attention than iha_8m

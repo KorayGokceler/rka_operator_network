@@ -135,3 +135,34 @@ def test_abupt_memory_estimate_and_batch():
     # the other architectures still plan larger batches
     rh = at.tune(tcfg.flatten(tcfg.preset_config("hizli", "gpu")), hw, {"n_rwg_max": 480}, "gpu", S())
     assert rh["values"]["data.batch_size"] > 1
+
+
+def test_iha_1m_preset():
+    p = next(p for p in tcfg.presets() if p["id"] == "iha_1m")
+    assert p["variants"][0] == "iha_8m"
+    n = {}
+    for v in p["variants"]:
+        for dev in ("cpu", "gpu"):
+            cfg = tcfg.preset_config("iha_1m", dev, v)
+            assert tcfg.validate(cfg)[1] == [], (v, dev)
+        assert cfg["model"]["arch"] == "abupt" and cfg["data"]["val_fraction"] == 0.0
+        assert cfg["train"]["trainer_kwargs"]["val_check_interval"] == 4000
+        n[v] = tcfg.model_size(cfg["model"])["n_params"]
+    assert 8.0e6 < n["iha_8m"] < 8.3e6 and n["iha_8m_16k"] == n["iha_8m"] and 2.4e6 < n["iha_3m"] < 2.8e6
+    with pytest.raises(ValueError, match="İHA"):
+        tcfg.preset_config("iha_1m", "gpu", "yok")
+    # an A100: batch 1 without recomputation, validation about every half hour
+    hw = {"gpus": [{"index": 0, "name": "NVIDIA A100", "memory_total_bytes": 40 * GIB, "memory_free_bytes": 39 * GIB,
+                    "bf16": True}], "cpu_count": 12, "ram_available_bytes": 78 * GIB}
+
+    class S:
+        data_dir = "/tmp"
+
+    f = tcfg.flatten(tcfg.preset_config("iha_1m", "gpu"))
+    probe = {"ok": True, "batch_size": 1, "n_exc_per_item": 8, "exc_chunk": 16, "grad_checkpoint": False,
+             "seconds_per_step": 0.4, "peak_bytes": 12 * GIB, "free_bytes": 39 * GIB, "budget_bytes": 29 * GIB}
+    r = at.tune(f, hw, {"n_rwg_max": 1_494_384, "n_designs": 224}, "gpu", S(), time_budget_s=6 * 3600, probe=probe)
+    assert r["values"]["data.num_workers"] == 4 and r["values"]["data.batch_size"] == 1
+    assert 3500 <= r["values"]["train.trainer_kwargs"]["val_check_interval"] <= 4500
+    r = at.tune(f, hw, {"n_rwg_max": 1_494_384, "n_designs": 224}, "gpu", S())
+    assert r["values"]["model.grad_checkpoint"] is False, r["reasons"]

@@ -382,6 +382,10 @@ const TRAINING: Rule[] = [
   ['CPU eğitiminde çekirdekler hesaba ayrılır', 'when training on a CPU the cores are kept for the computation'],
   ['GPU yok', 'no GPU'],
   [
+    "Tasarım bilgileri en çok ~{} GiB tutar (boş RAM {} GiB): sığmayanlar yerel diskten okunur, eğitim yavaşlayabilir.",
+    'Design data take at most ~{} GiB (free RAM {} GiB): what does not fit is read from the local disk, training may slow down.',
+  ],
+  [
     "Öznitelik önbelleği RAM'de ~{} GiB tutabilir (boş {} GiB): daha az shard seçin.",
     'The feature cache may take ~{} GiB of RAM ({} GiB free): select fewer shards.',
   ],
@@ -429,6 +433,12 @@ const CONFIG: Rule[] = [
     "surrogate/configs/sweeps/prime_akim.yaml: gpu24.yaml + akım odaklı ayarlar (loss.coef 3, 8 katsayılı uyarım, freq_terms 3, EMA 0.999, val/coef_rel); akim_query: AB-UPT sorgu çözücüsü (rastgele RWG'lerde noktasal akım kaybı); akim_abupt / akim_abupt_q: makaledeki AB-UPT mimarisi (16k rastgele çapa RWG, ViT-tiny, Lion, batch 1; _q: ayrıca 16k sorgu RWG'sinde kayıp).",
     'surrogate/configs/sweeps/prime_akim.yaml: gpu24.yaml + current-focused settings (loss.coef 3, 8 excitations with coefficients, freq_terms 3, EMA 0.999, val/coef_rel); akim_query: AB-UPT query decoder (pointwise current loss at random RWGs); akim_abupt / akim_abupt_q: the AB-UPT architecture of the paper (16k random anchor RWGs, ViT-tiny, Lion, batch 1; _q: also a loss at 16k query RWGs).',
   ],
+  ['İHA (1 milyon bilinmeyen)', 'UAV (1 million unknowns)'],
+  [
+    'Her tasarımın kendi ağı olan İHA seti için. iha_8m: 8,1 milyon parametre, 32 bin çapa; iha_3m: 2,6 milyon parametre; iha_8m_16k: 16 bin çapa, daha hızlı adım. A100 önerilir.',
+    'For the UAV set, in which every design has its own mesh. iha_8m: 8.1 million parameters, 32k anchors; iha_3m: 2.6 million parameters; iha_8m_16k: 16k anchors, faster steps. An A100 is recommended.',
+  ],
+  ['İHA hazır ayarı bu sürümde yok ({}).', 'The UAV preset is not part of this version ({}).'],
   ['Sunum hazır ayarı bu sürümde yok ({}).', 'The Presentation preset is not part of this version ({}).'],
   ["Sunum hazır ayarının '{}' değişkeni yok ({}).", "The Presentation preset has no variant '{}' ({})."],
   ['bilinmeyen hazır ayar: {}', 'unknown preset: {}'],

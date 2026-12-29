@@ -39,6 +39,7 @@ PROBE_BUDGET = 0.75            # fraction of the free GPU memory a probed config
 ANALYTIC_BUDGET = 0.60         # the analytic estimate is +-2x: plan less
 BATCHES = (1, 2, 4, 8)
 VAL_EVERY_S = 600.0            # validate (and write last.ckpt) at least every ~10 min
+VAL_EVERY_LARGE_S = 1800.0     # N > 500k: a validation decodes ~1M unknowns per design (minutes); last.ckpt has its own timer
 
 
 # ================================================================================================ hardware
@@ -448,8 +449,13 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
         why["data.prefetch_factor"] = "işçi yok"
         vals["data.pin_memory"] = False
         why["data.pin_memory"] = "GPU yok"
-    feat = int(facts.get("n_designs") or 0) * N * 400
-    if ram_avail and feat > 0.6 * ram_avail:
+    # features of a design: ~150 bytes per unknown with a small token budget (AB-UPT, measured at N = 1M); beyond the
+    # memory limit the data set itself reads them back from cache_dir
+    feat = int(facts.get("n_designs") or 0) * N * (150 if is_abupt(cfg_flat) else 400)
+    if ram_avail and feat > 0.6 * ram_avail and is_abupt(cfg_flat):
+        notes.append(f"Tasarım bilgileri en çok ~{feat / GIB:.0f} GiB tutar (boş RAM {ram_avail / GIB:.0f} GiB): "
+                     "sığmayanlar yerel diskten okunur, eğitim yavaşlayabilir.")
+    elif ram_avail and feat > 0.6 * ram_avail:
         notes.append(f"Öznitelik önbelleği RAM'de ~{feat / GIB:.0f} GiB tutabilir (boş {ram_avail / GIB:.0f} GiB): "
                      "daha az shard seçin.")
     vals["data.cache_dir"] = str(cache_dir(settings))
@@ -474,7 +480,7 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
         else:
             notes.append("Süre hedefinden adım sayısı için hız ölçülmeli: 'Otomatik ayarla'.")
     if sps and max_steps > 0:
-        vci = _round_steps(min(VAL_EVERY_S * sps * 0.9, max(1, max_steps // 3)), 50 if max_steps >= 150 else 1)
+        vci = _round_steps(min((VAL_EVERY_LARGE_S if N > 500_000 else VAL_EVERY_S) * sps * 0.9, max(1, max_steps // 3)), 50 if max_steps >= 150 else 1)
         tk = dict(cfg_flat.get("train.trainer_kwargs") or {})
         tk.update(val_check_interval=int(vci), check_val_every_n_epoch=None)
         vals["train.trainer_kwargs"] = tk

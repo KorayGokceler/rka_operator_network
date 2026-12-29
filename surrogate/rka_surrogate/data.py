@@ -56,6 +56,11 @@ DEFAULT_DATA = dict(
     geo_radius="auto",       # supernode pooling radius in normalised units ((x - centre)/L); "auto": 2.5 *
                              # sqrt(total support area / G), i.e. ~20 geometry points per supernode on average
     geo_max_degree=32,       # at most this many neighbours per supernode (nearest first, the supernode itself included)
+    compact=False,           # abupt training items without the RWGs that the step does not use (see compact_item): the same
+                             # loss, ~10 times fewer bytes at N = 1M. Set by config.resolve_derived (off with train.ff_every,
+                             # whose steps decode every RWG)
+    eval_labelled_only=False,  # mode "eval": only the labelled excitations (+ a few unlabelled, masked ones, so that all
+                             # items have the same number). Set for the validation set by train.build_datasets
     eval_seed=0,             # eval / coef-val / inference anchors and geometry: rng seeded by (eval_seed, design, freq)
 )
 
@@ -140,6 +145,38 @@ def abupt_sample(rwg_feat: np.ndarray, rng_anchor: np.random.Generator, rng_geo:
     r = supernode_radius(rwg_feat, G, geo_radius)
     nbr, mask = radius_neighbours(rwg_feat[geo, :3], sn, r, int(geo_max_degree))
     out.update(geo_idx=geo, sn_idx=sn, sn_nbr=nbr, sn_nbr_mask=mask, geo_radius=r)
+    return out
+
+
+def compact_item(it: dict, index_keys=("a_idx", "q_idx", "geo_idx")) -> dict:
+    """A training item cut down to the RWGs of its index sets (anchors, queries, geometry points), with their triangles
+    and vertices. Everything is renumbered, so the model sees a smaller mesh whose RWGs are all in use; per-RWG values
+    (features, quadrature, labels) are the same. Not for steps that need the whole surface (far field, full decoding)."""
+    n = it["rwg_tri_plus"].shape[0]
+
+    def renumber(size, used):
+        keep = np.zeros(size, bool)
+        for u in used:
+            keep[u] = True
+        ids = np.flatnonzero(keep)
+        new = np.zeros(size, np.int32)
+        new[ids] = np.arange(ids.size, dtype=np.int32)
+        return ids, new
+
+    keys = [k for k in index_keys if k in it]
+    ids, new = renumber(n, [it[k] for k in keys])
+    out = {k: v for k, v in it.items() if k != "tok_rwg"}                 # tok_rwg: RWG numbers of the whole mesh
+    for k in keys:
+        out[k] = new[it[k]].astype(np.int64)
+    for k in ("rwg_feat", "interp_idx", "interp_w", *(f"rwg_{r}" for r in RWG_KEYS)):
+        if k in it:
+            out[k] = it[k][ids]
+    tid, tnew = renumber(it["tris"].shape[0], [out["rwg_tri_plus"], out["rwg_tri_minus"]])
+    tris = it["tris"][tid]
+    vid, vnew = renumber(it["verts"].shape[0], [tris.ravel()])            # an RWG's own vertices are corners of these
+    out["verts"], out["tris"] = it["verts"][vid], vnew[tris]
+    for r in RWG_KEYS:
+        out[f"rwg_{r}"] = (tnew if r.startswith("tri_") else vnew)[out[f"rwg_{r}"]]
     return out
 
 
@@ -365,6 +402,9 @@ class RcsDataset(torch.utils.data.Dataset):
         if not self.designs:
             raise ValueError(f"no designs with status ok and split in {self.splits}")
         self.items = [(d, f) for d, des in enumerate(self.designs) for f in des["freq_idx"]]
+        self._eval_k = None                            # eval items: number of excitations (None: all)
+        if c.get("eval_labelled_only") and mode == "eval":
+            self._eval_k = max(1, max(int(self.designs[d]["mask"][f].sum()) for d, f in self.items))
         if c.get("preload", True) and mode != "none":
             self.preload()
 
@@ -641,6 +681,10 @@ class RcsDataset(torch.utils.data.Dataset):
             sel = np.concatenate([have, self.rng.permutation(rest)[: max(0, K - have.size)]]).astype(np.int64)
             coef_src, coef_pos = have, np.arange(have.size)
             emask = np.isin(sel, valid)
+        elif self._eval_k is not None:
+            fill = np.flatnonzero(~des["mask"][f])[: self._eval_k - valid.size]
+            sel = np.sort(np.concatenate([valid, fill]))
+            emask = des["mask"][f][sel]
         else:
             sel = np.arange(E)
             emask = des["mask"][f].copy()
@@ -682,15 +726,18 @@ class RcsDataset(torch.utils.data.Dataset):
         if dc.anchor_idx is not None:
             out.update(anchor_idx=dc.anchor_idx, anchor_valid=dc.anchor_valid, anchor_mass=dc.anchor_mass)
         if self.with_coeff and self.mode == "train":
-            cre = np.zeros((coef_pos.size, n), np.float32)
+            # abupt training: labels at the anchors / queries only (half-precision files are converted after the cut)
+            cut = a_idx is not None and not self.deterministic
+            pick = None if not cut else (a_idx if q_idx is None else np.concatenate([a_idx, q_idx]))
+            cre = np.zeros((coef_pos.size, n if pick is None else pick.size), np.float32)
             cim = np.zeros_like(cre)
             if coef_src.size:
                 g = self._file(des["path"])["designs"][des["id"]]
                 slots = np.searchsorted(des["coef_idx"], coef_src) if np.all(np.diff(des["coef_idx"]) > 0) else \
                     np.array([int(np.flatnonzero(des["coef_idx"] == e)[0]) for e in coef_src])
                 for j, s in enumerate(slots):
-                    cre[j] = g["coeff_re"][f, int(s)]
-                    cim[j] = g["coeff_im"][f, int(s)]
+                    re, im = g["coeff_re"][f, int(s)], g["coeff_im"][f, int(s)]
+                    cre[j], cim[j] = (re, im) if pick is None else (re[pick], im[pick])
             # a current row is a label only if it is finite and non-zero: an unfinished or failed solve (e.g. a
             # frequency-level resume of datagen) can leave NaN or all-zero rows, which would turn the coef loss into
             # NaN or |pred|^2/eps. Such rows are masked out and zeroed (NaN * 0 would still be NaN in the masked mean).
@@ -698,11 +745,11 @@ class RcsDataset(torch.utils.data.Dataset):
             cre[~ok] = 0.0
             cim[~ok] = 0.0
             ok &= (np.square(cre, dtype=np.float64).sum(1) + np.square(cim, dtype=np.float64).sum(1)) > 0.0
-            if a_idx is not None and not self.deterministic:   # abupt training: labels at the anchors / queries only
-                out.update(a_coef_re=np.ascontiguousarray(cre[:, a_idx]), a_coef_im=np.ascontiguousarray(cim[:, a_idx]))
+            if cut:
+                A = a_idx.size
+                out.update(a_coef_re=cre[:, :A], a_coef_im=cim[:, :A])
                 if q_idx is not None:
-                    out.update(q_coef_re=np.ascontiguousarray(cre[:, q_idx]),
-                               q_coef_im=np.ascontiguousarray(cim[:, q_idx]))
+                    out.update(q_coef_re=cre[:, A:], q_coef_im=cim[:, A:])
             elif q_idx is None or a_idx is not None:   # full rows (also the deterministic abupt coef-val set)
                 out.update(coef_re=cre, coef_im=cim)
             else:           # labels at the queries and at the token RWGs only
@@ -710,6 +757,8 @@ class RcsDataset(torch.utils.data.Dataset):
                 out.update(q_coef_re=np.ascontiguousarray(cre[:, q_idx]), q_coef_im=np.ascontiguousarray(cim[:, q_idx]),
                            tok_coef_re=np.ascontiguousarray(cre[:, tok]), tok_coef_im=np.ascontiguousarray(cim[:, tok]))
             out["coef_mask"] = ok
+        if self.abupt and self.cfg.get("compact") and self.mode == "train" and not self.deterministic:
+            out = compact_item(out)
         return out
 
 

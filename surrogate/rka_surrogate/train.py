@@ -542,7 +542,7 @@ def build_datasets(cfg: dict, seed: int = 0):
     train = RcsDataset(dc["shards"], tc, splits=dc["train_splits"], mode="train", seed=seed)
     val = None
     try:
-        vc = dict(dc, label_fraction=1.0)
+        vc = dict(dc, label_fraction=1.0, eval_labelled_only=True)
         val = RcsDataset(dc["shards"], vc, splits=dc["val_splits"], mode="eval", with_coefficients=False)
     except ValueError:
         val = None

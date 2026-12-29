@@ -319,3 +319,63 @@ def test_cache_memory_budget(tiny_shard, tmp_path):
         for k, v in a.items():
             if isinstance(v, np.ndarray):
                 np.testing.assert_array_equal(v, b[k])
+
+
+# ---------------------------------------------------------------------------------- compact training items, eval subset
+def test_compact_item_gives_the_same_loss_and_gradient(tiny_shard):
+    from rka_surrogate.inference import build_model
+    from rka_surrogate.losses import compute_loss
+    from rka_surrogate.rwg import RWG_KEYS
+    cfg = dict(BASE, n_anchor=60, n_query=40, geo_points=90, geo_supernodes=30)
+    full, small = (RcsDataset(tiny_shard, dict(cfg, compact=c), splits=["train"], seed=5)[0] for c in (False, True))
+    n = small["rwg_tri_plus"].shape[0]
+    assert n < full["rwg_tri_plus"].shape[0] and "tok_rwg" not in small and small["tris"].shape[0] < full["tris"].shape[0]
+    ids = np.unique(np.concatenate([full["a_idx"], full["q_idx"], full["geo_idx"]]))
+    assert n == ids.size
+    np.testing.assert_array_equal(small["rwg_feat"], full["rwg_feat"][ids])
+    for k in ("a_idx", "q_idx", "geo_idx"):
+        np.testing.assert_array_equal(ids[small[k]], full[k])
+    for k in RWG_KEYS:                                                # same points behind the new numbers
+        a, b = small[f"rwg_{k}"], full[f"rwg_{k}"][ids]
+        if k.startswith("tri_"):
+            np.testing.assert_array_equal(small["verts"][small["tris"][a]], full["verts"][full["tris"][b]])
+        else:
+            np.testing.assert_array_equal(small["verts"][a], full["verts"][b])
+    torch.manual_seed(0)
+    m = build_model(dict(arch="abupt", dim=24, n_heads=2, n_blocks=2, geo_blocks=1, grad_checkpoint=False)).train()
+    res = []
+    for it in (full, small):
+        b = collate([it])
+        m.zero_grad()
+        loss = compute_loss(m(b, mode="train"), b, {})["total"]
+        loss.backward()
+        res.append((loss.item(), torch.cat([p.grad.ravel() for p in m.parameters() if p.grad is not None])))
+    assert res[0][0] == pytest.approx(res[1][0], rel=1e-6)
+    torch.testing.assert_close(res[0][1], res[1][1], rtol=1e-4, atol=1e-7)
+
+
+def test_compact_only_without_far_field_steps():
+    from rka_surrogate.config import resolve_derived
+    cfg = lambda **t: resolve_derived(dict(model=dict(arch="abupt"), data={}, train=t))["data"]["compact"]   # noqa: E731
+    assert cfg() and cfg(ff_every=0) and not cfg(ff_every=5)
+
+
+def test_eval_labelled_only(tiny_shard, tmp_path):
+    p = str(tmp_path / "s.h5")
+    shutil.copy(tiny_shard, p)
+    with h5py.File(p, "r+") as f:
+        for i, g in enumerate(f["designs"].values()):
+            m = np.zeros((f.attrs["frequencies_hz"].size, f.attrs["theta_deg"].size * f.attrs["polarizations"].size), np.uint8)
+            m[:, 1:4 + i % 2] = 1                                     # 3 or 4 labels
+            g["label_mask"] = m
+    split = ["train"]
+    al = RcsDataset(p, BASE, splits=split, mode="eval", with_coefficients=False)
+    ds = RcsDataset(p, dict(BASE, eval_labelled_only=True), splits=split, mode="eval", with_coefficients=False)
+    assert len(ds) > 1
+    for i in range(len(ds)):
+        a, b = al[i], ds[i]
+        assert b["exc_id"].size == max(int(x["mask"].sum(1).max()) for x in ds.designs)
+        assert set(b["exc_id"][b["exc_mask"]]) == set(np.flatnonzero(a["exc_mask"]))
+        np.testing.assert_array_equal(b["sigma"], a["sigma"][b["exc_id"]])
+        np.testing.assert_array_equal(b["exc_phi"], a["exc_phi"][b["exc_id"]])
+        np.testing.assert_array_equal(b["a_idx"], a["a_idx"])
