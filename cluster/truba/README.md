@@ -193,6 +193,18 @@ address is valid for a week and good for this one file only; after a cut `bash c
 RKA_DRIVE='https://www.googleapis.com/upload/...' bash cluster/truba/send_drive.sh uav2_egitim.h5
 ```
 
+### Over a private Hugging Face repository
+
+For when Google Drive refuses uploads: no Colab machine stays open, a cut costs at most three parts of 512 MB, every part is
+checked by sha256. Needs a free account (100 GB private) and a token of the type Write; the file leaves TRUBA for a third party.
+
+```bash
+bash cluster/truba/send_hf.sh check             # is Hugging Face reachable from the login node?
+bash cluster/truba/send_hf.sh uav2_egitim.h5    # asks for the token once, then runs in the background
+```
+
+In `notebooks/rka_sunum.ipynb` write the file name into `HF_DOSYA`.
+
 ### Straight to Colab, without Google Drive
 
 TRUBA accepts no connection from outside, so TRUBA sends: run `notebooks/truba_veri_colab.ipynb` in the runtime that will
