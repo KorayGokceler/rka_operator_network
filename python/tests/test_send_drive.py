@@ -120,3 +120,28 @@ def test_background_start(tmp_path, src):
     r = subprocess.run(["bash", str(SCRIPT), src.name], capture_output=True, text=True, timeout=30,
                        env=_env(tmp_path, d, HOME=str(tmp_path), USER="x", DATASET_DIR=str(src.parent)))
     assert "DONE" in r.stdout and d.data == src.read_bytes(), r.stdout + r.stderr
+
+
+def test_goes_on_without_the_address(tmp_path, src):
+    def start(d, **kw):
+        e = _env(tmp_path, d, HOME=str(tmp_path), USER="x", DATASET_DIR=str(src.parent), **kw)
+        if not kw:
+            e.pop("RKA_DRIVE")
+        return subprocess.run(["bash", str(SCRIPT), src.name], capture_output=True, text=True, timeout=30, env=e)
+
+    d, old = Drive(), Drive()
+    r = start(d)
+    assert r.returncode == 2 and "is missing" in r.stderr and d.requests == 0
+    (tmp_path / ".bash_history").write_text("ls\n")                 # a history without it: still says what is missing
+    assert "is missing" in start(d).stderr
+    line = "cd ~/rka && RKA_DRIVE='{}' bash cluster/truba/send_drive.sh {}\n"
+    (tmp_path / ".bash_history").write_text(line.format(old.url, src.name) + line.format(d.url, src.name) + "ls\n"
+                                            + line.format(old.url, "other.h5"))
+    d.data = src.read_bytes()[: 5 * 2**20]                           # only the last piece is missing
+    r = start(d)
+    assert "DONE" in r.stdout and d.data == src.read_bytes() and old.requests == 0, r.stdout + r.stderr
+    kept = tmp_path / f".rka_drive_{src.name}.url"
+    assert kept.read_text().strip() == d.url and kept.stat().st_mode & 0o77 == 0 and "SECRET" not in r.stdout
+    (tmp_path / ".bash_history").unlink()
+    r = start(d)
+    assert "DONE" in r.stdout and "kept from the last run" in r.stdout

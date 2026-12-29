@@ -186,7 +186,8 @@ the higher round, then the one with more stored currents). Inputs in `$HOME`: `E
 
 Run `notebooks/truba_drive.ipynb` once (no GPU, a few seconds): it opens an upload place in `MyDrive/rka` and prints the
 command for the login node. TRUBA sends the file itself, in the background; neither Colab nor the phone must stay open. The
-address is valid for a week and good for this one file only; the same command goes on after a cut. The md5 is compared at the end.
+address is valid for a week and good for this one file only; after a cut `bash cluster/truba/send_drive.sh uav2_egitim.h5` goes on
+(the address is kept in a private file). The md5 is compared at the end.
 
 ```bash
 RKA_DRIVE='https://www.googleapis.com/upload/...' bash cluster/truba/send_drive.sh uav2_egitim.h5
