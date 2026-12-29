@@ -64,7 +64,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         get_monitor().start()                    # CPU / GPU usage history of the training page
         if settings.dataset_dirs or settings.model_dirs:
             get_catalog(settings).ensure()       # scan the (Drive) dataset folders in the background right away
-        log.info("Crest Studio backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
+        if settings.solver_kind == "none":
+            log.warning("çözücü bulunamadı: arayüz açılır, çözüm işleri başlatılamaz (RKA_SOLVER_PATH / RKA_MOCK_SOLVER)")
+        log.info("Crest Studio backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "-")
         try:
             yield
         finally:

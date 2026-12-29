@@ -20,14 +20,18 @@ MOCK_SOLVER = REPO_ROOT / "backend" / "mock_solver.py"
 SOLVER_CANDIDATES = ("build/*/apps/rka_solve/rka_solve", "build/apps/rka_solve/rka_solve")
 
 
+class SolverMissing(FileNotFoundError):
+    """No solver to run a job with; the text is shown to the user."""
+
+
 def find_solver() -> Optional[Path]:
-    """Locate the real rka_solve binary: RKA_SOLVER_PATH, else build/**; None -> mock."""
+    """Locate the rka_solve binary: RKA_SOLVER_PATH, else build/**; None -> jobs fail (the mock is an explicit choice)."""
     env = os.environ.get("RKA_SOLVER_PATH")
     if env:
         p = Path(env).expanduser()
         if p.is_file() and os.access(p, os.X_OK):
             return p.resolve()
-        log.warning("RKA_SOLVER_PATH=%s çalıştırılabilir bir dosya değil; mock çözücü kullanılacak", env)
+        log.warning("RKA_SOLVER_PATH=%s çalıştırılabilir bir dosya değil; çözüm işleri başlatılamaz", env)
         return None
     for pattern in SOLVER_CANDIDATES:
         for p in sorted(REPO_ROOT.glob(pattern)):
@@ -106,7 +110,8 @@ def env_token() -> str:
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: REPO_ROOT / "backend" / "data")
-    solver_path: Optional[Path] = None          # None -> mock solver
+    solver_path: Optional[Path] = None
+    mock_solver: bool = False                   # made-up results without rka_solve (RKA_MOCK_SOLVER=1): development only
     max_jobs: int = 1
     threads: int = 0                            # 0 -> cpu_count // max_jobs
     kill_timeout_s: float = 5.0                 # SIGTERM -> SIGKILL grace period
@@ -129,7 +134,7 @@ class Settings:
 
     @property
     def solver_kind(self) -> str:
-        return "real" if self.solver_path else "mock"
+        return "mock" if self.mock_solver else "real" if self.solver_path else "none"
 
     @property
     def solver_threads(self) -> int:
@@ -138,10 +143,16 @@ class Settings:
         return max(1, (os.cpu_count() or 1) // max(1, self.max_jobs))
 
     def solver_command(self) -> list[str]:
+        if self.mock_solver:
+            import sys
+            return [sys.executable, str(MOCK_SOLVER)]
         if self.solver_path:
             return [str(self.solver_path)]
-        import sys
-        return [sys.executable, str(MOCK_SOLVER)]
+        env = os.environ.get("RKA_SOLVER_PATH")
+        raise SolverMissing((f"RKA_SOLVER_PATH={env} çalıştırılabilir bir dosya değil. " if env
+                             else "Çözücü programı (rka_solve) bulunamadı. ")
+                            + "Çözücüyü derleyin ya da yolunu RKA_SOLVER_PATH ile verin; yalnız arayüzü denemek için "
+                              "sahte sonuç üreten çözücü RKA_MOCK_SOLVER=1 ile açılır.")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -152,7 +163,8 @@ class Settings:
         cors = env.get("RKA_CORS_ORIGINS")
         s = cls(
             data_dir=Path(env.get("RKA_DATA_DIR", REPO_ROOT / "backend" / "data")),
-            solver_path=find_solver(),
+            solver_path=None if env_flag("RKA_MOCK_SOLVER") else find_solver(),
+            mock_solver=env_flag("RKA_MOCK_SOLVER"),
             max_jobs=max(1, int(env.get("RKA_MAX_JOBS", "1"))),
             threads=int(env.get("RKA_THREADS", "0")),
             kill_timeout_s=float(env.get("RKA_KILL_TIMEOUT", "5")),
