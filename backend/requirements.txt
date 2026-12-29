@@ -1,11 +1,22 @@
-fastapi>=0.110
-uvicorn[standard]>=0.29
-pydantic>=2.5
-python-multipart>=0.0.9
-numpy
-scipy
-h5py
-gmsh
+# Backend (web server, geometry, results). Ranges, not a frozen list: Colab brings its own numpy / torch.
+#   pip install -r backend/requirements.txt -e python
+# The "Model eğitimi" tab and model predictions also need PyTorch, which is an extra on purpose (several GB with CUDA;
+# choose the build for your GPU at https://pytorch.org/get-started, Colab has one):
+#   pip install -e surrogate        # torch, pytorch-lightning, tensorboard (surrogate/pyproject.toml)
+fastapi>=0.110,<1
+starlette>=0.36
+uvicorn[standard]>=0.29,<1
+pydantic>=2.5,<3
+python-multipart>=0.0.9,<1
+numpy>=1.24,<3
+scipy>=1.10,<2
+h5py>=3.8,<4
+pyyaml>=6,<7
+# CPU / memory / GPU display of the training page (nvidia-ml-py: harmless without an NVIDIA GPU)
+psutil>=5.9,<8
+nvidia-ml-py>=12.535
+# exact: the 5.0.0 wheels are AGPL (4.15 is GPL v2+) and have incompatible changes; same pin in python/pyproject.toml
+gmsh==4.15.2
 # tests
-pytest
-httpx
+pytest>=7
+httpx>=0.27

@@ -86,8 +86,7 @@ if IN_COLAB:
             "cmake g++ libeigen3-dev libhdf5-dev nlohmann-json3-dev libgtest-dev libglu1-mesa "
             "libxcursor1 libxft2 libxinerama1 > /dev/null", quiet=True)
     print(f"apt: {dt:.0f} s")
-    dt = sh(f"pip install -q -e {ROOT}/python fastapi 'uvicorn[standard]' python-multipart gmsh h5py",
-            quiet=True)
+    dt = sh(f"pip install -q -r {ROOT}/backend/requirements.txt -e {ROOT}/python", quiet=True)
     print(f"pip: {dt:.0f} s")
 
 # make rka_py importable in this kernel without a restart
