@@ -358,7 +358,7 @@ export interface MieBistatic {
 export interface Health {
   status: 'ok' | string;
   version: string;
-  solver: 'real' | 'mock';
+  solver: 'real' | 'mock' | 'none';
 }
 
 export interface SystemInfo {

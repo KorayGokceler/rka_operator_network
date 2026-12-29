@@ -30,6 +30,9 @@ altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
 (Colab gizli değişkeni `RKA_TUNNEL_TOKEN`, yoksa her çalıştırmada yeni bir anahtar üretilir). Colab'ın kendi
 bağlantısı yalnızca sizin Google hesabınızla açıldığı için anahtar istemez.
 
+**TRUBA_DOSYA** alanına bir dosya adı yazılırsa (ör. `uav2_egitim.h5`) hücre bir TRUBA komutu yazar ve dosyayı doğrudan bu
+makinenin diskine alır; Drive aktarımı beklenmez.
+
 Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
 """
 
@@ -38,6 +41,7 @@ BRANCH = "surrogate/abupt"  #@param {type:"string"}
 DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
+TRUBA_DOSYA = ""  #@param {type:"string"}
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"
 
 import os, sys, subprocess, time, json, shutil, signal, urllib.request, multiprocessing
@@ -175,6 +179,19 @@ shutil.rmtree(DIST, ignore_errors=True)
 shutil.copytree(dist_cache, DIST, ignore=shutil.ignore_patterns("*.gz"))   # local copy: fast static files
 step("arayüz hazır")
 
+# 5b) TRUBA'dan doğrudan bu makinenin diskine dosya (Drive gerekmez); sonra Drive'a yedek
+LOCAL_DATA = "/content/data"
+if IN_COLAB and TRUBA_DOSYA.strip():
+    sys.path.insert(0, f"{ROOT}/cluster/truba")
+    from colab_receive import receive
+    src = receive(LOCAL_DATA, TRUBA_DOSYA.strip())
+    dst, size = os.path.join(DRIVE_DATA, TRUBA_DOSYA.strip()), os.path.getsize(src)
+    step(f"dosya hazır: {src} ({size / 1e9:.1f} GB)")
+    if DRIVE_OK and not os.path.exists(dst) and shutil.disk_usage("/content").free > 2 * size:
+        subprocess.Popen(["nice", "-n", "19", "sh", "-c", 'cp "$1" "$2.part" && mv "$2.part" "$2"', "sh", src, dst],
+                         start_new_session=True)
+        step("Drive'a arka planda yedekleniyor (sonraki oturumlar için)")
+
 # 6) backend (eskisini durdur, yenisini başlat)
 try:
     import torch
@@ -188,7 +205,7 @@ try:
 except Exception:
     pass
 subprocess.run(f"fuser -k {PORT}/tcp", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-data_dirs = DRIVE_DATA if DRIVE_OK else ""
+data_dirs = ":".join([DRIVE_DATA] * DRIVE_OK + [LOCAL_DATA] * os.path.isdir(LOCAL_DATA))
 model_dirs = ":".join(dict.fromkeys(d for d in (DRIVE_MODELS.strip(), DRIVE_DATA if DRIVE_OK else "") if d))
 env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{ROOT}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
            RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"), RKA_FRONTEND_DIST=DIST,

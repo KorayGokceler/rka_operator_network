@@ -31,10 +31,10 @@ function Header() {
   const health = useHealth();
   const system = useSystem();
   const { pathname } = useLocation();
-  const mock = health.data?.solver === 'mock';
+  const solver = health.data?.solver;
   const at = (...paths: string[]) => paths.some((p) => pathname.startsWith(p));
-  const server = health.isError ? i18n.header.offline : health.data ? (mock ? i18n.header.solverMock : i18n.header.solverReal) : '…';
-  const tone = health.isError ? 'err' : health.data?.status === 'ok' && !mock ? 'ok' : 'warn';
+  const server = health.isError ? i18n.header.offline : health.data ? (solver === 'mock' ? i18n.header.solverMock : solver === 'none' ? i18n.header.solverNone : i18n.header.solverReal) : '…';
+  const tone = health.isError ? 'err' : health.data?.status === 'ok' && solver === 'real' ? 'ok' : 'warn';
   return (
     <header className="header">
       <NavLink to="/geometri" className="brand" aria-label={BRAND_TITLE}>
