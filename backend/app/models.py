@@ -138,6 +138,7 @@ class JobCreate(_Strict):
     geometry_id: str
     name: Optional[str] = Field(None, max_length=200)
     config: JobConfig = Field(default_factory=JobConfig)
+    target: str = Field("local", max_length=32)         # id of GET /api/targets
 
 
 class MeshSpec(_Strict):

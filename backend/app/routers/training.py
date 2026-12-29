@@ -278,6 +278,7 @@ class StartRequest(BaseModel):
     eval_currents: bool = True
     eval_max_exc: Optional[int] = Field(default=16, ge=0, le=100000)
     copied_from: Optional[str] = None
+    target: str = Field(default="local", max_length=32)         # id of GET /api/targets
 
 
 @router.get("/runs")
@@ -288,6 +289,11 @@ def list_runs(request: Request) -> dict[str, Any]:
 
 @router.post("/runs")
 async def start_run(body: StartRequest, request: Request) -> dict[str, Any]:
+    target = get_state(request).manager.targets.get(body.target)
+    if target is None:
+        raise HTTPException(422, f"Hedef tanımlı değil: {body.target}")
+    if "train" not in target.kinds:
+        raise HTTPException(422, "Bu hedefte eğitim henüz çalıştırılamıyor; yalnızca çözüm gönderilebilir.")
     hw = _hardware(request)
     dev = _device(body.device, hw)
     if dev == "gpu" and not hw["gpus"]:
