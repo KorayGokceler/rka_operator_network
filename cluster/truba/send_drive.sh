@@ -17,7 +17,7 @@ if [ "${1:-}" = --worker ]; then
   (md5sum < "$SF_FILE" | cut -d' ' -f1 > "$W/md5.tmp"; mv "$W/md5.tmp" "$W/md5") &
   # one request; sets code; the headers and the answer are in $W/head, $W/body
   put() { code=$(curl -sS -K "$W/conf" -X PUT -D "$W/head" -o "$W/body" -w '%{http_code}' -H 'Expect:' "$@" 2> "$W/err") || code=000; }
-  off=-1; bad=0; first=-1; t0=$(date +%s)
+  off=-1; bad=0; first=-1; t0=$(date +%s); limited=0
   while :; do
     if [ "$off" -lt 0 ]; then                         # ask Drive how much it has
       put --max-time 60 -H "Content-Range: bytes */$size" --data-binary ''
@@ -45,7 +45,13 @@ if [ "${1:-}" = --worker ]; then
         eta=; [ "$rate" -eq 0 ] || eta=", ~$(( (size - off) / rate / 60 )) min left"
         say "$((off / 1000000)) / $((size / 1000000)) MB, $((100 * off / size)) %, $((rate / 1000000)) MB/s$eta" ;;
       400 | 401 | 403 | 404 | 410)
-        if grep -q -i 'ratelimit' "$W/body" 2> /dev/null; then bad=$((bad + 1)); off=-1
+        if grep -q -i 'ratelimit' "$W/body" 2> /dev/null; then     # Google asks to wait: say why, try for ~3 hours
+          limited=$((limited + 1)); off=-1
+          w=$(( limited < 6 ? limited : 6 )); w=$(( w * w * ${RETRY_S:-10} ))
+          say "Google: too many requests ($code), next try in $w s: $(tr -s ' \n' ' ' < "$W/body" | cut -c1-${ERR_CHARS:-600})"
+          ERR_CHARS=120
+          [ "$limited" -lt "${LIMIT_TRIES:-34}" ] || { say "STOPPED: Google still refuses; give the same command again later, it goes on where it was"; exit 1; }
+          sleep "$w"
         else
           say "$(tr '\n' ' ' < "$W/body" | cut -c1-300)"
           grep -q -i 'storageQuota' "$W/body" && say "no space left on Google Drive"

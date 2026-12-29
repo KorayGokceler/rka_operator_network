@@ -105,6 +105,16 @@ def test_stops(tmp_path, src):
     assert r.returncode == 1 and "checksum differs" in r.stdout
 
 
+def test_waits_when_google_asks_to(tmp_path, src):
+    limit = (403, b'{"error": {"message": "Quota exceeded for x", "reason": "rateLimitExceeded"}}')
+    d = Drive([None] * 6 + [limit] * 15)                             # refused at the last part, longer than other faults
+    r = _send(tmp_path, src, d)
+    assert r.returncode == 0 and d.data == src.read_bytes() and "Quota exceeded for x" in r.stdout, r.stdout + r.stderr
+    r = subprocess.run(["bash", str(SCRIPT), "--worker"], capture_output=True, text=True, timeout=30,
+                       env=_env(tmp_path, d := Drive([limit] * 9), SF_FILE=str(src), LIMIT_TRIES="4"))
+    assert r.returncode == 1 and "STOPPED: Google still refuses" in r.stdout and d.requests == 4
+
+
 def test_background_start(tmp_path, src):
     d = Drive()
     r = subprocess.run(["bash", str(SCRIPT), src.name], capture_output=True, text=True, timeout=30,
