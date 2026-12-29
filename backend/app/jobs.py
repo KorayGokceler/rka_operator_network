@@ -11,7 +11,8 @@ from typing import Any, Optional, TextIO
 
 from .geometry_service import now_iso
 from .settings import Settings
-from .storage import Store, read_json, write_json_atomic
+from .storage import Store
+from .targets import JobSpec, LocalTarget
 
 log = logging.getLogger("rka.jobs")
 
@@ -33,6 +34,7 @@ class JobManager:
     def __init__(self, settings: Settings, store: Store):
         self.settings = settings
         self.store = store
+        self.target = LocalTarget(settings)
         self._queue: Optional[asyncio.Queue[str]] = None
         self._workers: list[asyncio.Task[None]] = []
         self._procs: dict[str, asyncio.subprocess.Process] = {}
@@ -317,12 +319,8 @@ class JobManager:
             self._events[jid] = []
         self._publish(jid, {"event": "status", "status": "running"})
 
-        cmd = self.settings.solver_command() + [
-            "--config", str(d / "job.json"), "--output", str(result), "--threads", str(self.settings.solver_threads)]
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024, start_new_session=True)
+            proc = await self.target.open_solver(JobSpec("solve", jid, d, threads=self.settings.solver_threads))
         except OSError as exc:
             self._finish(job, "failed", f"Çözücü başlatılamadı: {exc}")
             return
