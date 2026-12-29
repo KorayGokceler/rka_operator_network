@@ -39,6 +39,14 @@ def _paths(value: Optional[str]) -> list[Path]:
     return [Path(x.strip()).expanduser() for x in parts if x.strip()]
 
 
+def env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def env_token() -> str:
+    return os.environ.get("RKA_TUNNEL_TOKEN", "").strip()
+
+
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: REPO_ROOT / "backend" / "data")
@@ -56,7 +64,11 @@ class Settings:
     model_dirs: list[Path] = field(default_factory=list)     # folders of trained surrogate runs
     export_dir: Optional[Path] = None         # PNG exports of the UI (Colab: Drive rka/exports); None -> data_dir/exports
     surrogate_device: str = "cpu"
-    tunnel_token: str = ""                    # required on requests through a Cloudflare tunnel ("" -> no check)
+    # access key (tunnel_auth.py): required on every request that is not direct loopback ("" -> no key)
+    tunnel_token: str = ""
+    require_token: bool = False               # ask for the key on loopback too (servers with several users)
+    trust_local_proxy: bool = False           # loopback proxy with its own login (Colab) passes without the key
+    allow_no_token: bool = False              # serve other computers without a key
     version: str = "0.1.0"
 
     @property
@@ -104,7 +116,10 @@ class Settings:
         else:
             s.export_dir = s.data_dir / "exports"
         s.surrogate_device = env.get("RKA_SURROGATE_DEVICE", "cpu")
-        s.tunnel_token = env.get("RKA_TUNNEL_TOKEN", "").strip()
+        s.tunnel_token = env_token()
+        s.require_token = env_flag("RKA_REQUIRE_TOKEN")
+        s.trust_local_proxy = env_flag("RKA_TRUST_LOCAL_PROXY")
+        s.allow_no_token = env_flag("RKA_ALLOW_NO_TOKEN")
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]
         return s

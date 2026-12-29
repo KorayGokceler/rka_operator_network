@@ -282,7 +282,8 @@ except Exception:
 
 # backend'i başlat (zaten çalışıyorsa önce durdur)
 DATA_DIR = os.path.join(WORK, "backend_data")
-import urllib.request
+import secrets, urllib.request
+TUNNEL_TOKEN = secrets.token_urlsafe(24)
 
 def start_backend():
     global BACKEND
@@ -292,9 +293,10 @@ def start_backend():
         pass
     env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{SRC}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
                RKA_THREADS=str(NPROC), RKA_DATA_DIR=DATA_DIR, RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"),
-               RKA_DATASET_DIRS=DATASET_DIR.strip(), RKA_MODEL_DIRS=MODEL_DIR.strip(), RKA_SURROGATE_DEVICE=SURR_DEVICE)
+               RKA_DATASET_DIRS=DATASET_DIR.strip(), RKA_MODEL_DIRS=MODEL_DIR.strip(), RKA_SURROGATE_DEVICE=SURR_DEVICE,
+               RKA_TUNNEL_TOKEN=TUNNEL_TOKEN, RKA_TRUST_LOCAL_PROXY="1")   # key: only the tunnel (section 9) needs it
     log = open(os.path.join(WORK, "backend.log"), "w")
-    BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
+    BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1",
                                 "--port", "8000"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(60):
         try:
@@ -318,7 +320,7 @@ else:
 md("""## 9. (İsteğe bağlı) Herkese açık tünel — cloudflared
 
 Colab proxy bağlantısı açılmazsa ya da arayüzü başka bir cihazdan/kişiyle açmak isterseniz bunu
-çalıştırın. **Dikkat:** verilen `trycloudflare.com` adresi linke sahip herkes tarafından açılabilir;
+çalıştırın. **Dikkat:** yazılan adres erişim anahtarını (`?token=…`) içerir ve ona sahip herkes arayüzü açabilir;
 işiniz bitince hücreyi durdurun / çalışma zamanını kapatın.""")
 code(r'''
 CF = os.path.join(WORK, "cloudflared")
@@ -331,7 +333,7 @@ import re
 for _ in range(60):
     m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(cf_log).read())
     if m:
-        print("Herkese açık arayüz adresi:", m.group(0)); break
+        print("Herkese açık arayüz adresi:", f"{m.group(0)}/?token={TUNNEL_TOKEN}"); break
     time.sleep(1)
 else:
     print(open(cf_log).read()[-2000:])
