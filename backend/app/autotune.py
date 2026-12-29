@@ -34,7 +34,9 @@ from .storage import read_json, write_json_atomic
 log = logging.getLogger("rka.autotune")
 
 GIB = 2 ** 30
-NO_BF16 = ("T4", "P100", "V100", "K80", "P4", "M60", "P40", "GTX 10", "TITAN X", "RTX 20", "QUADRO RTX")
+# names of the GPUs before Ampere (compute capability < 8.0): no bf16 units, PyTorch only emulates it
+NO_BF16 = re.compile(r"\b(T4G?|T\d00|T[12][02]00|[KMP]\d+|V100S?|GTX?|MX ?\d+|TITAN|RTX 20[5678]0|QUADRO|"
+                     r"RTX [34568]000(?! ADA| SFF))\b")
 PROBE_BUDGET = 0.75            # fraction of the free GPU memory a probed configuration may reserve
 ANALYTIC_BUDGET = 0.60         # the analytic estimate is +-2x: plan less
 BATCHES = (1, 2, 4, 8)
@@ -68,8 +70,20 @@ def bf16_supported(name: str, index: int = 0) -> bool:
     cc = _compute_capability(index)
     if cc is not None:
         return cc >= 8.0
-    up = (name or "").upper()
-    return not any(x in up for x in NO_BF16)
+    return not NO_BF16.search((name or "").upper())
+
+
+def torch_bf16(torch: Any) -> bool:
+    """bf16 in the hardware of the current CUDA device; ``is_bf16_supported()`` alone also counts the (slow) emulation
+    on a T4 and similar. ``torch`` is passed in: the server itself does not import it."""
+    if not torch.cuda.is_available():
+        return False
+    try:
+        return bool(torch.cuda.is_bf16_supported(including_emulation=False))
+    except TypeError:                                    # torch < 2.4 has no such argument
+        if getattr(torch.version, "hip", None):
+            return bool(torch.cuda.is_bf16_supported())
+        return torch.cuda.get_device_capability()[0] >= 8
 
 
 def is_colab() -> bool:

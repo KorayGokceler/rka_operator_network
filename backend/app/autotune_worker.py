@@ -49,6 +49,8 @@ class Probe:
         from rka_surrogate.losses import compute_loss
         from rka_surrogate.train import build_model, make_optimizer
 
+        from .autotune import torch_bf16
+
         cfg = resolve_derived(to_plain(self.req["config"]))
         want_gpu = self.req.get("device") == "gpu"
         gpu = want_gpu and torch.cuda.is_available()
@@ -61,7 +63,7 @@ class Probe:
             res["error"] = "GPU istendi ama PyTorch CUDA göremiyor."
             self.finish(res)
             return 1
-        bf16 = bool(gpu and torch.cuda.is_bf16_supported())
+        bf16 = gpu and torch_bf16(torch)
         res["bf16"] = bf16 if gpu else None
         amp = (torch.bfloat16 if bf16 else torch.float16) if gpu else None
         if gpu:
