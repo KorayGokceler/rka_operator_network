@@ -61,7 +61,7 @@ def _write_shard(path: Path, n_designs: int = 6):
     return v0, t, rwg, coeffs, cidx
 
 
-def _write_run(run: Path, shard_glob: str) -> None:
+def _write_run(run: Path, shard_glob: str) -> str:
     from rka_surrogate.model import RcsOperator
     cfg = {
         "data": {"shards": shard_glob, "token_budget": 96, "token_method": "auto", "interp_k": 4, "knn": 8,
@@ -78,6 +78,7 @@ def _write_run(run: Path, shard_glob: str) -> None:
     (run / "config.json").write_text(json.dumps(cfg))
     torch.save({"hyper_parameters": {"cfg": cfg}, "state_dict": {f"model.{k}": v for k, v in model.state_dict().items()}},
                run / "best-epoch=0-val_loss=1.0000.ckpt")
+    return str(run.resolve())
 
 
 @pytest.fixture(scope="module")
