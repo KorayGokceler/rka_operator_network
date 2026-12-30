@@ -53,7 +53,7 @@ jobs:
       - name: Wrong input files and provenance, with the sanitized solver
         env:
           RKA_SOLVER_PATH: ${{ github.workspace }}/build/asan/apps/rka_solve/rka_solve
-        run: /usr/bin/python3 -m pytest -q -p no:cacheprovider tests/integration/test_hostile_inputs.py tests/integration/test_provenance.py
+        run: /usr/bin/python3 -m pytest -q -p no:cacheprovider tests/integration/test_bad_inputs.py tests/integration/test_provenance.py
 
   cpp-tidy:
     runs-on: ubuntu-24.04
