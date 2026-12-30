@@ -180,6 +180,14 @@ void ResultWriter::write_header(const ResultHeader& h) {
   attr_i64(m, "peak_memory_bytes", 0);
   attr_string(m, "mode", h.mode);
   attr_string(m, "config_json", h.config_json);
+  attr_string(m, "git_commit", h.git_commit);
+  attr_i64(m, "git_dirty", h.git_dirty);
+  attr_string(m, "compiler", h.compiler);
+  attr_string(m, "build_flags", h.build_flags);
+  attr_string(m, "created_at", h.created_at);
+  attr_string(m, "mesh_sha256", h.mesh_sha256);
+  attr_i64(m, "threads", h.threads);
+  attr_f64(m, "tolerance", h.tolerance);
 
   {
     Hid g = group(f, "mesh");
@@ -324,8 +332,10 @@ void ResultWriter::write_rcs(std::span<const double> sigma, std::span<const doub
 }
 
 void ResultWriter::write_convergence(const std::vector<std::vector<double>>& residuals,
-                                     const std::vector<std::int32_t>& iterations) {
-  if (residuals.size() != iterations.size()) throw ResultError("write_convergence: boyut uyuşmazlığı");
+                                     const std::vector<std::int32_t>& iterations,
+                                     const std::vector<std::int32_t>& converged) {
+  if (residuals.size() != iterations.size() || (!converged.empty() && converged.size() != iterations.size()))
+    throw ResultError("write_convergence: boyut uyuşmazlığı");
   std::vector<double> all;
   std::vector<std::int64_t> offsets(residuals.size() + 1, 0);
   for (std::size_t e = 0; e < residuals.size(); ++e) {
@@ -336,6 +346,7 @@ void ResultWriter::write_convergence(const std::vector<std::vector<double>>& res
   ds_f64(g, "residuals", all, {all.size()});
   ds_i64(g, "offsets", offsets, {offsets.size()});
   ds_i32(g, "iterations", iterations, {iterations.size()});
+  if (!converged.empty()) ds_i32(g, "converged", converged, {converged.size()});
 }
 
 }  // namespace rka::io

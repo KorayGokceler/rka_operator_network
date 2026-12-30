@@ -1,0 +1,5 @@
+// Generated at build time (git_info.cmake); written into every result file (docs/contracts/result_hdf5.md).
+#define RKA_BUILD_GIT_COMMIT "@commit@"
+#define RKA_BUILD_GIT_DIRTY @dirty@
+#define RKA_BUILD_COMPILER "@RKA_COMPILER@"
+#define RKA_BUILD_FLAGS "@RKA_FLAGS@"

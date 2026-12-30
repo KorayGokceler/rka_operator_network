@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <csignal>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -34,6 +35,8 @@
 #include "rka/io/initial_guess.hpp"
 #include "rka/io/job.hpp"
 #include "rka/io/result_writer.hpp"
+#include "rka/io/sha256.hpp"
+#include "rka_build_info.h"
 #include "rka/mom/assembler.hpp"
 #include "rka/mom/excitation.hpp"
 #include "rka/mom/farfield.hpp"
@@ -110,6 +113,19 @@ std::string fmt_bytes(double b) {
   return buf;
 }
 
+// "YYYY-MM-DDTHH:MM:SSZ"
+std::string utc_now() {
+  const std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  if (gmtime_s(&tm, &t) != 0) return "unknown";
+#else
+  if (!gmtime_r(&t, &tm)) return "unknown";
+#endif
+  char buf[32];
+  return std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm) ? std::string(buf) : std::string("unknown");
+}
+
 // ------------------------------------------------------------------------------------------------
 struct Ctx {
   Ctx(const CliOptions& c, io::EventEmitter& e, const StopState& s, OutputGuard& o, Clock::time_point t)
@@ -120,6 +136,7 @@ struct Ctx {
   OutputGuard& out;
   Clock::time_point t0;
   io::JobConfig cfg;
+  int threads = 1;
   double k = 0, lambda = 0;
   mom::Formulation form = mom::Formulation::Auto;
   std::string form_name, method, solver_type, precond;
@@ -147,6 +164,7 @@ public:
     ffim_.assign(total, 0.0);
     residuals_.resize(na_ * np_);
     iterations_.assign(na_ * np_, 0);
+    converged_.assign(na_ * np_, 0);
     if (cfg.bistatic()) {
       obs_th_.resize(no_);
       obs_ph_.resize(no_);
@@ -172,7 +190,8 @@ public:
   }
 
   // x: RWG coefficients of excitation e; hist: residual history; iterations: iteration count.
-  void process(std::size_t e, const VectorXc& x, std::vector<double> hist, int iterations) {
+  void process(std::size_t e, const VectorXc& x, std::vector<double> hist, int iterations, bool converged) {
+    converged_[e] = converged ? 1 : 0;
     const std::size_t ia = e / np_, ip = e % np_;
     ff_.set_currents(x);
     if (!cfg_.bistatic()) {
@@ -207,7 +226,7 @@ public:
                                                     : std::vector<std::size_t>{na_, np_, 2};
     writer_.write_rcs(sigma_, ffre_, ffim_, dims, cfg_.bistatic() ? std::span<const double>(cfg_.obs_theta_deg) : std::span<const double>(),
                       cfg_.bistatic() ? std::span<const double>(cfg_.obs_phi_deg) : std::span<const double>());
-    writer_.write_convergence(residuals_, iterations_);
+    writer_.write_convergence(residuals_, iterations_, converged_);
   }
 
 private:
@@ -228,7 +247,7 @@ private:
   std::vector<std::int32_t> coeff_slot_;  // excitation -> coefficient slot (-1 = not saved)
   std::vector<double> sigma_, ffre_, ffim_, obs_th_, obs_ph_;
   std::vector<std::vector<double>> residuals_;
-  std::vector<std::int32_t> iterations_;
+  std::vector<std::int32_t> iterations_, converged_;
   std::vector<cplx> jbuf_;
 };
 
@@ -334,21 +353,23 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
         int its = br.iterations[i];
         double resid = br.final_rel_residual[i];
         x = X.col(col_i);
-        if (!br.converged[i]) {
+        bool converged = br.converged[i];
+        if (!converged) {
           opt.callback = [&](int, double) { return !c.stop.flag.load(); };
           const solver::SolverResult res = solver::solve(st, A, VectorXc(B.col(col_i)), x, opt, M);
           if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
           hist.insert(hist.end(), res.residual_history.begin(), res.residual_history.end());
           its = br.block_steps + res.iterations;
           resid = res.final_rel_residual;
-          if (!res.converged) {
+          converged = res.converged;
+          if (!converged) {
             ++n_unconverged;
             (void)std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations\n", e0 + i, resid, its);
           }
         }
         if (hist.empty()) hist.push_back(resid);
         hist.back() = resid;  // the true residual
-        col.process(e0 + i, x, std::move(hist), its);
+        col.process(e0 + i, x, std::move(hist), its, converged);
         emit_excitation_done(c, e0 + i, its, resid, share + seconds_since(tf));
       }
     }
@@ -387,7 +408,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
 
     std::vector<double> hist = res.residual_history;
     if (hist.empty()) hist.push_back(res.final_rel_residual);  // already converged from the warm start
-    col.process(e, x, std::move(hist), res.iterations);
+    col.process(e, x, std::move(hist), res.iterations, res.converged);
     emit_excitation_done(c, e, res.iterations, res.final_rel_residual, seconds_since(te));
   }
   if (n_unconverged)
@@ -461,7 +482,7 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
         for (index_t i = 0; i < ns; ++i) bs[i] = B(rows[static_cast<std::size_t>(i)], static_cast<Eigen::Index>(j));
         const double res = (bs - Zs * x).norm() / std::max(bs.norm(), 1e-300);
         c.ev.iteration(static_cast<long>(e), static_cast<long>(n_exc), 1, res, e == 0);
-        col.process(e, x, {res}, 1);
+        col.process(e, x, {res}, 1, res <= c.cfg.tol);  // false for NaN
         emit_excitation_done(c, e, 1, res, t_solve_each + seconds_since(te));
       }
     }
@@ -611,7 +632,7 @@ static int run_inner(Ctx& c) {
   const CliOptions& cli = c.cli;
   io::EventEmitter& ev = c.ev;
 
-  int threads = 1;
+  int& threads = c.threads;
 #ifdef _OPENMP
   if (cli.threads > 0) omp_set_num_threads(cli.threads);
   threads = omp_get_max_threads();
@@ -740,6 +761,14 @@ static int run_inner(Ctx& c) {
       h.formulation = c.form_name;
       h.mode = cfg.mode;
       h.config_json = cfg.raw_json;
+      h.git_commit = RKA_BUILD_GIT_COMMIT;
+      h.git_dirty = RKA_BUILD_GIT_DIRTY;
+      h.compiler = RKA_BUILD_COMPILER;
+      h.build_flags = RKA_BUILD_FLAGS;
+      h.created_at = utc_now();
+      h.mesh_sha256 = io::sha256_file(cfg.mesh_file);
+      h.threads = c.threads;
+      h.tolerance = cfg.tol;
       h.vertices = verts;
       h.triangles = tris;
       h.theta_deg = cfg.inc_theta_deg;
