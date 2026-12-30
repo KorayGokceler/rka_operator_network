@@ -236,7 +236,7 @@ class ShipMorph:
     def _prep(self) -> None:
         sp, v = self.spec, self.v0
         s = sp.scale
-        x, y, z = v[:, 0], v[:, 1], v[:, 2]
+        x, _, z = v[:, 0], v[:, 1], v[:, 2]
         tol = 0.02 * sp.house_height * s
         H = sp.deck_height(x)
         self.H = H

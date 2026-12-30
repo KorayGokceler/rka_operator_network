@@ -16,7 +16,6 @@ the prediction as +-2x and calibrate with tools/gpu_profile.py on the real GPU (
 from __future__ import annotations
 
 import argparse
-import math
 import weakref
 from collections import defaultdict
 from contextlib import nullcontext

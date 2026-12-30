@@ -40,7 +40,6 @@ import numpy as np
 import torch
 
 from ..farfield import far_field, sigma_from_far_field
-from ..metrics import sigma_metrics
 from ..rwg import RWG_KEYS, rwg_geometry, rwg_quadrature
 
 C0 = 299_792_458.0
@@ -137,40 +136,6 @@ def singular_values(rows: np.ndarray) -> np.ndarray:
 
 def numerical_rank(sv: np.ndarray, tol: float) -> int:
     return int(np.sum(sv > tol))
-
-
-def rhs_rank_proxy(vertices, triangles, rwg, freq_hz: float, phi_deg: np.ndarray, theta_deg: float = 90.0,
-                   tols=(1e-1, 1e-2, 1e-3), npoints: int = 3) -> dict:
-    """Numerical rank, per polarisation, of a cheap proxy of the plane-wave RHS matrix (no MoM fill):
-    v_e[n] = sum_q wf_nq . e_pol exp(-j k khat_e . r_q) (the EFIE testing integral f_n . E_inc). It only depends on
-    the body in wavelengths and the angle set, so it extrapolates the number of exact solves the projection needs
-    (rank of the exact-solution space) to higher kL on the same geometry."""
-    from ..rwg import triangle_rule
-    v = np.asarray(vertices, float)
-    t = np.asarray(triangles, np.int64)
-    bary, w = triangle_rule(npoints)
-    k = 2 * np.pi * freq_hz / C0
-    ln = np.linalg.norm(v[rwg["edge_v1"]] - v[rwg["edge_v0"]], axis=1)
-    pts, wf = [], []
-    for tk, vk, sg in (("tri_plus", "vert_plus", 1.0), ("tri_minus", "vert_minus", -1.0)):
-        r = np.einsum("qi,nix->nqx", bary, v[t[rwg[tk]]])
-        pts.append(r)
-        wf.append(sg * 0.5 * w[None, :, None] * ln[:, None, None] * (r - v[rwg[vk]][:, None, :]))
-    pts, wf = np.concatenate(pts, 1), np.concatenate(wf, 1)                          # (N, 2Q, 3)
-    out = {}
-    th = np.deg2rad(theta_deg)
-    for p in (0, 1):
-        ph = np.deg2rad(np.asarray(phi_deg, float))
-        if p == 0:
-            e = np.stack([np.cos(th) * np.cos(ph), np.cos(th) * np.sin(ph), -np.sin(th) * np.ones_like(ph)], -1)
-        else:
-            e = np.stack([-np.sin(ph), np.cos(ph), np.zeros_like(ph)], -1)
-        kh = incidence_khat(np.full(ph.size, theta_deg), phi_deg)
-        ph_q = np.exp(-1j * k * np.einsum("ex,nqx->enq", kh, pts))                    # (E, N, 2Q)
-        V = np.einsum("enq,nqx,ex->en", ph_q, wf, e)
-        sv = singular_values(V)
-        out[p] = {f"{tol:g}": numerical_rank(sv, tol) for tol in tols}
-    return out
 
 
 # ------------------------------------------------------------------------------------------------ projection
@@ -301,10 +266,6 @@ class FarFieldScorer:
     def sigma(self, coef: np.ndarray) -> np.ndarray:
         c = torch.as_tensor(np.asarray(coef, np.complex128))[None]
         return sigma_from_far_field(far_field(c, self.quad, self.k, self.theta, self.phi))[0].numpy()
-
-    def rms_db(self, sig_pred: np.ndarray, sig_ref: np.ndarray, mask: Optional[np.ndarray] = None) -> float:
-        m = np.ones(sig_ref.shape[0], bool) if mask is None else mask
-        return sigma_metrics(sig_pred[None], sig_ref[None], m[None], self.theta_deg, self.phi_deg, self.pol)["rms_db"]
 
 
 def pooled_rms(sig_preds: Sequence[np.ndarray], sig_refs: Sequence[np.ndarray], pols: Sequence[np.ndarray],
@@ -654,7 +615,7 @@ def reconstruct(rhs_result: str, exact_results: Sequence[str], out: str, applied
             X[e], have[e] = C[row], True
     exact = np.flatnonzero(have)
     tgt = np.flatnonzero(~have)
-    extra, Zextra = None, None
+    extra = None
     if vectors and applied:
         with h5py.File(vectors, "r") as f:
             lab = np.asarray(f["excitation_index"])

@@ -199,7 +199,7 @@ def render(card: dict[str, Any]) -> str:
             out += ["", f"Not ({label}): değerlendirme dosyası hangi bölümde ya da hangi ağırlıklarla ölçüldüğünü kaydetmemiş."]
     n = {k: len(v) for k, v in data["splits"].items()}
     out += ["", "## Veri", "",
-            f"- Bölümler (tasarım sayısı): " + ", ".join(f"{k} {v}" for k, v in sorted(n.items())),
+            "- Bölümler (tasarım sayısı): " + ", ".join(f"{k} {v}" for k, v in sorted(n.items())),
             "- Bölümler arası sızıntı denetimi: " + ("aynı tasarım iki bölümde yok" if not data["leak_check"]["leaks"]
                                                     else f"UYARI: {len(data['leak_check']['leaks'])} tasarım iki bölümde"),
             "- Etiketlerin en büyük bağıl artığı: " + _v(data["label_max_rel_residual"], digits=2),

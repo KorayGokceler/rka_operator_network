@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
-from .profiles import PROFILES, Profile, get_profile
+from .profiles import Profile, get_profile
 
 PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0),
                  "ship1": (120, 12, 12, 6), "uav1": (960, 32, 32, 0), "uav2": (192, 32, 32, 0)}

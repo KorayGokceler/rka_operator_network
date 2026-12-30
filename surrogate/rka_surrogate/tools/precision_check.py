@@ -15,7 +15,6 @@ import argparse
 import json
 import math
 
-import numpy as np
 import torch
 
 from ..losses import compute_loss

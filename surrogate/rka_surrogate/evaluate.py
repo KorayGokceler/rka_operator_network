@@ -30,7 +30,6 @@ from typing import Optional
 import numpy as np
 
 from .card import file_info
-from .config import load_config
 from .data import RcsDataset
 from .inference import Ensemble, inference_data_cfg, member_dirs
 from .metrics import sigma_metrics

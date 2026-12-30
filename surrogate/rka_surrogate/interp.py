@@ -78,7 +78,7 @@ def embed_points(mid: np.ndarray, n_avg: np.ndarray, spacing: float) -> np.ndarr
 def build_interpolation(mid: np.ndarray, n_avg: np.ndarray, support: np.ndarray, tok_ids: np.ndarray, k: int = 4):
     """Returns idx (N, k) int32 [token index into tok_ids], w (N, k) float32 (rows sum to 1), tok_mass (T,) float32
     (sum = sum(support)), spacing (float, the length scale used for the normal embedding)."""
-    n, t = mid.shape[0], tok_ids.size
+    t = tok_ids.size
     total = float(support.sum())
     spacing = float(np.sqrt(total / max(t, 1)))
     pts = embed_points(mid, n_avg, spacing)

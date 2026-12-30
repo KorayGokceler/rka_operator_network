@@ -27,7 +27,6 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
-import h5py
 
 from . import datasets as ds
 from .storage import write_json_atomic

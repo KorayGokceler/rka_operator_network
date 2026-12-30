@@ -28,7 +28,7 @@ def test_subdivision_halves_the_edges_of_the_same_surface():
     assert area(v2, t2) == pytest.approx(area(v, t)) and edge(v2, t2) == pytest.approx(edge(v, t) / 2)
 
 
-def _verified(client, rid, body):
+def _verified(client, rid, body):  # noqa: F811  (client is the imported fixture)
     r = client.post(f"/api/optimize/runs/{rid}/verify", json=body)
     assert r.status_code == 200, r.text
     t0 = time.monotonic()

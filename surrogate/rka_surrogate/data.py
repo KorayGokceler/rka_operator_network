@@ -22,9 +22,9 @@ import numpy as np
 import torch
 from scipy.spatial import cKDTree
 
-from .features import N_FEATURES, knn_graph, rwg_adjacency, rwg_features
+from .features import knn_graph, rwg_adjacency, rwg_features
 from .interp import build_interpolation, embed_points, select_tokens
-from .rwg import RWG_KEYS, build_rwg_topology
+from .rwg import RWG_KEYS
 
 DEFAULT_DATA = dict(
     shards="data/*.h5", splits=["train"], token_budget=None, token_method="auto", knn=8, interp_k=4, sharp_deg=30.0,
@@ -622,10 +622,6 @@ class RcsDataset(torch.utils.data.Dataset):
         return s
 
     # ------------------------------------------------------------------ cost accounting
-    def excitation_costs(self, d: int) -> Optional[np.ndarray]:
-        """(Nf, E) solver seconds per excitation of design d (NaN where unknown) or None."""
-        return self.designs[d]["cost"]
-
     def label_cost(self) -> tuple[float, float]:
         """(seconds spent on the labelled excitations, seconds of the fully simulated designs), NaN-safe sums."""
         spent = full = 0.0
@@ -658,7 +654,6 @@ class RcsDataset(torch.utils.data.Dataset):
         des, dc = self.designs[d], self.cache(d)
         if self.abupt and self.mode == "train" and not self.deterministic:
             self._worker_rng()
-        info = des["info"]
         E = des["mask"].shape[1]
         valid = np.flatnonzero(des["mask"][f])
         theta, phi, pol = self.exc_theta.copy(), self.exc_phi.copy(), self.exc_pol.copy()

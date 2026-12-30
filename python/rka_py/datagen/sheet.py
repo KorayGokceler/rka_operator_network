@@ -98,15 +98,15 @@ def render(sheets: Sequence[dict[str, Any]]) -> str:
                 f"- Geometri kaynağı: {s['geometry']['source']}",
                 f"- Geometri lisansı: {s['geometry']['licence']}",
                 f"- Üretim: {s['created_at']}, {s['generator_version']}",
-                f"- Çözücü sürümü (tasarım sayısı): " + ", ".join(f"{k} ({n})" for k, n in s["solver_versions"].items()),
+                "- Çözücü sürümü (tasarım sayısı): " + ", ".join(f"{k} ({n})" for k, n in s["solver_versions"].items()),
                 f"- Çözücü ayarları: {solver}",
                 f"- Frekanslar (GHz): {', '.join(f'{x / 1e9:g}' for x in f)}",
                 f"- Açılar: θ {_num(s['theta_deg'][0])} … {_num(s['theta_deg'][-1])}°, φ {_num(s['phi_deg'][0])} … "
                 f"{_num(s['phi_deg'][-1])}° ({len(s['phi_deg'])} açı); polarizasyon: {', '.join(s['polarizations'])}",
                 f"- Tasarım: {d['ok']} çözüldü, {len(d['failed'])} başarısız; bölümler: "
                 + (", ".join(f"{k} {n}" for k, n in sorted(d["splits"].items())) or "yok"),
-                f"- Bilinmeyen sayısı: " + (MISSING if not s["n_unknowns"] else f"{s['n_unknowns'][0]} … {s['n_unknowns'][1]}"),
-                f"- Bağıl artık (tasarım başına en büyük): " + (MISSING if not s["residual"] else
+                "- Bilinmeyen sayısı: " + (MISSING if not s["n_unknowns"] else f"{s['n_unknowns'][0]} … {s['n_unknowns'][1]}"),
+                "- Bağıl artık (tasarım başına en büyük): " + (MISSING if not s["residual"] else
                                                                 f"ortanca {s['residual']['median']:.2e}, en büyük {s['residual']['max']:.2e}")]
         if s["parameters"]:
             out += ["", "| Parametre | Örnekleme alt | Örnekleme üst | Verideki en küçük | Verideki en büyük |", "|---|---|---|---|---|"]

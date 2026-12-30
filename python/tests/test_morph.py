@@ -41,7 +41,7 @@ def test_regions_found(morph):
     lab = morph.labels()
     assert set(np.unique(lab)) == set(range(len(REGION_NAMES)))     # every region has vertices
     w = morph.region_weights()
-    tot = sum(w[n] for n in ("fuselage", "nose")) + 0  # fuselage + nose are not a partition, weights are in [0, 1]
+    _ = sum(w[n] for n in ("fuselage", "nose")) + 0  # fuselage + nose are not a partition, weights are in [0, 1]
     assert all(np.all((x >= -1e-12) & (x <= 1 + 1e-12)) for x in w.values())
     # wing sides are mirror images
     v = morph.v0

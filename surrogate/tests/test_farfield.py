@@ -17,7 +17,6 @@ def _batch_from_result(path, dtype=torch.float64):
         F = rf.far_field()                 # (Na, Np, 2)
         th, ph, f = rf.theta_deg, rf.phi_deg, rf.frequency_hz
         npol = len(rf.polarizations)
-    E = C.shape[0]
     ang = np.repeat(np.arange(len(th)), npol)
     tt = torch.tensor
     quad = rwg_quadrature(tt(v)[None].to(dtype), tt(t, dtype=torch.long)[None],

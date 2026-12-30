@@ -14,7 +14,7 @@ import os
 import platform
 import time
 from datetime import timedelta
-from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pytorch_lightning as pl
@@ -23,7 +23,7 @@ from pytorch_lightning.callbacks import EarlyStopping, LearningRateMonitor, Mode
 from pytorch_lightning.loggers import TensorBoardLogger
 from torch.utils.data import DataLoader
 
-from .config import ConfigDict, load_config, parse_overrides, resolve_derived, to_plain
+from .config import load_config, parse_overrides, resolve_derived, to_plain
 from .data import RcsDataset, collate
 from .losses import DEFAULT_LOSS, coef_rel_err, compute_loss
 from . import model as model_mod

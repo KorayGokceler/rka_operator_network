@@ -29,7 +29,6 @@ def test_token_selection_and_interpolation_operator():
 
 def test_features_and_graph():
     v, t = plate(1.0, 1.0, 6, 6)
-    v2 = np.vstack([v, v + [0, 0, 0.0]])                      # unused; plate is flat -> no sharp edges
     rwg = build_rwg_topology(t)
     feat, g = rwg_features(v, t, rwg)
     assert np.allclose(feat[:, 16], 1.0) and not g["sharp"].any() and np.allclose(g["dihedral"], 0)

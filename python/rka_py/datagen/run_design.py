@@ -26,7 +26,7 @@ from ..geometry.meshcheck import check_design
 from ..geometry.families import is_remeshed, make_morph
 from ..io.results import ResultFile
 from . import CPUS
-from .profiles import C0, Profile
+from .profiles import Profile
 from .shard import DesignRecord
 
 __all__ = ["DesignRunner", "plan_solver_runs", "SolverRun", "RunOutcome", "solver_path"]

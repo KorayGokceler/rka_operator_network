@@ -39,7 +39,6 @@ def check(paths: list[str], out: str | None = None, threads: int = 20, n_manifes
     meta = _root_attrs(paths[0])
     freqs = np.asarray(meta.get("frequencies_hz", []), dtype=float)
     phi = np.asarray(meta.get("phi_deg", []), dtype=float)
-    pols = meta.get("polarizations", ["theta", "phi"])
     rows, problems = [], []
     per_df_core_h = []
     curves: dict[int, list] = {}

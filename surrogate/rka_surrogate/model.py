@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import math
 from copy import deepcopy
-from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -585,7 +584,6 @@ class RcsOperator(ExcitationHead, nn.Module):
 
         ckpt_waves = self.cfg["grad_checkpoint"] and torch.is_grad_enabled()
         if G is not None:
-            M = G[0].shape[3]
             Gt, Wr, Wi = (t.float().permute(0, 2, 1, 3, 4) for t in G)          # (B,T,E,M,3)
             xt = (batch["tok_x"] * batch["L"][:, None, None] + batch["center"][:, None, :]).float()   # (B,T,3) metres
             kf = k.float()
@@ -759,7 +757,7 @@ class RcsOperator(ExcitationHead, nn.Module):
         khat_all, e_all = incident_vectors(theta, phi, batch["exc_pol"])
         rwg = {key: batch[f"rwg_{key}"].long() for key in RWG_KEYS}
         quad = rwg_quadrature(batch["verts"], batch["tris"].long(), rwg, batch["rwg_mask"], c["rule_points"], dtype=dtype)
-        N, Q = quad.pts.shape[1], quad.pts.shape[2]
+        _, Q = quad.pts.shape[1], quad.pts.shape[2]
         kc = int(batch["coef_re"].shape[1]) if (return_coefficients and "coef_re" in batch) else 0
         has_q = query and "q_idx" in batch
         kq = 0                                   # excitations with query / token coefficients (training batch)

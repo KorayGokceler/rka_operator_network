@@ -1,5 +1,4 @@
 """rka_py.datagen.check on a synthetic shard."""
-import numpy as np
 
 from rka_py.datagen.check import check
 from rka_py.datagen.shard import ShardWriter

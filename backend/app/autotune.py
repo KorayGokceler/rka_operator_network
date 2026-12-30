@@ -332,7 +332,7 @@ def _abupt_step_bytes(cfg_flat: dict[str, Any], B: int, chunk: int, gc: bool, N:
     one = dict(cfg_flat, **{"data.batch_size": 1})
     act = abupt_activation_bytes(one)
     if int(cfg_flat.get("train.ff_every", 0) or 0) > 0:
-        dim, nb = int(cfg_flat.get("model.dim") or 192), int(cfg_flat.get("model.n_blocks") or 12)
+        _dim, nb = int(cfg_flat.get("model.dim") or 192), int(cfg_flat.get("model.n_blocks") or 12)
         hd, hl = int(cfg_flat.get("model.head_dim") or 128), int(cfg_flat.get("model.head_layers") or 2)
         A = min(int(cfg_flat.get("data.n_anchor") or 16384), int(N))
         act = max(act, abupt_activation_bytes(dict(one, **{"data.n_query": max(0, int(N) - A)}))
