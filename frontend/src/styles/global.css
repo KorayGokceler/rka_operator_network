@@ -1086,6 +1086,15 @@ input[type='radio'] {
   max-height: 30%;
   overflow: auto;
 }
+.model-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plain-list {
+  margin: 0;
+  padding-left: 18px;
+}
 .alert.err {
   color: var(--err);
 }

@@ -23,6 +23,7 @@ import {
 import type { Polarization } from '../../api/types';
 import { Colorbar } from '../../components/Colorbar';
 import { Dock, Section, StageTitle, Workspace } from '../../components/Shell';
+import { Assumptions, ModelNote } from '../../components/ModelNote';
 import { Field, Loading, ProgressBar, Spinner, Toggle } from '../../components/ui';
 import { colorizeToBytes, normalizeValues } from '../../lib/colormap';
 import { absoluteParam, clampParams, defaults, interpAt, sliderStep } from '../../lib/demo';
@@ -320,6 +321,8 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
         </div>
       </Section>
 
+      <Assumptions />
+
       <Section id="wave" title={T.wave} value={`${formatFrequency(freq)} · φ ${deg(phi)} · ${pol === 'theta' ? 'θ' : 'φ'}`}>
         <div className="fieldset">
           <Field label={T.frequency}>
@@ -615,6 +618,7 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
       {invalid && shape.error && alert(U.lastValid, 'uav-last-valid')}
       {curErr && alert(`${T.error}: ${curErr}`, 'demo-error')}
       {errorText(warm.error) && !entry && alert(errorText(warm.error), 'uav-warm-error')}
+      {model && <ModelNote accuracy={modelInfo?.accuracy} domain={curData?.meta.domain ?? (jobHere ? job?.domain : null)} />}
       {exportState.msg && (
         <span className={exportState.err ? 'alert err' : undefined} data-testid="demo-export-msg" style={{ display: 'block', wordBreak: 'break-all' }}>
           {exportState.msg}

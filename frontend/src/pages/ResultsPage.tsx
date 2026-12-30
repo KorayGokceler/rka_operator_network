@@ -5,6 +5,7 @@ import { useGeometries, useJob, useJobs } from '../api/hooks';
 import { Empty, Loading, Tabs } from '../components/ui';
 import { Section, Workspace } from '../components/Shell';
 import { ResultWarnings } from '../components/ResultWarnings';
+import { Assumptions } from '../components/ModelNote';
 import { JobSummary } from './results/SummaryCard';
 import { RcsTab } from './results/RcsTab';
 import { CurrentsTab } from './results/CurrentsTab';
@@ -66,6 +67,7 @@ function JobResults({ id }: { id: string }) {
             </div>
           </Section>
           {sections}
+          <Assumptions />
         </>
       }
       top={

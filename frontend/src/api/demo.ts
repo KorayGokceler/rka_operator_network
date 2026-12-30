@@ -27,6 +27,25 @@ export interface DemoParamSpec {
   none_below?: number | null;
 }
 
+/** Measured test error of a model, from its model card. */
+export interface ModelAccuracy {
+  split: string;
+  rms_db: number;
+  sector_db?: number | null;
+  n_designs?: number | null;
+}
+
+/** Whether a request lies in what the model was trained on (backend/app/demo_domain.py). */
+export interface ModelDomain {
+  status: 'inside' | 'edge' | 'outside';
+  reasons: (
+    | { code: 'frequency'; value: number; lo: number; hi: number }
+    | { code: 'parameter'; name: string; value: number; lo: number; hi: number }
+    | { code: 'far_from_training'; distance: number; limit: number }
+  )[];
+  accuracy: ModelAccuracy | null;
+}
+
 export interface DemoModel {
   path: string;
   name: string;
@@ -39,6 +58,8 @@ export interface DemoModel {
   arch?: string | null;
   /** val_loss of the best checkpoint (lower is better) */
   val_loss?: number | null;
+  /** null: not measured (no model card) */
+  accuracy?: ModelAccuracy | null;
   loaded: boolean;
 }
 
@@ -178,6 +199,7 @@ export interface DemoDiffMeta {
 }
 
 export interface DemoMeta {
+  domain?: ModelDomain | null;
   family: string;
   params: Record<string, number>;
   n_vertices: number;

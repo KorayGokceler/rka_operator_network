@@ -17,6 +17,7 @@ import {
 import { Field, Loading, Spinner, Toggle } from '../components/ui';
 import { Colorbar } from '../components/Colorbar';
 import { Dock, Section, StageTitle, Workspace } from '../components/Shell';
+import { Assumptions, ModelNote } from '../components/ModelNote';
 import { computeBounds } from '../three/meshUtils';
 import { colorizeToBytes, normalizeValues } from '../lib/colormap';
 import { clampParams, defaults, formatParam, frequencyOptions, interpAt, randomParams, sliderStep, valFrequency } from '../lib/demo';
@@ -260,6 +261,8 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
           </Field>
         </div>
       </Section>
+
+      <Assumptions />
 
       <Section id="wave" title={T.wave} value={`${formatFrequency(freq)} · φ ${phi.toFixed(0)}° · ${polLabel} pol.`}>
         <div className="fieldset">
@@ -567,6 +570,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
                         {T.latency(ms(curData.clientMs))}
                       </span>
                     )}
+                    {i === 0 && model && <ModelNote accuracy={modelInfo?.accuracy} domain={curData?.meta.domain} />}
                     {i === 0 && !model && <span data-testid="demo-no-model">{fam.models.length ? T.modelOff : T.noModel}</span>}
                     {i === 0 && curErr && model && (
                       <span className="alert err" role="alert" data-testid="demo-error">

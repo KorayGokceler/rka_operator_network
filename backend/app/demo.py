@@ -49,6 +49,7 @@ import h5py
 import numpy as np
 
 from .datasets import RWG_KEYS, triangle_currents
+from .demo_domain import accuracy, domain, model_card, refusal
 
 log = logging.getLogger("rka.demo")
 
@@ -959,7 +960,7 @@ class DemoService:
                 out.append({"path": r["path"], "name": r["name"], "match": how, "token_budget": d.get("token_budget"),
                             "backbone": mc.get("backbone"), "decoder": mc.get("decoder") or "interp",
                             "arch": mc.get("arch") or "rcs",
-                            "val_loss": best_val_loss(r["path"]),
+                            "val_loss": best_val_loss(r["path"]), "accuracy": accuracy(model_card(r["path"])),
                             "loaded": r["path"] in self._predictors})
         rank = {"exact": 0, "family": 1, "pattern": 2}
         # best validated first (the page preselects the first one); runs without a best checkpoint last
@@ -1032,7 +1033,7 @@ class DemoService:
 
     def predict(self, fid: str, run: Optional[str], params: dict[str, float], freq_hz: float, phi: float, pol: str,
                 want_rcs: bool = True, want_vertices: bool = True, reference: bool = False,
-                cancelled: Callable[[], bool] = lambda: False) -> bytes:
+                cancelled: Callable[[], bool] = lambda: False, allow_extrapolation: bool = False) -> bytes:
         t_all = time.perf_counter()
         timings: dict[str, Any] = {}
         fam, vec, v, timings["morph_ms"] = self.morph(fid, params)
@@ -1041,10 +1042,14 @@ class DemoService:
             raise DemoError(f"frekans aile aralığının çok dışında: {freq_hz / 1e9:g} GHz")
         pi = self.pol_index(fam, pol)
         theta, phi = self.exc_angles(fam, float(phi))
+        dom = domain(fam, params, freq_hz, run, vec) if run else None
+        if dom is not None and dom["status"] == "outside" and not allow_extrapolation:
+            raise DemoError(refusal(dom))
         meta: dict[str, Any] = {"family": fam.id, "params": {n: float(x) for n, x in zip(m.param_names, vec)},
                                 "frequency_hz": float(freq_hz), "theta_deg": theta, "phi_deg": phi, "pol": pol,
                                 "n_vertices": int(v.shape[0]), "n_triangles": int(fam.tri.shape[0]),
-                                "model": None, "current": None, "rcs": None, "reference": None, "diff": None}
+                                "model": None, "current": None, "rcs": None, "reference": None, "diff": None,
+                                "domain": dom}
         arrays: list[tuple[str, np.ndarray]] = []
         if want_vertices:
             arrays.append(("vertices", v.astype(np.float32).ravel()))

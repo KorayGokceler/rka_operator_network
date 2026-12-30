@@ -25,6 +25,13 @@ const OPTIMIZE: Rule[] = [
   ['frekans modelin eğitildiği aralığın dışında: {} GHz', 'the frequency is outside the training range of the model: {} GHz'],
 ];
 
+const DOMAIN: Rule[] = [
+  // backend/app/demo_domain.py
+  ['Modelin eğitildiği aralığın dışında: {;}', 'Outside the range the model was trained on: {0}'],
+  ['frekans {} GHz (eğitim {}–{} GHz)', 'frequency {} GHz (trained {}–{} GHz)'],
+  ['{} = {} (eğitim {} … {})', '{} = {} (trained {} … {})'],
+];
+
 const LIBRARY: Rule[] = [
   // backend/app/library.py, drive.py
   ['Klasörün tam yolunu girin', 'Enter the full path of the folder'],
@@ -643,7 +650,7 @@ const RANGE: Rule[] = [
   ['solver.max_iter {} aralığında olmalı', 'solver.max_iter must be in {}'],
 ];
 
-export const BACKEND_RULES: readonly Rule[] = [...OPTIMIZE, ...LIBRARY, ...PROGRESS, ...GEOMETRY, ...JOBS, ...DATA, ...TRAINING, ...CONFIG, ...RANGE, ...GENERIC];
+export const BACKEND_RULES: readonly Rule[] = [...OPTIMIZE, ...DOMAIN, ...LIBRARY, ...PROGRESS, ...GEOMETRY, ...JOBS, ...DATA, ...TRAINING, ...CONFIG, ...RANGE, ...GENERIC];
 
 const HOLE = /\{(;|\d*)\}/g;
 const exact = new Map<string, string>();

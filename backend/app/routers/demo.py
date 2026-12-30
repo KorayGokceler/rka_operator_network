@@ -48,6 +48,7 @@ class PredictRequest(MorphRequest):
     want_rcs: bool = True
     want_vertices: bool = True
     reference: bool = False
+    allow_extrapolation: bool = False           # compute outside the trained range too (the answer stays marked)
 
 
 class BenchmarkRequest(MorphRequest):
@@ -197,7 +198,7 @@ async def predict(body: PredictRequest, request: Request) -> Response:
                 svc = _families_or_refresh(st, body.family)
                 return svc.predict(body.family, run, body.params, body.frequency_hz, body.phi_deg, body.pol,
                                    want_rcs=body.want_rcs, want_vertices=body.want_vertices, reference=body.reference,
-                                   cancelled=cancelled)
+                                   cancelled=cancelled, allow_extrapolation=body.allow_extrapolation)
 
             watcher = asyncio.create_task(watch())
             try:

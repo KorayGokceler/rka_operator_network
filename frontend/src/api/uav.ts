@@ -4,7 +4,7 @@
  */
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError, requestArrayBuffer, requestJson } from './client';
-import { decodeF16, readRkad, type DemoCurrentMeta, type DemoDiffMeta } from './demo';
+import { decodeF16, readRkad, type DemoCurrentMeta, type DemoDiffMeta, type ModelDomain } from './demo';
 import type { MeshData, Polarization } from './types';
 import { getT } from '../i18n';
 
@@ -67,6 +67,7 @@ export interface UavJob {
   /** seconds per stage */
   stages: Partial<Record<UavStage, number>>;
   cut: UavCut | null;
+  domain?: ModelDomain | null;
 }
 
 export interface UavComputeRequest {
@@ -91,6 +92,7 @@ export interface UavCurrentMeta {
   current: DemoCurrentMeta | null;
   reference: { design: string; split: string; sigma_dbsm: number | null; current: DemoCurrentMeta } | null;
   diff: DemoDiffMeta | null;
+  domain?: ModelDomain | null;
   timings: { model_ms?: number; reference_ms?: number; total_ms: number };
 }
 
