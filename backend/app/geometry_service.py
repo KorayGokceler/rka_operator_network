@@ -122,6 +122,7 @@ async def run_worker_raw(settings: Settings, request: dict[str, Any], *, timeout
     The worker streams JSON lines on stdout: ``{"progress": {...}}`` lines (passed to ``on_progress``)
     and one final result / ``{"error": ...}`` line.  Raises WorkerError."""
     env = dict(os.environ)
+    env.setdefault("MALLOC_ARENA_MAX", "4")      # glibc arenas count against the worker's address space limit
     env["PYTHONPATH"] = os.pathsep.join(
         [str(REPO_ROOT), str(PYTHON_DIR)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
     proc = await asyncio.create_subprocess_exec(
