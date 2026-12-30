@@ -1,0 +1,9 @@
+{
+  "mesh": {"file": "core/geometry/tests/data/sphere_v41.msh"},
+  "frequency_hz": 1.5e8,
+  "method": "mom",
+  "formulation": {"type": "CFIE", "alpha": 0.5},
+  "solver": {"type": "direct"},
+  "excitation": {"mode": "monostatic", "theta_deg": [0, 60, 120], "phi_deg": 20},
+  "outputs": {"save_currents": "all", "save_coefficients": true, "save_rwg": true}
+}

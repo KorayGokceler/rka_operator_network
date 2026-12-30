@@ -1,0 +1,9 @@
+{
+  "mesh": {"file": "core/geometry/tests/data/sphere.stl"},
+  "frequency_hz": 3.0e8,
+  "method": "mlfma",
+  "formulation": {"type": "CFIE"},
+  "solver": {"type": "gmres", "tol": 1e-4, "block_size": 8},
+  "excitation": {"mode": "monostatic", "theta_deg": {"start": 0, "stop": 175, "step": 25}, "phi_deg": 0},
+  "outputs": {"save_currents": "all", "save_coefficients": true}
+}
