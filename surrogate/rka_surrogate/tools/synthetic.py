@@ -26,7 +26,7 @@ def run_solver(solver: str | Path, vertices, triangles, cfg: dict, workdir: Path
     jp, out = workdir / f"{name}.json", workdir / f"{name}.h5"
     jp.write_text(json.dumps({"mesh": {"file": str(mesh)}, **cfg}))
     r = subprocess.run([str(solver), "--config", str(jp), "--output", str(out), "--threads", str(threads)],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"rka_solve failed ({r.returncode}): {r.stderr[-500:]}")
     return out
@@ -94,9 +94,7 @@ def solve_icosphere_design(solver, vertices, triangles, freqs_hz, theta_deg, phi
         cfg = {"frequency_hz": float(f), "solver": {"type": "direct"},
                "excitation": {"mode": "monostatic", "theta_deg": theta_deg, "phi_deg": phi_deg, "polarizations": list(pols)},
                "outputs": {"save_currents": "none", "save_coefficients": {"every": coeff_every}, "save_rwg": True}}
-        t0 = time.time()
         out = run_solver(solver, vertices, triangles, cfg, workdir, f"{name}_f{i}", threads)
-        dt = time.time() - t0
         with h5py.File(out, "r") as h:
             na, npol = h["rcs/sigma_m2"].shape[:2]
             sig.append(np.asarray(h["rcs/sigma_m2"]))

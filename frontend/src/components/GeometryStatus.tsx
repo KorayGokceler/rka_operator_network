@@ -29,12 +29,12 @@ export function GeometryStatusBadge({ geometry }: { geometry: Geometry }) {
 
 /** Stage text + progress bar of a geometry being processed (compact form for list rows). */
 export function GeometryProgressInfo({ geometry, compact }: { geometry: Geometry; compact?: boolean }) {
-  useT(); // stageText / bt follow the language
+  const i18n = useT(); // stageText / bt follow the language too
   const p = geometry.progress;
   const text = p?.message && !compact ? `${stageText(p)} — ${bt(p.message)}` : stageText(p);
   return (
     <div className="stack" style={{ gap: 4 }} data-testid="geometry-progress">
-      <ProgressBar fraction={progressFraction(p)} />
+      <ProgressBar label={i18n.a11y.meshing} fraction={progressFraction(p)} />
       <div className="faint small" data-testid="geometry-stage">
         {text} · {Math.round(progressFraction(p) * 100)}%
       </div>

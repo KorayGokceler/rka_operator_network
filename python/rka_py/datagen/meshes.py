@@ -22,7 +22,7 @@ from .profiles import Profile
 
 
 def key_of(params: Any) -> str:
-    return hashlib.sha1(np.asarray(params, dtype=np.float64).tobytes()).hexdigest()[:16]
+    return hashlib.sha1(np.asarray(params, dtype=np.float64).tobytes(), usedforsecurity=False).hexdigest()[:16]
 
 
 def _mesh_one(prof: dict[str, Any], params: list[float], out: str, max_unknowns: int | None) -> tuple[str, str, int, float]:

@@ -86,6 +86,7 @@ export default function JobSetupPage() {
   const canSubmit = !hasErrors(errors) && !!config && !create.isPending && geometryReady;
   const submit = () => {
     if (!config || !form.geometryId) return;
+    setFrequencyHz(form.frequencyHz); // the next mesh check of an uploaded file starts here
     create.mutate(
       {
         geometry_id: form.geometryId,

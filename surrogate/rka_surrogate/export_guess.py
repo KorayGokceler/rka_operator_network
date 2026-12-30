@@ -22,7 +22,6 @@ from typing import Optional
 
 import h5py
 import numpy as np
-import torch
 
 from .data import RcsDataset, build_design_cache, collate, to_device
 from .inference import (attach_abupt_keys, inference_data_cfg, is_abupt, is_abupt_model, load_model, needs_fine_features,

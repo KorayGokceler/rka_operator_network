@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import numpy as np
-import torch
 
 from rka_surrogate.data import RcsDataset, collate, mirror_labels, mirror_symmetric
 from rka_surrogate.features import N_FEATURES
@@ -44,7 +43,7 @@ def test_mirror_symmetry_and_label_transform(sphere_result):
     assert mirror_symmetric(v)
     assert not mirror_symmetric(v + np.array([0.0, 0.01, 0.0]) * np.sin(7 * v[:, :1]))
     with ResultFile(path) as rf:
-        th, ph = rf.theta_deg, rf.phi_deg
+        _, ph = rf.theta_deg, rf.phi_deg
         F = rf.far_field()                              # (Na, Np, 2)
     # fixture has phi in {0, 40}; mirror of phi = 40 is phi = -40 which equals F(phi=40) with signs only if the
     # solver result for -40 matches: check the sign rule through the stored phi = 0 / 180-degree-symmetric cases instead

@@ -1,0 +1,17 @@
+[
+  {"name": "Eigen", "version": "3.4", "licence": "MPL-2.0", "use": "compiled into the solver (headers)",
+   "url": "https://eigen.tuxfamily.org", "text": "texts/eigen.txt",
+   "note": "Some Eigen files carry other licences; building with EIGEN_MPL2_ONLY refuses the LGPL ones."},
+  {"name": "HDF5", "version": "1.x (the system library)", "licence": "BSD-3-Clause", "use": "linked by the solver",
+   "url": "https://www.hdfgroup.org/solutions/hdf5/", "text": "texts/hdf5.txt"},
+  {"name": "nlohmann_json", "version": "3.x", "licence": "MIT", "use": "compiled into the solver (header)",
+   "url": "https://github.com/nlohmann/json", "text": "texts/nlohmann_json.txt"},
+  {"name": "libgomp (GCC OpenMP runtime)", "version": "of the compiler", "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "use": "linked by the solver", "url": "https://gcc.gnu.org/onlinedocs/libgomp/",
+   "note": "The GCC Runtime Library Exception covers programs compiled with GCC: https://www.gnu.org/licenses/gcc-exception-3.1.html"},
+  {"name": "GoogleTest", "version": "1.x", "licence": "BSD-3-Clause", "use": "C++ tests only, not delivered",
+   "url": "https://github.com/google/googletest"},
+  {"name": "Parts bundled in the gmsh wheel (Open CASCADE and others)", "version": "with gmsh 4.15.2",
+   "licence": "LGPL-2.1 WITH OCCT-exception-1.0 and others", "use": "inside the gmsh library",
+   "url": "https://gmsh.info", "note": "Not read file by file: covered by the gmsh exception below."}
+]

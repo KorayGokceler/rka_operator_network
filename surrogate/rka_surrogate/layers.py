@@ -6,7 +6,6 @@ MultiScaleRFF, FiLM, FrequencyEmbedding and LocalMessagePassing (sparse, scatter
 """
 from __future__ import annotations
 
-import math
 from typing import Sequence
 
 import torch

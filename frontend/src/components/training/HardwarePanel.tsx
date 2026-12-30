@@ -95,7 +95,7 @@ export function HardwarePanel(props: {
         <div className="small faint">{props.autoOn ? t.autoHint : t.autoBtnHint}</div>
         {running && probe && (
           <div className="stack" style={{ gap: 4 }}>
-            <ProgressBar fraction={probe.fraction || 0} />
+            <ProgressBar label={i18n.a11y.measure} fraction={probe.fraction || 0} />
             <span className="small muted">{bt(probe.message) || t.probing}</span>
           </div>
         )}

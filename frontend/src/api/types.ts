@@ -280,7 +280,24 @@ export interface Job {
   setup_info: SetupEvent | null;
   error: string | null;
   summary: { seconds: number; peak_memory_bytes: number } | null;
+  /** completed jobs: what the reader of the result has to know (empty: nothing) */
+  warnings?: ResultWarning[];
 }
+
+export type ResultWarning =
+  | {
+      code: 'not_converged';
+      count: number;
+      total: number;
+      tolerance: number;
+      worst_residual: number | null;
+      indices: number[];
+      excitations: { index: number; theta_deg: number; phi_deg: number; polarization: Polarization; residual: number | null }[];
+    }
+  | { code: 'mesh_coarse'; max_edge_wavelengths: number; limit: number }
+  | { code: 'open_mesh'; boundary_edges: number }
+  | { code: 'mock_solver' }
+  | { code: 'check_failed' };
 
 export interface CreateJobRequest {
   geometry_id: string;
@@ -304,6 +321,8 @@ export interface RcsMonostatic {
   phi_deg: number[];
   sigma_m2: number[];
   sigma_dbsm: number[];
+  /** positions of the samples whose excitation did not reach the solver tolerance */
+  unconverged?: number[];
 }
 
 export interface RcsBistatic {
@@ -315,6 +334,7 @@ export interface RcsBistatic {
   phi_deg: number[];
   sigma_m2: number[];
   sigma_dbsm: number[];
+  unconverged?: number[];
 }
 
 export type RcsResponse = RcsMonostatic | RcsBistatic;

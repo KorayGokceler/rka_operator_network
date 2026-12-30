@@ -27,7 +27,7 @@ def test_smoke_training_overfits_and_generalises(tiny_shard, tmp_path):
     """300 CPU steps on 3 solved ellipsoids: loss drops by an order of magnitude, val metrics are produced."""
     cfg = _cfg(tiny_shard, tmp_path)
     run = str(tmp_path / "run")
-    path = train_one(cfg, 0, run)
+    train_one(cfg, 0, run)
     prog = json.load(open(os.path.join(run, "progress.json")))
     hist = [h for h in prog["history"] if "train/total" in h]
     first, last = hist[0]["train/total"], hist[-1]["train/total"]

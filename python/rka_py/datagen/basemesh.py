@@ -29,7 +29,9 @@ AUSTIN_BASE_URL = "https://raw.githubusercontent.com/UTAustinCEMGroup/AustinCEMB
 PRIME_ZIP = "Problem IV-PRIME Aircrafts/Models/Closed-Duct_PRIME_s7 .igs Model.zip"
 PRIME_IGS = "Closed-Duct_PRIME_model_s7.igs"
 NOTICE = ("Closed-Duct PRIME model: (c) The University of Texas at Austin, Computational Electromagnetics Group\n"
-          "https://github.com/UTAustinCEMGroup/AustinCEMBenchmarks  (redistribution with this notice)\n")
+          "https://github.com/UTAustinCEMGroup/AustinCEMBenchmarks\n"
+          "Licence: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/): keep this notice; what is adapted\n"
+          "from the model (meshes, data sets, images) is shared under the same licence.\n")
 
 __all__ = ["BaseMesh", "ensure_cad", "build_base_mesh", "load_base_mesh", "default_cache_dir"]
 

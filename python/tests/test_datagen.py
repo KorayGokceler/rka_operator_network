@@ -281,7 +281,7 @@ def _find_solver(tmp_path_factory):
     cands = [os.environ.get("RKA_SOLVER_PATH")] + sorted(
         (str(p) for p in (REPO / "build").glob("*/apps/rka_solve/rka_solve")), key=lambda s: -Path(s).stat().st_mtime)
     probe = tmp_path_factory.mktemp("probe")
-    from rka_py.geometry import generate, load_mesh
+    from rka_py.geometry import generate
     generate("plate", {}, 0.05, str(probe / "p.msh"))
     job = {"mesh": {"file": str(probe / "p.msh")}, "frequency_hz": 1e9, "method": "mom", "solver": {"type": "direct"},
            "excitation": {"mode": "monostatic", "theta_deg": 0, "phi_deg": 0, "polarizations": ["theta"]},

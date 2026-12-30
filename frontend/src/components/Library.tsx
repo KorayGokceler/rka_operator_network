@@ -93,7 +93,7 @@ export function LibrarySources() {
         </div>
       )}
       {picking ? (
-        <FolderPicker onCancel={() => setPicking(false)} onPick={async (p) => (await act(() => addFolder(p))) && setPicking(false)} />
+        <FolderPicker onCancel={() => setPicking(false)} onPick={(p) => void act(() => addFolder(p)).then((ok) => ok && setPicking(false))} />
       ) : (
         <div className="row wrap">
           <button type="button" className="btn sm" data-testid="library-add" onClick={() => setPicking(true)}>
@@ -138,7 +138,7 @@ export function LibrarySources() {
           <div className="lib-path" title={d.name}>
             {d.name}
           </div>
-          {(d.state === 'running' || d.state === 'queued') && <ProgressBar fraction={d.size_bytes ? d.done_bytes / d.size_bytes : 0} />}
+          {(d.state === 'running' || d.state === 'queued') && <ProgressBar label={i18n.a11y.download} fraction={d.size_bytes ? d.done_bytes / d.size_bytes : 0} />}
           <div className={d.state === 'failed' ? 'warn-text' : 'muted'}>{d.state === 'failed' ? bt(d.error ?? '') : d.state === 'running' ? gb(d) : T.states[d.state]}</div>
         </div>
       ))}
@@ -149,6 +149,12 @@ export function LibrarySources() {
       )}
     </div>
   );
+}
+
+/** Shortcuts of the folder picker: home folders first, system and mounted locations last (else as given). */
+export function sortPlaces(places: string[]): string[] {
+  const rank = (p: string) => (/^(\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/.test(p) ? 0 : /^\/(mnt|media|run|var|opt|srv|tmp)(\/|$)/.test(p) ? 2 : 1);
+  return [...places].sort((a, b) => rank(a) - rank(b));
 }
 
 function FolderPicker(props: { onPick: (path: string) => void; onCancel: () => void }) {
@@ -182,7 +188,7 @@ function FolderPicker(props: { onPick: (path: string) => void; onCancel: () => v
               </button>
             )}
             {b.data.places.length > 1 &&
-              b.data.places.filter((p) => p !== b.data!.path).map((p) => (
+              sortPlaces(b.data.places.filter((p) => p !== b.data!.path)).map((p) => (
                 <button key={p} type="button" className="menu-item muted" onClick={() => setPath(p)}>
                   {p}
                 </button>

@@ -8,6 +8,7 @@ import { logLine, STAGES } from '../lib/jobStream';
 import { overallFraction } from '../lib/jobProgress';
 import { Empty, KV, Loading, ProgressBar, StatusBadge } from '../components/ui';
 import { Menu, Section, Workspace } from '../components/Shell';
+import { ResultWarnings } from '../components/ResultWarnings';
 import { formatPercent } from '../lib/training';
 import { PlotlyChart } from '../charts/PlotlyChart';
 import { PLOT_COLORS } from '../charts/PlotlyChart';
@@ -250,6 +251,7 @@ export default function JobDetailPage() {
             </span>
           </div>
         )}
+        {status === 'completed' && <ResultWarnings warnings={job.warnings} />}
         <div className="stack" style={{ gap: 10 }}>
           <div className="steps" data-testid="stepper">
             {STAGES.map((s) => {
@@ -263,7 +265,7 @@ export default function JobDetailPage() {
               );
             })}
           </div>
-          <ProgressBar fraction={overall} large ok={status === 'completed'} />
+          <ProgressBar label={i18n.a11y.solve} fraction={overall} large ok={status === 'completed'} />
           <div className="readout muted">
             <span>{formatPercent(Math.round(overall * 100) / 100)}</span>
             <span>

@@ -238,7 +238,7 @@ export default function DatasetPage() {
           type="button"
           className="btn primary block"
           disabled={!picked.length || !sel.length || imp.isPending}
-          onClick={importPicked}
+          onClick={() => void importPicked()}
           data-testid="dataset-import"
         >
           {imp.isPending ? t.importingShort : picked.length ? t.importBtn(picked.length) : t.importNone}
@@ -300,12 +300,9 @@ export default function DatasetPage() {
                           <td>{t.splits[r.split] ?? r.split}</td>
                           <td className="mono">{formatInt(r.n_unknowns)}</td>
                           <td className="mono small">
-                            {r.frequencies_hz.length} (
-                            {formatFrequency(r.frequencies_hz[0])}–
-                            {formatFrequency(
-                              r.frequencies_hz[r.frequencies_hz.length - 1],
-                            )}
-                            )
+                            {r.frequencies_hz.length === 1
+                              ? formatFrequency(r.frequencies_hz[0])
+                              : `${r.frequencies_hz.length} (${formatFrequency(r.frequencies_hz[0])}–${formatFrequency(r.frequencies_hz[r.frequencies_hz.length - 1])})`}
                           </td>
                           <td className="mono">
                             {r.n_current_excitations || "—"}
@@ -342,7 +339,7 @@ export default function DatasetPage() {
                             <button
                               className="btn sm"
                               disabled={opening !== null}
-                              onClick={() => openRow(r)}
+                              onClick={() => void openRow(r)}
                               data-testid="dataset-open"
                             >
                               {opening === k ? t.opening : t.openBtn}

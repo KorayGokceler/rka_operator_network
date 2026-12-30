@@ -22,9 +22,9 @@ import numpy as np
 import torch
 from scipy.spatial import cKDTree
 
-from .features import N_FEATURES, knn_graph, rwg_adjacency, rwg_features
+from .features import knn_graph, rwg_adjacency, rwg_features
 from .interp import build_interpolation, embed_points, select_tokens
-from .rwg import RWG_KEYS, build_rwg_topology
+from .rwg import RWG_KEYS
 
 DEFAULT_DATA = dict(
     shards="data/*.h5", splits=["train"], token_budget=None, token_method="auto", knn=8, interp_k=4, sharp_deg=30.0,
@@ -70,7 +70,7 @@ _SQRT_SUPPORT = -1
 
 def _design_hash(design_id: str) -> int:
     """Stable (process / run independent) integer of a design id (Python's hash() is salted per process)."""
-    return int(hashlib.sha1(str(design_id).encode()).hexdigest()[:12], 16)
+    return int(hashlib.sha1(str(design_id).encode(), usedforsecurity=False).hexdigest()[:12], 16)
 
 
 def abupt_eval_rngs(eval_seed: int, design_id: str, freq_idx: int):
@@ -191,7 +191,7 @@ def _strs(a):
 def design_split(design_id: str, split: str, val_fraction: float = 0.0) -> str:
     """Split of a design: a "train" design whose hash(id) < val_fraction becomes "val" (same for every run / process)."""
     if split == "train" and val_fraction and float(val_fraction) > 0:
-        h = int(hashlib.sha1(design_id.encode()).hexdigest()[:8], 16) / 2.0 ** 32
+        h = int(hashlib.sha1(design_id.encode(), usedforsecurity=False).hexdigest()[:8], 16) / 2.0 ** 32
         if h < float(val_fraction):
             return "val"
     return split
@@ -357,7 +357,7 @@ def _free_memory() -> int:
 def _cache_path(cache_dir, shard, design, cfg, topo_sig) -> str:
     key = json.dumps([os.path.abspath(shard), design, cfg.get("token_budget"), cfg.get("token_method"), cfg.get("knn"),
                       cfg.get("interp_k"), cfg.get("sharp_deg"), topo_sig], sort_keys=True)
-    return os.path.join(cache_dir, hashlib.sha1(key.encode()).hexdigest()[:20] + ".npz")
+    return os.path.join(cache_dir, hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:20] + ".npz")
 
 
 class RcsDataset(torch.utils.data.Dataset):
@@ -622,10 +622,6 @@ class RcsDataset(torch.utils.data.Dataset):
         return s
 
     # ------------------------------------------------------------------ cost accounting
-    def excitation_costs(self, d: int) -> Optional[np.ndarray]:
-        """(Nf, E) solver seconds per excitation of design d (NaN where unknown) or None."""
-        return self.designs[d]["cost"]
-
     def label_cost(self) -> tuple[float, float]:
         """(seconds spent on the labelled excitations, seconds of the fully simulated designs), NaN-safe sums."""
         spent = full = 0.0
@@ -658,7 +654,6 @@ class RcsDataset(torch.utils.data.Dataset):
         des, dc = self.designs[d], self.cache(d)
         if self.abupt and self.mode == "train" and not self.deterministic:
             self._worker_rng()
-        info = des["info"]
         E = des["mask"].shape[1]
         valid = np.flatnonzero(des["mask"][f])
         theta, phi, pol = self.exc_theta.copy(), self.exc_phi.copy(), self.exc_pol.copy()

@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 
 from rka_py.io import ResultFile, sigma_to_dbsm
 
+from ..results_checks import file_warnings
 from ..state import get_state
 
 router = APIRouter(prefix="/api/jobs", tags=["results"])
@@ -92,6 +93,15 @@ def _mono_select(rf: ResultFile, phi: Optional[float], theta: Optional[float] = 
     return (np.where(sel)[0], None if phi is None else float(phi), None if theta is None else float(theta))
 
 
+def _unconverged(rf: ResultFile) -> np.ndarray:
+    """(Na, Np) True where the excitation did not reach the tolerance."""
+    status = rf.convergence_status()
+    shape = (rf.n_angles, len(rf.polarizations))
+    if status is None or status[0].size != shape[0] * shape[1]:
+        return np.zeros(shape, dtype=bool)
+    return ~status[0].reshape(shape)
+
+
 def _bistatic_view(rf: ResultFile, incidence_index: int) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
     if not 0 <= incidence_index < rf.n_angles:
         raise HTTPException(422, f"incidence_index 0..{rf.n_angles - 1} aralığında olmalı")
@@ -110,19 +120,23 @@ def rcs(jid: str, request: Request, tx: Pol = "theta", rx: Pol = "theta",
         itx = _tx_index(rf, tx)
         irx = RX_INDEX[rx]
         sigma = rf.sigma_m2()
+        bad = _unconverged(rf)
         if rf.mode == "monostatic":
             sel, phi_cut, theta_cut = _mono_select(rf, excitation_phi_deg, excitation_theta_deg)
             s = sigma[sel, itx, irx]
             return {"mode": "monostatic", "frequency_hz": rf.frequency_hz, "tx": tx, "rx": rx,
                     "excitation_phi_deg": phi_cut, "excitation_theta_deg": theta_cut,
                     "theta_deg": _clean(rf.theta_deg[sel]), "phi_deg": _clean(rf.phi_deg[sel]),
-                    "sigma_m2": _clean(s), "sigma_dbsm": _clean(sigma_to_dbsm(s))}
+                    "sigma_m2": _clean(s), "sigma_dbsm": _clean(sigma_to_dbsm(s)),
+                    "unconverged": np.flatnonzero(bad[sel, itx]).tolist()}
         o_th, o_ph, inc = _bistatic_view(rf, incidence_index)
         s = sigma[incidence_index, itx, :, irx]
         return {"mode": "bistatic", "frequency_hz": rf.frequency_hz, "incidence": inc,
                 "incidence_index": incidence_index, "n_incidences": rf.n_angles, "tx": tx, "rx": rx,
                 "theta_deg": _clean(o_th), "phi_deg": _clean(o_ph),
-                "sigma_m2": _clean(s), "sigma_dbsm": _clean(sigma_to_dbsm(s))}
+                "sigma_m2": _clean(s), "sigma_dbsm": _clean(sigma_to_dbsm(s)),
+                # one excitation gives the whole bistatic curve
+                "unconverged": list(range(s.size)) if bad[incidence_index, itx] else []}
 
 
 @router.get("/{jid}/results/rcs/all")
@@ -132,6 +146,7 @@ def rcs_all(jid: str, request: Request, excitation_phi_deg: Optional[float] = No
     with _open(request, jid) as rf:
         sigma = rf.sigma_m2()
         pols = rf.polarizations
+        bad = _unconverged(rf)
         series: dict[str, Any] = {}
         if rf.mode == "monostatic":
             sel, phi_cut, theta_cut = _mono_select(rf, excitation_phi_deg, excitation_theta_deg)
@@ -142,7 +157,8 @@ def rcs_all(jid: str, request: Request, excitation_phi_deg: Optional[float] = No
                 for rx, irx in RX_INDEX.items():
                     s = sigma[sel, itx, irx]
                     series[f"{rx}_{tx}"] = {"tx": tx, "rx": rx, "sigma_m2": _clean(s),
-                                            "sigma_dbsm": _clean(sigma_to_dbsm(s))}
+                                            "sigma_dbsm": _clean(sigma_to_dbsm(s)),
+                                            "unconverged": np.flatnonzero(bad[sel, itx]).tolist()}
         else:
             o_th, o_ph, inc = _bistatic_view(rf, incidence_index)
             head = {"mode": "bistatic", "frequency_hz": rf.frequency_hz, "incidence": inc,
@@ -152,7 +168,8 @@ def rcs_all(jid: str, request: Request, excitation_phi_deg: Optional[float] = No
                 for rx, irx in RX_INDEX.items():
                     s = sigma[incidence_index, itx, :, irx]
                     series[f"{rx}_{tx}"] = {"tx": tx, "rx": rx, "sigma_m2": _clean(s),
-                                            "sigma_dbsm": _clean(sigma_to_dbsm(s))}
+                                            "sigma_dbsm": _clean(sigma_to_dbsm(s)),
+                                            "unconverged": list(range(s.size)) if bad[incidence_index, itx] else []}
         head["series"] = series
         return head
 
@@ -187,6 +204,14 @@ def convergence(jid: str, request: Request, excitation: Optional[int] = Query(No
             raise HTTPException(422, f"excitation 0..{rf.n_excitations - 1} aralığında olmalı")
         items = rf.convergence(None if excitation is None else [excitation])
         return {"excitations": items}
+
+
+@router.get("/{jid}/results/checks")
+def checks(jid: str, request: Request) -> dict[str, Any]:
+    """Warnings and origin of the result (docs/contracts/result_hdf5.md); a value of the origin that the file does not
+    hold is null."""
+    with _open(request, jid) as rf:
+        return {"warnings": file_warnings(rf), "provenance": rf.provenance()}
 
 
 @router.get("/{jid}/results/download")

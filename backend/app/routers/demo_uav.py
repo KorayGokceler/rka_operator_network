@@ -44,6 +44,7 @@ class ComputeRequest(ShapeRequest):
     frequency_hz: float = Field(gt=0, le=1e12)
     pol: Literal["theta", "phi"] = "theta"
     step_deg: float = Field(1.0, ge=0, le=90)
+    allow_extrapolation: bool = False
 
 
 class WarmRequest(BaseModel):
@@ -58,6 +59,7 @@ class CurrentRequest(BaseModel):
     phi_deg: float = Field(ge=-360, le=720)
     pol: Literal["theta", "phi"] = "theta"
     reference: bool = True
+    allow_extrapolation: bool = False
 
 
 def _uav(st: AppState, fid: Optional[str] = None) -> UavDemo:
@@ -149,7 +151,8 @@ async def compute(body: ComputeRequest, request: Request) -> dict[str, Any]:
 
     def work() -> dict[str, Any]:
         u = _uav(st, body.family)
-        return u.status(u.compute(body.family, body.params, run, body.frequency_hz, body.pol, body.step_deg, body.client))
+        return u.status(u.compute(body.family, body.params, run, body.frequency_hz, body.pol, body.step_deg, body.client,
+                                  body.allow_extrapolation))
 
     return await _call(work)
 
@@ -187,7 +190,7 @@ async def current(body: CurrentRequest, request: Request) -> Response:
     st = get_state(request)
     run = _model_path(st, body.model)
     data = await _watched(request, lambda gone: _uav(st).current(body.key, run, body.frequency_hz, body.phi_deg, body.pol,
-                                                                 body.reference, gone))
+                                                                 body.reference, gone, body.allow_extrapolation))
     if data is None:
         return Response(status_code=204)
     return Response(data, media_type="application/octet-stream", headers=BIN_HEADERS)

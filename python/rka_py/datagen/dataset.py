@@ -56,7 +56,7 @@ def _s(x: Any) -> str:
 
 
 def _hash01(*parts: Any) -> float:
-    return int(hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:8], 16) / 2.0 ** 32
+    return int(hashlib.sha1("|".join(map(str, parts)).encode(), usedforsecurity=False).hexdigest()[:8], 16) / 2.0 ** 32
 
 
 # ------------------------------------------------------------------------------------------------ selection specs

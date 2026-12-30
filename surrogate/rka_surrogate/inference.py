@@ -157,7 +157,7 @@ def abupt_item_keys(feat: np.ndarray, data_cfg: dict, design_id="design", freq_i
                       geo_supernodes=int(c["geo_supernodes"]), geo_radius=c["geo_radius"],
                       geo_max_degree=int(c["geo_max_degree"]))
     else:
-        key = int(hashlib.sha1(str(design_id).encode()).hexdigest()[:12], 16)
+        key = int(hashlib.sha1(str(design_id).encode(), usedforsecurity=False).hexdigest()[:12], 16)
         s = _sample_local(feat, c, [seed & 0xFFFFFFFFFFFFFFFF, key, int(freq_idx)])
     out = {k: np.asarray(s[k]) for k in ("a_idx", "geo_idx", "sn_idx", "sn_nbr", "sn_nbr_mask")}
     out.update(a_mask=np.ones(out["a_idx"].size, bool), geo_mask=np.ones(out["geo_idx"].size, bool),

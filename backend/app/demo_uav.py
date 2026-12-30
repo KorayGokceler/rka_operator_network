@@ -36,6 +36,7 @@ import h5py
 import numpy as np
 
 from . import demo as dm
+from .demo_domain import domain, refusal
 from .datasets import RWG_KEYS, current_operator
 
 log = logging.getLogger("rka.demo")
@@ -518,6 +519,7 @@ class Job:
     t_stage: float = field(default_factory=time.perf_counter)
     cancel: threading.Event = field(default_factory=threading.Event)
     thread: Optional[threading.Thread] = None
+    domain: Optional[dict[str, Any]] = None  # applicability of the model to this request (demo_domain)
 
     def enter(self, stage: str, fraction: float = 0.0) -> None:
         now = time.perf_counter()
@@ -695,7 +697,7 @@ class UavDemo:
     # -- real mesh and model ---------------------------------------------------------------------------
     @staticmethod
     def design_key(fid: str, vec: np.ndarray) -> str:
-        return hashlib.sha1(fid.encode() + np.asarray(vec, "<f8").tobytes()).hexdigest()[:16]
+        return hashlib.sha1(fid.encode() + np.asarray(vec, "<f8").tobytes(), usedforsecurity=False).hexdigest()[:16]
 
     def design(self, key: str) -> Design:
         with self.lock:
@@ -820,7 +822,7 @@ class UavDemo:
         return {"model": {"device": self.svc.predictor(run).device} if run else None}
 
     def compute(self, fid: str, params: dict[str, float], run: Optional[str], freq_hz: float, pol: str,
-                step_deg: float, client: str = "") -> Job:
+                step_deg: float, client: str = "", allow_extrapolation: bool = False) -> Job:
         fam = self.family(fid)
         m = fam.meta
         vec = self.vector(fam, params)
@@ -836,6 +838,9 @@ class UavDemo:
                 raise dm.DemoError(NO_MODEL)
         if run and not dm.model_match(self.svc.run_config(run), fam, self.svc._fam_of_file, run):
             raise dm.DemoError("Bu model başka bir veri setiyle eğitildi")
+        dom = domain(fam, params, freq_hz, run, vec) if run else None
+        if dom is not None and dom["status"] == "outside" and not allow_extrapolation:
+            raise dm.DemoError(refusal(dom))
         want, key = Want(float(freq_hz), pol, float(step_deg) if run else 0.0), self.design_key(fid, vec)
         with self.lock:
             for j in self.jobs.values():
@@ -843,10 +848,12 @@ class UavDemo:
                     continue
                 if j.key == key and j.run == run and not j.cancel.is_set():
                     j.want = want                                 # the job sees it at its next step
+                    j.domain = dom
                     return j
                 j.cancel.set()                                    # another design: the old one is no longer wanted
             self._n += 1
             job = Job(f"u{self._n}", key, fid, client, vec, src, run, want)
+            job.domain = dom
             self.jobs[job.id] = job
             for old in [k for k, j in self.jobs.items() if j.state != "running"][:-20]:
                 del self.jobs[old]
@@ -943,22 +950,26 @@ class UavDemo:
         return {"id": j.id, "key": j.key, "family": j.family, "design": j.source["id"] if j.source else None, "model": j.run,
                 "state": j.state, "stage": j.stage, "fraction": round(j.fraction, 4), "error": j.error, "ready": j.ready,
                 "n_unknowns": d.n_unknowns if d else None, "n_triangles": int(d.tri.shape[0]) if d else None,
-                "stages": {k: round(x, 2) for k, x in stages.items()}, "cut": cut}
+                "stages": {k: round(x, 2) for k, x in stages.items()}, "cut": cut, "domain": j.domain}
 
     def mesh(self, key: str) -> bytes:
         return self.design(key).mesh_payload()
 
     # -- one incident wave on a finished design ----------------------------------------------------------
     def current(self, key: str, run: Optional[str], freq_hz: float, phi: float, pol: str, reference: bool = True,
-                cancelled: Callable[[], bool] = lambda: False) -> bytes:
+                cancelled: Callable[[], bool] = lambda: False, allow_extrapolation: bool = False) -> bytes:
         t_all = time.perf_counter()
         d = self.design(key)
         fam = self.family(d.family)
         pi = self.svc.pol_index(fam, pol)
         theta, phi = self.theta(fam, phi), float(phi)
+        dom = domain(fam, {}, freq_hz, run, d.params) if run else None
+        if dom is not None and dom["status"] == "outside" and not allow_extrapolation:
+            raise dm.DemoError(refusal(dom))
         meta: dict[str, Any] = {"key": key, "family": fam.id, "design": d.id, "frequency_hz": float(freq_hz),
                                 "theta_deg": theta, "phi_deg": phi, "pol": pol, "n_triangles": int(d.tri.shape[0]),
-                                "model": None, "current": None, "sigma_dbsm": None, "reference": None, "diff": None}
+                                "model": None, "current": None, "sigma_dbsm": None, "reference": None, "diff": None,
+                                "domain": dom}
         arrays: list[tuple[str, np.ndarray]] = []
         times: dict[str, Any] = {}
         j_model = coef = None

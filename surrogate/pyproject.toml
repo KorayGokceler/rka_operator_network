@@ -24,3 +24,4 @@ include = ["rka_surrogate", "rka_surrogate.*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["slow: slow tests (several seconds of CPU training)"]
+addopts = "--strict-markers"

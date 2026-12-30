@@ -77,6 +77,33 @@ describe('OptimizePage', () => {
     expect(screen.getByTestId('opt-curve')).toHaveTextContent('Başlangıç|Başlangıç (çözücü)|Tasarım 5 (model)|Tasarım 5 (çözücü)');
   });
 
+  it('shows a verdict and never calls an unsolved design checked', async () => {
+    const body = { goal: 'min', variables: [{ name: 'span', lo: 1.2, hi: 2 }], frequencies_hz: [1e9], polarizations: ['theta'], phi_from: 0, phi_to: 0, limit_db: 1 };
+    const wrong = { n: 5, geometry_id: 'g', jobs: ['j'], model_dbsm: -14, state: 'completed', fraction: 1, error: null, solver_dbsm: -9, curves: [[[-9]]], difference_db: -5, limit_db: 1, limit_source: 'request', agrees: false };
+    setTransport({
+      fetch: async (url) => {
+        const js = (x: unknown) => new Response(JSON.stringify(x), { status: 200 });
+        if (url === '/api/demo/families') return js({ families: [FAM], n_models: 1, device: 'cpu' });
+        if (url === '/api/optimize/runs/r1') return js(run(body, [wrong]));
+        return js({ runs: [] });
+      },
+      createSocket: () => { throw new Error('x'); },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/optimizasyon/r1']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Routes>
+            <Route path="/optimizasyon/:id" element={<OptimizePage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId('opt-disagree')).toHaveTextContent('kabul sınırı 1');
+    expect(screen.getByTestId('opt-verdict')).toHaveTextContent('uyuşmuyor');
+    expect(screen.getByTestId('opt-best-solved')).toHaveTextContent('Tasarım 5');
+    expect(screen.getByTestId('model-note')).toHaveTextContent('Doğruluğu ölçülmedi');
+  });
+
   it('blocks the start and says why', async () => {
     page([{ ...FAM, models: [] }]);
     expect(await screen.findByText('Bir model gerekli')).toBeInTheDocument();

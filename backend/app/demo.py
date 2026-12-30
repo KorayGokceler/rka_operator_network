@@ -49,6 +49,7 @@ import h5py
 import numpy as np
 
 from .datasets import RWG_KEYS, triangle_currents
+from .demo_domain import accuracy, domain, model_card, refusal
 
 log = logging.getLogger("rka.demo")
 
@@ -175,6 +176,14 @@ class ShardMeta:
     remesh: Optional[dict[str, Any]] = None
 
 
+def _family_name(m: ShardMeta) -> str:
+    """Name shown for a family: what the body is and its band, never the internal profile id."""
+    from rka_py.geometry.families import kind_of_params
+    kind = {"aircraft": "Uçak", "ship": "Gemi", "uav": "İHA"}.get(kind_of_params(m.param_names) or "", "Parametrik gövde")
+    lo, hi = float(np.min(m.freqs)) / 1e9, float(np.max(m.freqs)) / 1e9
+    return f"{kind}, {lo:g} GHz" if lo == hi else f"{kind}, {lo:g}–{hi:g} GHz"
+
+
 def _remesh_info(a: Any, names: list[str]) -> Optional[dict[str, Any]]:
     """{base_geometry, scale, mesh_edge_m} of a shard whose designs have their own meshes (uav), else None."""
     from rka_py.geometry.families import kind_of_params
@@ -269,8 +278,8 @@ class Family:
 def family_key(m: ShardMeta) -> str:
     if m.remesh:                       # no common mesh size: the recipe of the meshes and the angle grid instead
         grid = [m.freqs.tolist(), int(m.phi.size), float(m.phi[0]), float(m.phi[-1]), float(m.theta[0])]
-        return hashlib.sha1(json.dumps([m.family, m.profile, m.remesh, grid, m.param_names]).encode()).hexdigest()[:12]
-    return hashlib.sha1(json.dumps([m.family, m.profile, m.n_rwg, m.n_tri, m.param_names]).encode()).hexdigest()[:12]
+        return hashlib.sha1(json.dumps([m.family, m.profile, m.remesh, grid, m.param_names]).encode(), usedforsecurity=False).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([m.family, m.profile, m.n_rwg, m.n_tri, m.param_names]).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def offered(m: ShardMeta) -> bool:
@@ -287,7 +296,7 @@ def _base_cache_path(cache_dir: Optional[Path], fam: Family) -> Optional[Path]:
         st = os.stat(src)
     except OSError:
         return None
-    key = hashlib.sha1(json.dumps([str(Path(src).resolve()), st.st_size, round(st.st_mtime, 3)]).encode()).hexdigest()[:20]
+    key = hashlib.sha1(json.dumps([str(Path(src).resolve()), st.st_size, round(st.st_mtime, 3)]).encode(), usedforsecurity=False).hexdigest()[:20]
     return cache_dir / f"base_v2_{fam.id}_{key}.npz"
 
 
@@ -802,7 +811,7 @@ def design_split(design_id: str, split: str, val_fraction: float = 0.0) -> str:
     sha1(id) < val_fraction becomes "val"; same in every run / process). Kept here so that listing the validation
     designs needs neither the surrogate package nor PyTorch (the tests check that both rules agree)."""
     if split == "train" and val_fraction and float(val_fraction) > 0:
-        h = int(hashlib.sha1(design_id.encode()).hexdigest()[:8], 16) / 2.0 ** 32
+        h = int(hashlib.sha1(design_id.encode(), usedforsecurity=False).hexdigest()[:8], 16) / 2.0 ** 32
         if h < float(val_fraction):
             return "val"
     return split
@@ -919,11 +928,13 @@ class DemoService:
                                         "params": [float(r.get("params", {}).get(n, 0.0)) for n in m.param_names],
                                         "freqs": [float(x) for x in (r.get("frequencies_hz") or [])]})
                 m0 = metas[0]
-                name = m0.profile or Path(m0.path).stem
-                if len(metas) > 1:
-                    name += f" ({len(metas)} dosya)"
-                out[k] = Family(id=k, name=name, family=m0.family, profile=m0.profile, files=paths, meta=m0,
+                out[k] = Family(id=k, name=_family_name(m0), family=m0.family, profile=m0.profile, files=paths, meta=m0,
                                 designs=designs)
+            # two sets of the same kind and band are told apart by the name of their profile
+            names = [f.name for f in out.values()]
+            for f in out.values():
+                if names.count(f.name) > 1 and f.kind == "morph":
+                    f.name = f"{_family_name(f.meta)} · {f.profile or Path(f.meta.path).stem}"
             self.families = out
         return list(out.values())
 
@@ -959,7 +970,7 @@ class DemoService:
                 out.append({"path": r["path"], "name": r["name"], "match": how, "token_budget": d.get("token_budget"),
                             "backbone": mc.get("backbone"), "decoder": mc.get("decoder") or "interp",
                             "arch": mc.get("arch") or "rcs",
-                            "val_loss": best_val_loss(r["path"]),
+                            "val_loss": best_val_loss(r["path"]), "accuracy": accuracy(model_card(r["path"])),
                             "loaded": r["path"] in self._predictors})
         rank = {"exact": 0, "family": 1, "pattern": 2}
         # best validated first (the page preselects the first one); runs without a best checkpoint last
@@ -1032,7 +1043,7 @@ class DemoService:
 
     def predict(self, fid: str, run: Optional[str], params: dict[str, float], freq_hz: float, phi: float, pol: str,
                 want_rcs: bool = True, want_vertices: bool = True, reference: bool = False,
-                cancelled: Callable[[], bool] = lambda: False) -> bytes:
+                cancelled: Callable[[], bool] = lambda: False, allow_extrapolation: bool = False) -> bytes:
         t_all = time.perf_counter()
         timings: dict[str, Any] = {}
         fam, vec, v, timings["morph_ms"] = self.morph(fid, params)
@@ -1041,10 +1052,14 @@ class DemoService:
             raise DemoError(f"frekans aile aralığının çok dışında: {freq_hz / 1e9:g} GHz")
         pi = self.pol_index(fam, pol)
         theta, phi = self.exc_angles(fam, float(phi))
+        dom = domain(fam, params, freq_hz, run, vec) if run else None
+        if dom is not None and dom["status"] == "outside" and not allow_extrapolation:
+            raise DemoError(refusal(dom))
         meta: dict[str, Any] = {"family": fam.id, "params": {n: float(x) for n, x in zip(m.param_names, vec)},
                                 "frequency_hz": float(freq_hz), "theta_deg": theta, "phi_deg": phi, "pol": pol,
                                 "n_vertices": int(v.shape[0]), "n_triangles": int(fam.tri.shape[0]),
-                                "model": None, "current": None, "rcs": None, "reference": None, "diff": None}
+                                "model": None, "current": None, "rcs": None, "reference": None, "diff": None,
+                                "domain": dom}
         arrays: list[tuple[str, np.ndarray]] = []
         if want_vertices:
             arrays.append(("vertices", v.astype(np.float32).ravel()))

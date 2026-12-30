@@ -58,7 +58,7 @@ def _compute_capability(index: int) -> Optional[float]:
     if exe:
         try:
             r = subprocess.run([exe, "-i", str(index), "--query-gpu=compute_cap", "--format=csv,noheader,nounits"],
-                               capture_output=True, text=True, timeout=5)
+                               capture_output=True, text=True, timeout=5, check=False)
             if r.returncode == 0:
                 cc = float(r.stdout.strip().splitlines()[0])
         except (OSError, subprocess.SubprocessError, ValueError, IndexError):
@@ -236,7 +236,7 @@ def dataset_facts(rows_by_file: dict[str, list[dict[str, Any]]]) -> dict[str, An
 
 # ================================================================================================ staging
 def staged_path(src: Path, sdir: Path) -> Path:
-    tag = hashlib.sha1(str(src.parent.resolve()).encode()).hexdigest()[:8]
+    tag = hashlib.sha1(str(src.parent.resolve()).encode(), usedforsecurity=False).hexdigest()[:8]
     return sdir / tag / src.name
 
 
@@ -332,7 +332,7 @@ def _abupt_step_bytes(cfg_flat: dict[str, Any], B: int, chunk: int, gc: bool, N:
     one = dict(cfg_flat, **{"data.batch_size": 1})
     act = abupt_activation_bytes(one)
     if int(cfg_flat.get("train.ff_every", 0) or 0) > 0:
-        dim, nb = int(cfg_flat.get("model.dim") or 192), int(cfg_flat.get("model.n_blocks") or 12)
+        _dim, nb = int(cfg_flat.get("model.dim") or 192), int(cfg_flat.get("model.n_blocks") or 12)
         hd, hl = int(cfg_flat.get("model.head_dim") or 128), int(cfg_flat.get("model.head_layers") or 2)
         A = min(int(cfg_flat.get("data.n_anchor") or 16384), int(N))
         act = max(act, abupt_activation_bytes(dict(one, **{"data.n_query": max(0, int(N) - A)}))

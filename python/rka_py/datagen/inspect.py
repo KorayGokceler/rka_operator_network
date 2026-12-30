@@ -28,7 +28,7 @@ def _s(x: Any) -> str:
 def _topo_digest(f: h5py.File) -> str | None:
     if "topology" not in f:
         return None
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     g = f["topology"]
     h.update(g["triangles"][()].tobytes())
     if "rwg" in g:

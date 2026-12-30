@@ -17,6 +17,7 @@ import {
 import { Field, Loading, Spinner, Toggle } from '../components/ui';
 import { Colorbar } from '../components/Colorbar';
 import { Dock, Section, StageTitle, Workspace } from '../components/Shell';
+import { Assumptions, ModelNote } from '../components/ModelNote';
 import { computeBounds } from '../three/meshUtils';
 import { colorizeToBytes, normalizeValues } from '../lib/colormap';
 import { clampParams, defaults, formatParam, frequencyOptions, interpAt, randomParams, sliderStep, valFrequency } from '../lib/demo';
@@ -36,7 +37,7 @@ function useStableParams(p: Record<string, number>): Record<string, number> {
   const key = Object.entries(p)
     .map(([k, v]) => `${k}:${v}`)
     .join('|');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- key spells out every value of p: a new identity only when one changes
   return useMemo(() => p, [key]);
 }
 
@@ -122,7 +123,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
       const n = val.data.examples.length;
       if (n) openVal(((valPending % n) + n) % n);
     }
-  }, [valPending, val.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [valPending, val.data]); // eslint-disable-line react-hooks/exhaustive-deps -- runs when the examples arrive; openVal is new at every render
   useEffect(() => setValPos(-1), [model]);
   const stepVal = (d: number) => {
     if (!valOn || !val.data) {
@@ -175,8 +176,8 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
     if (!values || values.length !== nt || !scaleMax) return null;
     return colorizeToBytes(normalizeValues(values, db ? 'db' : 'linear', 0, scaleMax, range).norm, cmap);
   };
-  const colors = useMemo(() => colorize(curData?.current), [curData, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps
-  const refColors = useMemo(() => colorize(refData?.refCurrent), [refData, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const colors = useMemo(() => colorize(curData?.current), [curData, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps -- colorize reads only the values listed here and cmap
+  const refColors = useMemo(() => colorize(refData?.refCurrent), [refData, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps -- colorize reads only the values listed here and cmap
 
   const ref = refData?.meta.reference ?? null;
   const diffOn = showDiff && !!model && compare;
@@ -237,7 +238,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
 
   const drawer = (
     <>
-      <Section id="design" title={T.design} value={modelInfo?.name ?? T.modelNone}>
+      <Section id="design" title={T.design} value={modelInfo ? bt(fam.name) : T.modelNone}>
         <div className="fieldset">
           <Field label={T.family}>
             <select aria-label={T.family} data-testid="demo-family" value={fam.id} onChange={(e) => props.onFamily(e.target.value)}>
@@ -260,6 +261,8 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
           </Field>
         </div>
       </Section>
+
+      <Assumptions />
 
       <Section id="wave" title={T.wave} value={`${formatFrequency(freq)} · φ ${phi.toFixed(0)}° · ${polLabel} pol.`}>
         <div className="fieldset">
@@ -567,6 +570,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
                         {T.latency(ms(curData.clientMs))}
                       </span>
                     )}
+                    {i === 0 && model && <ModelNote accuracy={modelInfo?.accuracy} domain={curData?.meta.domain} titled />}
                     {i === 0 && !model && <span data-testid="demo-no-model">{fam.models.length ? T.modelOff : T.noModel}</span>}
                     {i === 0 && curErr && model && (
                       <span className="alert err" role="alert" data-testid="demo-error">

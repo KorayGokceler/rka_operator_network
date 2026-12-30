@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import time
 from typing import Optional, Sequence
@@ -111,7 +110,7 @@ def rel_l2(pred: np.ndarray, ref: np.ndarray, axis=-1) -> np.ndarray:
 # ------------------------------------------------------------------------------------------------ MLFMA cost model
 # rka_solve MLFMA runs of the PRIME scale model on the large-profile mesh (ONE mesh, edge 2 mm = lambda/10 at 15 GHz,
 # N = 66,474, CFIE, digits 3, leaf 0.25 lambda, GMRES(50) tol 1e-3, SAI, 4 threads, 10 excitations theta = 90 deg,
-# phi 0/45/90/135/180 x 2 pols): scratchpad tokstudy/prime10.log, prime15.log.
+# phi 0/45/90/135/180 x 2 pols).
 MLFMA_MEASURED = {
     10.0e9: dict(s_per_exc=8.82, iterations=59.6, setup_s=23.6, levels=6, operator_gb=1.56, peak_gb=3.22),
     15.0e9: dict(s_per_exc=6.67, iterations=53.9, setup_s=19.0, levels=7, operator_gb=0.81, peak_gb=1.67),

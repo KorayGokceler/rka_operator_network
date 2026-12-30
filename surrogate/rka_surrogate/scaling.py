@@ -20,9 +20,7 @@ import numpy as np
 import torch
 
 from .data import RWG_KEYS, build_design_cache, collate
-from .farfield import DEFAULT_ELEMENTS
 from .inference import build_model
-from .model import DEFAULT_MODEL
 from .rwg import build_rwg_topology
 from .tools.meshgen import uv_sphere
 
@@ -100,7 +98,7 @@ def run(sizes, tokens: int, exc: int, freq_hz: float, threads: int, backward_max
                                                    anchors=anchors or None))
         t_cache = time.perf_counter() - t0
 
-        def mk(E):
+        def mk(E, cache=cache):
             it = _item(cache, N, freq_hz, E)
             if cache.anchor_idx is not None:
                 it.update(anchor_idx=cache.anchor_idx, anchor_valid=cache.anchor_valid, anchor_mass=cache.anchor_mass)
@@ -118,7 +116,7 @@ def run(sizes, tokens: int, exc: int, freq_hz: float, threads: int, backward_max
             if cuda:
                 torch.cuda.reset_peak_memory_stats(dev)
             t0 = time.perf_counter()
-            h = m.encode(batch)
+            m.encode(batch)
             sync()
             t_trunk = time.perf_counter() - t0
             t0 = time.perf_counter()

@@ -18,6 +18,9 @@ FORMAT = "rka-result"
 FORMAT_VERSION = 1
 DBSM_FLOOR = -400.0
 POLS = ("theta", "phi")
+DEFAULT_TOL = 1e-3   # solver.tol of a job file that names none (docs/contracts/solver_cli.md)
+# attributes of /meta that say where a result comes from; absent in files of older solvers
+PROVENANCE_KEYS = ("git_commit", "git_dirty", "compiler", "build_flags", "created_at", "mesh_sha256", "threads", "tolerance")
 
 
 def sigma_to_dbsm(sigma: Any) -> np.ndarray:
@@ -157,6 +160,45 @@ class ResultFile:
             out.append({"index": int(e), "theta_deg": info["theta_deg"], "phi_deg": info["phi_deg"],
                         "polarization": info["polarization"], "iterations": int(its[e]),
                         "residuals": self.residuals(int(e)).tolist()})
+        return out
+
+    @property
+    def tolerance(self) -> float:
+        """Relative residual the excitations had to reach: /meta ``tolerance``, else job.json ``solver.tol``."""
+        v = self.meta.get("tolerance")
+        if v is None:
+            try:
+                v = self.config.get("solver", {}).get("tol", DEFAULT_TOL)
+            except (ValueError, AttributeError):
+                v = DEFAULT_TOL
+        return float(v)
+
+    def convergence_status(self) -> Optional[tuple[np.ndarray, np.ndarray]]:
+        """(converged (Ne,) bool, last relative residual (Ne,)), or None if the file holds no residual history.
+
+        The solver's own flag (/convergence/converged) is used when the file has it; older files are judged by
+        their last residual against ``tolerance``. An excitation without any residual counts as converged."""
+        if "convergence/offsets" not in self._f:
+            return None
+        offs = np.asarray(self._f["convergence/offsets"], dtype=np.int64)
+        res = np.asarray(self._f["convergence/residuals"], dtype=np.float64)
+        n = offs.size - 1
+        has = offs[1:] > offs[:-1]
+        last = np.full(n, np.nan)
+        last[has] = res[offs[1:][has] - 1]
+        if "convergence/converged" in self._f:
+            ok = np.asarray(self._f["convergence/converged"]).astype(bool).ravel()
+            if ok.size == n:
+                return ok, last
+        with np.errstate(invalid="ignore"):
+            ok = ~has | (last <= self.tolerance * (1.0 + 1e-9))
+        return ok, last
+
+    def provenance(self) -> dict[str, Any]:
+        """Where the result comes from; a value the file does not hold is None (shown as "unknown")."""
+        m = self.meta
+        out: dict[str, Any] = {"solver_version": self.solver_version or None}
+        out.update({k: m.get(k) for k in PROVENANCE_KEYS})
         return out
 
     # -- currents ------------------------------------------------------------

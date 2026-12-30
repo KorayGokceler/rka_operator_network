@@ -9,6 +9,8 @@ export interface RcsSeries {
   x: number[];
   dbsm: number[];
   sigma: number[];
+  /** positions in ``x`` whose excitation did not converge (absent: all converged) */
+  bad?: number[];
 }
 
 export type AxisKind = 'theta' | 'phi';
@@ -109,7 +111,13 @@ export function seriesFromResponse(r: RcsResponse, cut: SeriesCut = {}): RcsSeri
     sg.push(s ?? Math.pow(10, r.sigma_dbsm[i] / 10));
     db.push(r.sigma_dbsm?.[i] ?? toDbsm(s));
   });
-  return { key: comboKey(r.rx, r.tx), rx: r.rx, tx: r.tx, label: polPairLabel(r.rx, r.tx), x: xs, dbsm: db, sigma: sg };
+  const out: RcsSeries = { key: comboKey(r.rx, r.tx), rx: r.rx, tx: r.tx, label: polPairLabel(r.rx, r.tx), x: xs, dbsm: db, sigma: sg };
+  if (r.unconverged?.length) {
+    const set = new Set(r.unconverged);
+    const bad = keep.flatMap((i, k) => (set.has(i) ? [k] : []));
+    if (bad.length) out.bad = bad;
+  }
+  return out;
 }
 
 export function uniqueSorted(a: number[]): number[] {
@@ -155,11 +163,15 @@ export function buildCsv(
   const x = series[0].x;
   const head = [xLabel];
   for (const s of series) head.push(`sigma_dbsm_${s.rx}_${s.tx}`, `sigma_m2_${s.rx}_${s.tx}`);
+  // only when there is something to say: 1 marks a sample whose excitation did not converge
+  const flagged = series.filter((s) => s.bad?.length);
+  for (const s of flagged) head.push(`not_converged_${s.rx}_${s.tx}`);
   if (reference) head.push(reference.label);
   const lines = [head.join(',')];
   for (let i = 0; i < x.length; i++) {
     const row: (number | string)[] = [x[i]];
     for (const s of series) row.push(s.dbsm[i] ?? '', s.sigma[i] ?? '');
+    for (const s of flagged) row.push(s.bad!.includes(i) ? 1 : 0);
     if (reference) row.push(Number(interp1(reference.x, reference.dbsm, x[i]).toFixed(6)));
     lines.push(row.join(','));
   }

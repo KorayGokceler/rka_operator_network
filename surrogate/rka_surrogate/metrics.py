@@ -63,7 +63,7 @@ def sigma_metrics(pred, label, mask, theta_deg, phi_deg, pol, group=None, thresh
     if rel:
         out["rel_l2"], out["rel_l2_median"] = float(np.mean(rel)), float(np.median(rel))
     sec = sector_flags(theta, phi, nose_theta_deg, nose_phi_deg, sector_deg) & mask
-    errs, sm_p, sm_l = [], np.full((n, 2), np.nan), np.full((n, 2), np.nan)
+    sm_p, sm_l = np.full((n, 2), np.nan), np.full((n, 2), np.nan)
     for p in (0, 1):
         s = sec & (pol == p)
         cnt = s.sum(1)

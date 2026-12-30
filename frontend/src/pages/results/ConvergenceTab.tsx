@@ -62,7 +62,7 @@ export function ConvergenceTab({ job, frame }: TabProps) {
       showlegend: false,
     };
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [exs, mode, sel, theme, tol, i18n]);
 
   const iterPlot = useMemo(() => {
@@ -90,7 +90,7 @@ export function ConvergenceTab({ job, frame }: TabProps) {
       yaxis: { title: { text: i18n.results.convergence.axisIters }, rangemode: 'tozero' },
     };
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [exs, theme, i18n]);
 
   const direct = useMemo(() => isDirectSolver(job, exs), [job, exs]);
@@ -127,7 +127,7 @@ export function ConvergenceTab({ job, frame }: TabProps) {
       legend: { orientation: 'h', y: -0.25 },
     };
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [exs, theme, i18n]);
 
   const directStats = useMemo(() => {

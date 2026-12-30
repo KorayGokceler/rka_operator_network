@@ -207,7 +207,6 @@ def find_landmarks(v: np.ndarray, **override: Any) -> Landmarks:
     near = (np.abs(plane_dist(ay, z)) < 0.010 * L) & aft & (ay > 0.9 * y_root)
     s_root = float(s_all[near].min())
     s_tip = float(s_all[cand].max())
-    root_pt = (float(ay[near][np.argmin(s_all[near])]), float(z[near][np.argmin(s_all[near])]))
     # re-project the root point onto the plate line
     t0 = s_root
     root_y = float(t0 * d[0]); root_z = float(p[1] + t0 * d[1])

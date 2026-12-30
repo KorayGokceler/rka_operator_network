@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { bt, useT } from '../i18n';
-import { useDeleteGeometry, useEstimate, useGeometries } from '../api/hooks';
+import { useDeleteGeometry, useEstimate, useGeometries, useJobs } from '../api/hooks';
 import type { Geometry } from '../api/types';
 import { geometryFrequency, usePrefs, useUi } from '../store/ui';
 import { Empty, KV, Loading } from '../components/ui';
@@ -58,7 +58,13 @@ export default function GeometryPage() {
   const list = useMemo(() => geoms.data ?? [], [geoms.data]);
   const selected = list.find((g) => g.id === selectedId) ?? null;
   const ready = !!selected && isReady(selected);
-  const hz = selected ? (freqEdits[selected.id] ?? geometryFrequency(prefs, selected.id, selected)) : prefs.frequencyHz;
+  // the mesh check starts at the frequency of the last analysis of this geometry
+  const jobs = useJobs();
+  const lastSolved = useMemo(
+    () => (jobs.data ?? []).filter((j) => j.geometry_id === selectedId).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.config.frequency_hz,
+    [jobs.data, selectedId],
+  );
+  const hz = selected ? (freqEdits[selected.id] ?? lastSolved ?? geometryFrequency(prefs, selected.id, selected)) : prefs.frequencyHz;
   const verdict = useMeshVerdict(selected, hz);
 
   // default selection: first geometry

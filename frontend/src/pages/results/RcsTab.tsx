@@ -187,6 +187,19 @@ export function RcsTab(props: TabProps) {
         data.push({ theta: s.x, r: s.dbsm, type: 'scatterpolar', mode: 'lines', name: s.label, line: { color: colorOf(s.key), width: 1.8 }, hovertemplate: `%{theta:.1f}°: %{r:.2f} dBsm` } as Data);
       }
     }
+    // samples of excitations that did not converge
+    for (const s of series) {
+      if (!s.bad) continue;
+      const marker = { symbol: 'x', size: 9, color: colors.ref, line: { width: 1, color: colorOf(s.key) } };
+      const x = s.bad.map((i) => s.x[i]);
+      const y = s.bad.map((i) => s.dbsm[i]);
+      const name = `${s.label}: ${i18n.results.warnings.mark}`;
+      if (view === 'cartesian') {
+        data.push({ x, y, type: 'scatter', mode: 'markers', name, marker, hoverinfo: 'skip' } as Data);
+      } else {
+        data.push({ theta: x, r: y, type: 'scatterpolar', mode: 'markers', name, marker, hoverinfo: 'skip' } as Data);
+      }
+    }
     for (const r of refSeries) {
       const col = r.key === 'mie' ? colors.ref : colorOf(r.key);
       if (view === 'cartesian') {
@@ -226,7 +239,7 @@ export function RcsTab(props: TabProps) {
       } as Partial<Layout>;
     }
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [series, refSeries, view, theme, xLabel, axis, i18n, markX]);
 
   const diffPlot = useMemo(() => {
@@ -247,7 +260,7 @@ export function RcsTab(props: TabProps) {
       showlegend: false,
     };
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [diffs, theme, xLabel, i18n]);
 
   const toggleCombo = (k: string) =>

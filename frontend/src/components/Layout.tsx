@@ -1,7 +1,7 @@
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { bt, LANG_NAMES, LANGS, useLang, useT } from '../i18n';
-import { BRAND_TITLE } from '../lib/brand';
+import { BRAND, BRAND_TITLE } from '../lib/brand';
 import { BrandLogo } from './Brand';
 import { Menu } from './Shell';
 import { useUi } from '../store/ui';
@@ -90,11 +90,16 @@ function Header() {
           )}
           <hr />
           <div className="menu-note">
-            <span className="pill">
-              <span className={`dot ${tone}`} />
-              {server}
+            <div data-testid="prefs-version">
+              {BRAND.product}
               {health.data ? ` v${health.data.version}` : ''}
-            </span>
+            </div>
+            {tone !== 'ok' && (health.data || health.isError) && (
+              <span className="pill">
+                <span className={`dot ${tone}`} />
+                {server}
+              </span>
+            )}
             {system.data && (
               <div>
                 {i18n.header.cpu} {system.data.cpu_count} · {formatBytes(system.data.memory_total_bytes)} {i18n.header.memory.toLowerCase()} (

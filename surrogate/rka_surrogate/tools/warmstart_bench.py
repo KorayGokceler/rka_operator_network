@@ -141,7 +141,7 @@ def run_solver(solver: str, job: dict, workdir: Path, name: str, threads: int = 
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
     t0 = time.monotonic()
     r = subprocess.run([solver, "--config", str(jp), "--output", str(out), "--threads", str(threads)],
-                       capture_output=True, text=True, env=env)
+                       capture_output=True, text=True, env=env, check=False)
     wall = time.monotonic() - t0
     if r.returncode != 0:
         raise RuntimeError(f"rka_solve {name} failed ({r.returncode}): {r.stderr[-800:]}")
@@ -213,14 +213,14 @@ def build_zdump(build_dir: Optional[str], out_dir: Path) -> Optional[str]:
         inc = [f"-I{REPO / 'core' / m / 'include'}" for m in ("common", "geometry", "mom", "quadrature")]
         cmd = [cxx, "-O2", "-std=gnu++20", "-fopenmp", "-march=native", *inc, "-isystem", "/usr/include/eigen3", str(src),
                *map(str, libs), "-o", str(exe)]
-        if subprocess.run(cmd, capture_output=True).returncode == 0:
+        if subprocess.run(cmd, capture_output=True, check=False).returncode == 0:
             return str(exe)
     return None
 
 
 def dense_matrix(zdump: str, mesh: Path, freq_hz: float, path: Path, threads: int = 1) -> np.ndarray:
     env = dict(os.environ, OMP_NUM_THREADS=str(threads))
-    r = subprocess.run([zdump, str(mesh), repr(float(freq_hz)), str(path)], capture_output=True, text=True, env=env)
+    r = subprocess.run([zdump, str(mesh), repr(float(freq_hz)), str(path)], capture_output=True, text=True, env=env, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"zdump failed: {r.stderr[-500:]}")
     n = int(json.loads(r.stdout.strip().splitlines()[-1])["n_unknowns"])

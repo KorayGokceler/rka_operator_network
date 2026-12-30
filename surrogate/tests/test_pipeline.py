@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 import h5py
 import numpy as np
@@ -12,7 +11,6 @@ import torch
 from rka_surrogate import acquire, evaluate, export_guess
 from rka_surrogate.config import load_config
 from rka_surrogate.data import RcsDataset
-from rka_surrogate.inference import Ensemble
 from rka_surrogate.train import train_one
 
 pytestmark = pytest.mark.slow

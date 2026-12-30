@@ -1,0 +1,19 @@
+{
+  "allow": ["0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "CC0-1.0", "HPND", "ISC", "MIT", "MIT-CMU",
+            "MPL-2.0", "OFL-1.1", "PSF-2.0", "Python-2.0", "Unlicense", "Zlib",
+            "Apache-2.0 WITH LLVM-exception", "GPL-3.0-or-later WITH GCC-exception-3.1"],
+  "overrides": {
+    "webgl-constants@1.1.1": {"licence": "MIT", "evidence": "LICENSE file in the package; package.json has no licence field"}
+  },
+  "exceptions": {
+    "nvidia-*": {"owner": "product owner (decision open)",
+             "reason": "NVIDIA licence: installed only with the GPU build of PyTorch; a CPU delivery does not contain them"},
+    "cuda-toolkit": {"owner": "product owner (decision open)", "reason": "as nvidia-*"},
+    "gmsh": {"owner": "product owner (decision open)",
+             "reason": "GPL-2.0-or-later: a closed delivery needs a commercial licence, a separate mesher program or another mesher"},
+    "Parts bundled in the gmsh wheel (Open CASCADE and others)": {"owner": "product owner (decision open)",
+             "reason": "comes and goes with gmsh"},
+    "Austin PRIME (closed duct) geometry": {"owner": "product owner (decision open)",
+             "reason": "CC BY-SA 4.0: share-alike for adapted data; the product's own uav and ship families do not use it"}
+  }
+}

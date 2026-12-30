@@ -81,6 +81,7 @@ export function Menu(props: {
         id={id}
         className={`menu-panel ${props.align ?? 'right'} ${props.side ?? 'down'}`}
         hidden={!open}
+        // not a control of its own: it only closes the panel after a button inside it was used (keyboard: Escape)
         onClick={props.closeOnClick ? () => setOpen(false) : undefined}
       >
         {props.children}
@@ -122,6 +123,8 @@ export function Workspace(props: {
   dock?: ReactNode;
   /** bar above the stage (tabs) */
   top?: ReactNode;
+  /** lines between the bar and the stage that must be seen */
+  notice?: ReactNode;
   /** the stage scrolls (tables, forms) instead of being filled by a scene */
   scroll?: boolean;
   children: ReactNode;
@@ -158,6 +161,7 @@ export function Workspace(props: {
           </button>
         )}
         {props.top && <div className="stage-tabs">{props.top}</div>}
+        {props.notice}
         <div className={`stage-body ${props.scroll ? 'scroll' : ''}`}>{props.children}</div>
         {props.dock}
       </div>

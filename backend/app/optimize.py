@@ -1,5 +1,7 @@
 """Automatic design search: a genetic algorithm (genetic.py) over the parameters of a design family, with the trained
-model as the judge. The best designs are then handed to the full-wave solver (``verify``): model and solver side by side.
+model as the judge. The best designs are then handed to the full-wave solver (``verify``): model and solver side by side, with a verdict
+(``agrees``) against the accepted difference of the request, else against the test error of the model card; without
+either there is no verdict.
 
 A search tends to end where the model is wrong in its favour. Three things work against that: designs far from the
 training designs are left out (``max_coverage``), the objective is a statistic over angles, polarisations and frequencies
@@ -14,6 +16,7 @@ processes run in parallel ahead of the model).
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
@@ -30,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import demo as dm
 from . import demo_uav as du
+from .demo_domain import accuracy, model_card
 from .genetic import Genetic, NoDesign, elite_size
 from .storage import jsonable, read_json, write_json_atomic
 
@@ -76,6 +80,8 @@ class OptimizeRequest(BaseModel):
     generations: int = Field(25, ge=1, le=500)
     patience: int = Field(8, ge=0, le=100)                     # stop after so many generations without progress; 0: off
     seed: int = Field(0, ge=0, le=2 ** 31 - 1)
+    # accepted |model - solver| of a checked design (dB); None: the test error of the model card, else no verdict
+    limit_db: Optional[float] = Field(None, gt=0, le=60)
 
     @model_validator(mode="after")
     def _check(self) -> "OptimizeRequest":
@@ -110,6 +116,63 @@ def score_of(value_dbsm: float, goal: str, target: Optional[float]) -> float:
 def volume(v: np.ndarray, t: np.ndarray) -> float:
     a, b, c = (np.asarray(v, np.float64)[t[:, i]] for i in range(3))
     return abs(float(np.einsum("ij,ij->", a, np.cross(b, c)))) / 6.0
+
+
+# ----------------------------------------------------------------------------------------------- verdict and identifiers
+def verdict(predicted: Optional[float], solved: Optional[float], request_limit: Optional[float],
+            card_limit: Optional[float]) -> dict[str, Any]:
+    """Prediction against solver: the difference (model - solver), the limit it is held against and where that comes
+    from, and ``agrees`` (None without a limit or a value)."""
+    diff = None if predicted is None or solved is None else float(predicted) - float(solved)
+    limit, source = (request_limit, "request") if request_limit else (card_limit, "model_card") if card_limit else (None, None)
+    return {"difference_db": diff, "limit_db": limit, "limit_source": source,
+            "agrees": None if diff is None or limit is None else bool(abs(diff) <= limit)}
+
+
+_HASHES: dict[tuple[str, int, int], str] = {}
+
+
+def file_sha256(path: str | Path) -> str:
+    st = os.stat(path)
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    h = _HASHES.get(key)
+    if h is None:
+        d = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 22), b""):
+                d.update(chunk)
+        h = _HASHES[key] = d.hexdigest()
+    return h
+
+
+def identifiers(model_run: str, data_files: list[str]) -> dict[str, Any]:
+    """Which model and which data a search used: SHA-256 of the checkpoint, and of the data set files (one hash over
+    their names and hashes). None where a file cannot be read."""
+    model = data = None
+    try:
+        dm._surrogate_path()
+        from rka_surrogate.train import find_checkpoint
+        model = file_sha256(find_checkpoint(model_run))
+    except Exception as exc:  # noqa: BLE001 - the search itself does not depend on it
+        log.warning("model özeti alınamadı: %s", exc)
+    try:
+        parts = [f"{Path(p).name}:{file_sha256(p)}" for p in sorted(data_files)]
+        data = hashlib.sha256("\n".join(parts).encode()).hexdigest() if parts else None
+    except OSError as exc:
+        log.warning("veri seti özeti alınamadı: %s", exc)
+    return {"model_sha256": model, "dataset_sha256": data}
+
+
+def subdivide(v: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Every triangle into four at its edge midpoints: the same faceted surface with half the edge length."""
+    v, t = np.asarray(v, np.float64), np.asarray(t, np.int64)
+    edges = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1)
+    unique, index = np.unique(edges, axis=0, return_inverse=True)
+    mid = v.shape[0] + index.reshape(3, -1).T          # (Nt, 3): midpoints of edges 01, 12, 20
+    a, b, c = t[:, 0], t[:, 1], t[:, 2]
+    ab, bc, ca = mid[:, 0], mid[:, 1], mid[:, 2]
+    tri = np.concatenate([np.stack(x, axis=1) for x in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
+    return np.concatenate([v, 0.5 * (v[unique[:, 0]] + v[unique[:, 1]])]), tri.astype(np.int32)
 
 
 # ----------------------------------------------------------------------------------------------- evaluation
@@ -381,7 +444,8 @@ class Optimizer:
                 "state": "running", "reason": None, "error": None, "stage": "model", "request": req.model_dump(),
                 "family_name": fam.name, "param_names": list(m.param_names), "generation": 0,
                 "evaluated": 0, "rejected": 0, "seconds": 0.0, "phi_deg": [], "base": None, "best": None, "history": [],
-                "designs": [], "verifications": []})
+                "designs": [], "verifications": [], "solver_version": None,
+                "model_accuracy": accuracy(model_card(req.model)), "model_sha256": None, "dataset_sha256": None})
             run.save()
             self.runs[rid] = run
             self.thread = threading.Thread(target=self._run, args=(run, svc, fam, req, base), name=f"optimize-{rid}", daemon=True)
@@ -394,6 +458,7 @@ class Optimizer:
         try:
             ev = Evaluator(svc, req, run.stop.is_set)
             fam = ev.fam
+            d.update(identifiers(req.model, list(fam.files)))
             index = [list(fam.meta.param_names).index(v.name) for v in req.variables]
             lo, hi = np.array([v.lo for v in req.variables]), np.array([v.hi for v in req.variables])
             covered = Coverage(fam)
@@ -589,25 +654,60 @@ def solver_value(path: Path, pols: list[str], phi: np.ndarray) -> np.ndarray:
         return np.array([s[at, tx.index(p), 0 if p == "theta" else 1] for p in pols])
 
 
+def _solved(run: Run, job_ids: list[str], job_dir: Callable[[str], Path]) -> tuple[float, list, dict[str, Any]]:
+    """Objective value and curves of finished solver jobs, and what they say about themselves."""
+    from rka_py.io import ResultFile
+    d, req = run.data, run.data["request"]
+    paths = [job_dir(j) / "result.h5" for j in job_ids]
+    s = np.array([solver_value(p, req["polarizations"], np.asarray(d["phi_deg"])) for p in paths])
+    info: dict[str, Any] = {"not_converged": 0}
+    for p in paths:
+        with ResultFile(p) as rf:
+            status = rf.convergence_status()
+            info["not_converged"] += 0 if status is None else int((~status[0]).sum())
+            info.update(solver_version=rf.solver_version, n_unknowns=rf.meta.get("n_unknowns"))
+    return statistic_dbsm(s, req["statistic"]), np.round(dm.dbsm(s), 3).tolist(), info
+
+
+def _jobs_state(jobs: dict[str, dict[str, Any]], ids: list[str]) -> tuple[str, float, Optional[str]]:
+    js = [jobs.get(j) for j in ids]
+    states = ["deleted" if j is None else j["status"] for j in js]
+    bad = next((s for s in states if s in ("failed", "cancelled", "deleted")), None)
+    state = bad or ("completed" if all(s == "completed" for s in states) else "running" if "running" in states
+                    or "completed" in states else "queued")
+    frac = float(np.mean([1.0 if j and j["status"] == "completed" else (j or {}).get("progress", {}).get("fraction") or 0.0
+                          for j in js]))
+    return state, frac, next((j["error"] for j in js if j and j.get("error")), None)
+
+
 def verification_view(run: Run, jobs: dict[str, dict[str, Any]], job_dir: Callable[[str], Path]) -> list[dict[str, Any]]:
-    """The checked designs: state of their solver jobs and, when done, model and solver by the same measure."""
+    """The checked designs: state of their solver jobs and, when done, model and solver by the same measure with the
+    verdict. A design whose solve did not converge gets no "agrees"."""
     d, req, out, new = run.data, run.data["request"], [], False
+    card_limit = (d.get("model_accuracy") or {}).get("rms_db")
     for v in d["verifications"]:
         if "solver_dbsm" not in v:
-            js = [jobs.get(j) for j in v["jobs"]]
-            states = ["deleted" if j is None else j["status"] for j in js]
-            bad = next((s for s in states if s in ("failed", "cancelled", "deleted")), None)
-            state = bad or ("completed" if all(s == "completed" for s in states) else "running" if "running" in states
-                            or "completed" in states else "queued")
-            frac = float(np.mean([1.0 if j and j["status"] == "completed" else (j or {}).get("progress", {}).get("fraction") or 0.0
-                                  for j in js]))
+            state, frac, error = _jobs_state(jobs, v["jobs"])
             if state != "completed":
-                out.append(dict(v, state=state, fraction=frac, error=next((j["error"] for j in js if j and j.get("error")), None)))
+                out.append(dict(v, state=state, fraction=frac, error=error))
                 continue
-            s = np.array([solver_value(job_dir(j) / "result.h5", req["polarizations"], np.asarray(d["phi_deg"])) for j in v["jobs"]])
-            v["solver_dbsm"] = statistic_dbsm(s, req["statistic"])
-            v["curves"] = np.round(dm.dbsm(s), 3).tolist()
+            v["solver_dbsm"], v["curves"], info = _solved(run, v["jobs"], job_dir)
+            v.update(verdict(v["model_dbsm"], v["solver_dbsm"], req.get("limit_db"), card_limit))
+            v["not_converged"] = info["not_converged"]
+            if info["not_converged"]:
+                v["agrees"] = None
+            v["n_unknowns"] = info.get("n_unknowns")
+            d["solver_version"] = info.get("solver_version")
             new = True
+        ref = v.get("refined")
+        if ref and "solver_dbsm" not in ref:
+            state, frac, error = _jobs_state(jobs, ref["jobs"])
+            ref.update(state=state, fraction=frac, error=error)
+            if state == "completed":
+                ref["solver_dbsm"], _, info = _solved(run, ref["jobs"], job_dir)
+                ref.update(change_db=ref["solver_dbsm"] - v["solver_dbsm"], n_unknowns=info.get("n_unknowns"),
+                           not_converged=info["not_converged"])
+                new = True
         out.append(dict(v, state="completed", fraction=1.0, error=None))
     if new:
         run.save()

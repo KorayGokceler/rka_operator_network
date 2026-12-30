@@ -239,17 +239,36 @@ export function Check(props: {
   );
 }
 
-export function ProgressBar({ fraction, large, ok }: { fraction: number; large?: boolean; ok?: boolean }) {
+/** ``label``: what is progressing (the accessible name of the bar). */
+export function ProgressBar({ fraction, large, ok, label }: { fraction: number; label: string; large?: boolean; ok?: boolean }) {
   const pct = Math.max(0, Math.min(1, fraction)) * 100;
   return (
     <div
       className={`progress ${large ? 'lg' : ''} ${ok ? 'ok' : ''}`}
       role="progressbar"
+      aria-label={label}
       aria-valuenow={Math.round(pct)}
       aria-valuemin={0}
       aria-valuemax={100}
     >
       <div style={{ width: `${pct}%` }} />
     </div>
+  );
+}
+
+/** File chooser with translated words (the native control speaks the browser's language). */
+export function FileInput({ label, accept, file, onFile }: { label: string; accept?: string; file: File | null; onFile: (f: File | null) => void }) {
+  const T = useT().common;
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <span className="file-input">
+      <input ref={input} className="visually-hidden" type="file" accept={accept} aria-label={label} aria-hidden="true" tabIndex={-1} onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
+      <button type="button" className="btn sm" onClick={() => input.current?.click()}>
+        {T.chooseFile}
+      </button>
+      <span className="small muted" data-testid="file-name">
+        {file?.name ?? T.noFile}
+      </span>
+    </span>
   );
 }

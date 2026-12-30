@@ -205,7 +205,7 @@ export function ConfigEditor(props: {
       </div>
       {groups.length === 0 && <div className="small faint">—</div>}
       {groups.map(([section, entries]) => {
-        const isOpen = filtering || (open[section] ?? section === 'train');
+        const isOpen = filtering || (open[section] ?? false); // advanced area: folded until asked for
         const changedHere = entries.filter((e) => !sameValue(props.values[e.key], props.preset[e.key])).length;
         return (
           <div key={section} className="tr-cfg-section">

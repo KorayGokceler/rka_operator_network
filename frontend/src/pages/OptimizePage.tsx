@@ -21,8 +21,9 @@ import {
 } from '../api/optimize';
 import { PLOT_COLORS, PlotlyChart } from '../charts/PlotlyChart';
 import { Section, StageTitle, Workspace } from '../components/Shell';
+import { ModelNote } from '../components/ModelNote';
 import { Check, Empty, Field, Loading, NumInput, ProgressBar, Spinner, Toggle } from '../components/ui';
-import { downloadBlob, formatDateTime, formatDuration, formatFrequency, formatInt } from '../lib/format';
+import { formatNumber, downloadBlob, formatDateTime, formatDuration, formatFrequency, formatInt } from '../lib/format';
 import { designsCsv, evaluations, formProblem, initialForm, inputScale, meanCurve, showParam, toRequest, type OptimizeForm } from '../lib/optimize';
 import { useUi } from '../store/ui';
 import { computeBounds } from '../three/meshUtils';
@@ -91,7 +92,12 @@ function Studio({ families, id, handed }: { families: DemoFamily[]; id: string |
     setModelSel(null);
     setForm(initialForm(f));
   };
-  const active = runs.data?.find((r) => r.state === 'running') ?? null;
+  // the open run is polled faster than the list: once it has ended it no longer counts as running
+  const active = runs.data?.find((r) => r.state === 'running' && !(run.data?.id === r.id && run.data.state !== 'running')) ?? null;
+  const runState = run.data?.state;
+  useEffect(() => {
+    if (runState && runState !== 'running') void qc.invalidateQueries({ queryKey: ['optimize', 'runs'] });
+  }, [runState, qc]);
   const problem = !model ? 'model' : formProblem(form, fam);
   const nOn = fam.params.filter((p) => form.variables[p.name]?.on).length;
 
@@ -250,6 +256,17 @@ function Studio({ families, id, handed }: { families: DemoFamily[]; id: string |
             {T.trusted}
           </Check>
           <div className="small muted">{T.trustedHint}</div>
+          <Field label={T.limitDb} hint={model?.accuracy ? T.limitFromCard(formatNumber(model.accuracy.rms_db, 2)) : T.limitNone}>
+            <input
+              type="number"
+              min={0.1}
+              step={0.5}
+              aria-label={T.limitDb}
+              data-testid="opt-limit"
+              value={form.limitDb ?? ''}
+              onChange={(e) => patch({ limitDb: e.target.value === '' ? null : Number(e.target.value) })}
+            />
+          </Field>
         </div>
       </Section>
       <Section id="search" title={T.search} value={T.nDesigns(formatInt(evaluations(form.population, form.generations)))} warn={problem === 'size'}>
@@ -377,6 +394,7 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
   const navigate = useNavigate();
   const [sel, setSel] = useState<number | null>(null);
   const [marked, setMarked] = useState<number[]>([]);
+  const [refine, setRefine] = useState(false);
   const chosen = run.top.find((t) => t.n === sel) ?? run.top[0] ?? null;
   const running = run.state === 'running';
   const base = run.base;
@@ -385,9 +403,18 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
   const vb = checked.get(0)?.solver_dbsm;
   const vc = chosen ? checked.get(chosen.n)?.solver_dbsm : undefined;
   const label = (n: number) => (n === 0 ? T.startDesign : T.designN(n));
-  const verify = (ns: number[]) => act(() => verifyDesigns(run.id, ns));
+  const verify = (ns: number[]) => act(() => verifyDesigns(run.id, ns, refine));
+  // solved designs only: a design the solver has not computed is never the "best verified"
+  const solved = run.verifications.filter((v) => v.n !== 0 && v.solver_dbsm != null);
+  const score = (db_: number) => (run.request.goal === 'min' ? db_ : run.request.goal === 'max' ? -db_ : Math.abs(db_ - (run.request.target_dbsm ?? 0)));
+  const bestSolved = solved.length ? solved.reduce((a, b) => (score(b.solver_dbsm!) < score(a.solver_dbsm!) ? b : a)) : null;
+  const disagree = run.verifications.filter((v) => v.agrees === false || !!v.not_converged);
   const best = run.top.slice(0, 3).map((t) => t.n);
   const pending = [0, ...(marked.length ? marked : best)].filter((n) => !checked.has(n));
+
+  // the finer mesh can still be asked for after the designs were solved
+  const refineTarget = (marked.length ? marked : best).find((n) => n !== 0);
+  const canRefine = refineTarget !== undefined && !checked.get(refineTarget)?.refined;
 
   const csv = () => {
     if (!fam) return;
@@ -410,7 +437,7 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
       {run.error && <div className="alert err">{bt(run.error)}</div>}
       {running && (
         <div className="stack" style={{ gap: 6 }}>
-          <ProgressBar fraction={run.evaluated / Math.max(1, run.total)} />
+          <ProgressBar label={i18n.a11y.search} fraction={run.evaluated / Math.max(1, run.total)} />
           <div className="small muted">
             {T.progress(formatInt(run.evaluated), formatInt(run.total), run.generation + 1)}
             {run.seconds_left != null ? ` · ${T.left(formatDuration(run.seconds_left))}` : ''}
@@ -420,9 +447,27 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
       <div className="opt-stats">
         <Stat label={T.startValue} value={db(base?.value_dbsm)} unit="dBsm" />
         <Stat label={chosen && run.best && chosen.n !== run.best.n ? T.designN(chosen.n) : T.bestValue} value={db(chosen?.value_dbsm)} unit="dBsm" testId="opt-best" />
-        <Stat label={T.change} value={gain == null ? '–' : signed(gain)} unit="dB" note={T.byModel} />
-        <Stat label={T.change} value={vb != null && vc != null ? signed(vc - vb) : '–'} unit="dB" note={vb != null && vc != null ? T.bySolver : T.notChecked} testId="opt-solver-gain" />
+        <Stat label={T.changeModel} value={gain == null ? '–' : signed(gain)} unit="dB" note={T.byModel} />
+        <Stat label={T.changeSolver} value={vb != null && vc != null ? signed(vc - vb) : '–'} unit="dB" note={vb != null && vc != null ? T.bySolver : T.notChecked} testId="opt-solver-gain" />
       </div>
+      <ModelNote accuracy={fam?.models.find((m) => m.path === run.request.model)?.accuracy} />
+      {disagree.length > 0 && (
+        <div className="stack" style={{ gap: 4 }} role="alert" data-testid="opt-disagree">
+          {disagree.map((v) => (
+            <div key={v.n} className="alert err">
+              {v.not_converged
+                ? T.notConverged(label(v.n))
+                : T.disagree(label(v.n), formatNumber(Math.abs(v.difference_db!), 2), formatNumber(v.limit_db!, 2))}
+            </div>
+          ))}
+        </div>
+      )}
+      {bestSolved && (
+        <div className="small" data-testid="opt-best-solved">
+          {T.bestSolved(label(bestSolved.n), db(bestSolved.solver_dbsm, 2))}
+        </div>
+      )}
+      {solved.length > 0 && solved.every((v) => v.limit_db == null) && <div className="small muted">{T.noVerdict}</div>}
       <div className="opt-grid">
         <section>
           <h3>{T.progressTitle}</h3>
@@ -458,11 +503,14 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
                 {T.open(label(chosen.n))}
               </button>
             )}
-            <button type="button" className="btn sm primary" data-testid="opt-verify" disabled={busy || !pending.length} title={T.verifyHint} onClick={() => void verify(pending)}>
+            <button type="button" className="btn sm primary" data-testid="opt-verify" disabled={busy || !(pending.length || (refine && canRefine))} title={T.verifyHint} onClick={() => void verify(pending.length ? pending : [refineTarget!])}>
               {T.verify(pending.filter((n) => n !== 0).length)}
             </button>
           </div>
           <div className="small muted">{T.verifyHint}</div>
+          <Check checked={refine} onChange={setRefine}>
+            {T.refine}
+          </Check>
           <div style={{ overflowX: 'auto' }}>
             <table className="table" data-testid="opt-designs">
               <thead>
@@ -528,6 +576,17 @@ function Row(props: { d: FoundDesign; base: FoundDesign | null; label: string; v
         ) : v.solver_dbsm != null ? (
           <>
             {db(v.solver_dbsm, 2)} <span className="muted small">({T.off(signed((v.model_dbsm ?? NaN) - v.solver_dbsm, 2))})</span>
+            {v.agrees != null && (
+              <span className={v.agrees ? 'small muted' : 'small warn-text'} data-testid="opt-verdict">
+                {' '}
+                {v.agrees ? T.agrees : T.disagrees}
+              </span>
+            )}
+            {v.refined && (
+              <div className="small muted" data-testid="opt-refined">
+                {v.refined.change_db != null ? T.refined(signed(v.refined.change_db, 2)) : T.refining}
+              </div>
+            )}
           </>
         ) : v.state === 'running' ? (
           T.solving(i18n.percent(String(Math.round(100 * v.fraction))))

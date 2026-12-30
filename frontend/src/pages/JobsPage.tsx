@@ -62,10 +62,15 @@ export default function JobsPage() {
                     <td className="num">{formatFrequency(j.config.frequency_hz)}</td>
                     <td style={{ minWidth: 150 }}>
                       <StatusBadge status={j.status} />
+                      {!!j.warnings?.length && (
+                        <span className="pill warn-text" data-testid="job-warnings">
+                          {i18n.results.warnings.count(j.warnings.length)}
+                        </span>
+                      )}
                       {running && (
                         <>
                           <span className="muted"> {formatPercent(Math.round(frac * 100) / 100)}</span>
-                          <ProgressBar fraction={frac} />
+                          <ProgressBar label={i18n.a11y.solve} fraction={frac} />
                         </>
                       )}
                     </td>
