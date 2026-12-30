@@ -86,7 +86,7 @@ Hid create_slab_dataset(hid_t loc, const char* name, const std::vector<hsize_t>&
   std::vector<hsize_t> chunk = dims;
   chunk[0] = 1;
   // keep chunks below ~64 MB
-  const hsize_t max_elems = 8u * 1024u * 1024u;
+  const hsize_t max_elems = hsize_t{8} * 1024 * 1024;
   hsize_t per = 1;
   for (std::size_t i = 1; i < dims.size(); ++i) per *= dims[i];
   if (per > max_elems && dims.size() == 2) chunk[1] = max_elems;
@@ -124,23 +124,18 @@ struct ResultWriter::Impl {
   std::vector<OpRows> oprows;
 };
 
-ResultWriter::ResultWriter(const std::string& path) : p_(new Impl) {
+ResultWriter::ResultWriter(const std::string& path) : p_(std::make_unique<Impl>()) {
   H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);  // no HDF5 error stack on stdout/stderr
   p_->file = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
   if (p_->file < 0) {
-    delete p_;
-    p_ = nullptr;
     throw ResultError("Sonuç dosyası oluşturulamadı: " + path);
   }
 }
 
 ResultWriter::~ResultWriter() {
-  if (p_) {
-    try {
-      close();
-    } catch (...) {
-    }
-    delete p_;
+  try {
+    close();
+  } catch (...) {  // NOLINT(bugprone-empty-catch): a destructor cannot report; callers that need the error call close()
   }
 }
 

@@ -86,6 +86,8 @@ public:
   ~MlfmaOperator() override;
   MlfmaOperator(const MlfmaOperator&) = delete;
   MlfmaOperator& operator=(const MlfmaOperator&) = delete;
+  MlfmaOperator(MlfmaOperator&&) = delete;
+  MlfmaOperator& operator=(MlfmaOperator&&) = delete;
 
   index_t size() const override;
   // y = Z x  (thread-parallel inside; not safe to call concurrently on the same object: the pattern buffers are shared).

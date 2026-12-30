@@ -16,6 +16,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -58,6 +59,8 @@ public:
   ~ResultWriter();
   ResultWriter(const ResultWriter&) = delete;
   ResultWriter& operator=(const ResultWriter&) = delete;
+  ResultWriter(ResultWriter&&) = delete;
+  ResultWriter& operator=(ResultWriter&&) = delete;
 
   // Root attributes, /meta (timings are written later with write_timings; they default to 0),
   // /mesh and /excitations.
@@ -103,7 +106,7 @@ public:
 
 private:
   struct Impl;
-  Impl* p_;
+  std::unique_ptr<Impl> p_;
 };
 
 }  // namespace rka::io

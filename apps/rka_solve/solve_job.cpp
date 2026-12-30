@@ -80,7 +80,7 @@ std::uint64_t available_memory_bytes() {
   {
     std::ifstream in("/proc/meminfo");
     std::string key;
-    std::uint64_t kb;
+    std::uint64_t kb = 0;
     std::string unit;
     while (in >> key >> kb >> unit) {
       if (key == "MemAvailable:") {
@@ -100,7 +100,7 @@ std::uint64_t available_memory_bytes() {
         if (!(cur >> used)) used = 0;
         const std::uint64_t left = lim > used ? lim - used : 0;
         if (lim < (1ull << 60)) avail = std::min(avail, left);
-      } catch (...) {
+      } catch (...) {  // NOLINT(bugprone-empty-catch): an unreadable cgroup limit is no limit
       }
     }
   }

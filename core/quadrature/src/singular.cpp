@@ -41,7 +41,7 @@ void static_integrals(const TriangleFrame& f, const Vec3& r, unsigned flags, Sta
     const double lm = am.dot(f.t[i]), lp = ap.dot(f.t[i]);
     const double R0sq = p * p + d * d;
     const double Rm = std::sqrt(lm * lm + R0sq), Rp = std::sqrt(lp * lp + R0sq);
-    double L;
+    double L = 0.0;
     if (lm >= 0.0) L = std::log((Rp + lp) / (Rm + lm));
     else if (lp <= 0.0) L = std::log((Rm - lm) / (Rp - lp));
     else L = std::log((Rp + lp) * (Rm - lm) / std::max(R0sq, tiny2));
@@ -92,7 +92,7 @@ cplx green_remainder(double k, double R) {
 cplx gradient_green_remainder(double k, double R) {
   const double x = k * R;
   if (R < 1e-300) return cplx(0.0, 0.0);  // (r-r') gr is bounded; multiplied by (r-r') = 0
-  double re, im;
+  double re = 0.0, im = 0.0;
   if (x < 0.4) {
     // re = sum_{n>=2} (-1)^n (1-2n) x^{2n}/(2n)!  ;  im = sum_{m>=1} (-1)^m 2m x^{2m+1}/(2m+1)!
     const double x2 = x * x;

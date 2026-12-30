@@ -85,12 +85,12 @@ struct Cursor {
 }
 
 std::int64_t need_int(Cursor& c, const char* what, const std::string& path) {
-  std::int64_t v;
+  std::int64_t v = 0;
   if (!c.integer(v)) fail(std::string("parse error (integer ") + what + ")", path);
   return v;
 }
 double need_real(Cursor& c, const char* what, const std::string& path) {
-  double v;
+  double v = 0.0;
   if (!c.real(v)) fail(std::string("parse error (real ") + what + ")", path);
   if (!std::isfinite(v)) fail(std::string("non-finite number (") + what + ")", path);
   return v;
@@ -212,13 +212,13 @@ TriangleMesh read_gmsh(const std::string& path) {
         c.skip_line();
         for (std::int64_t i = 0; i < n; ++i) {
           c.skip_ws();
-          std::int64_t id, type;
+          std::int64_t id = 0, type = 0;
           if (!c.integer_inline(id) || !c.integer_inline(type)) fail("parse error (element header)", path);
           if (type == 2) {
-            std::int64_t nt, a, b, d;
+            std::int64_t nt = 0, a = 0, b = 0, d = 0;
             if (!c.integer_inline(nt)) fail("parse error (element tags)", path);
             for (std::int64_t k = 0; k < nt; ++k) {
-              std::int64_t dummy;
+              std::int64_t dummy = 0;
               if (!c.integer_inline(dummy)) fail("parse error (element tags)", path);
             }
             if (!c.integer_inline(a) || !c.integer_inline(b) || !c.integer_inline(d)) fail("parse error (triangle nodes)", path);
@@ -326,13 +326,13 @@ TriangleMesh read_stl(const std::string& path, double weld_tol_rel) {
   TriangleMesh mesh;
   bool binary = false;
   if (text.size() >= 84) {
-    std::uint32_t nt;
+    std::uint32_t nt = 0;
     std::memcpy(&nt, text.data() + 80, 4);
     if (84 + 50ull * nt == text.size()) binary = true;
   }
   if (!binary && text.compare(0, 5, "solid") != 0) fail("not an STL file", path);
   if (binary) {
-    std::uint32_t nt;
+    std::uint32_t nt = 0;
     std::memcpy(&nt, text.data() + 80, 4);
     if (3ull * nt > kMaxIndex) fail("mesh file: triangle count out of range", path);
     mesh.vertices.resize(3ull * nt);
@@ -392,7 +392,7 @@ TriangleMesh read_obj(const std::string& path) {
       for (;;) {
         c.skip_blanks();
         if (c.eof() || *c.p == '\n') break;
-        std::int64_t idx;
+        std::int64_t idx = 0;
         auto r = std::from_chars(c.p, c.end, idx);
         if (r.ec != std::errc()) fail("parse error (face index)", path);
         c.p = r.ptr;

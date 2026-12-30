@@ -219,7 +219,7 @@ inline BlockSolverResult block_gmres(const LinearOperator& A, const MatrixXc& B,
     MatrixXc S;
     if (!K.qr(V[0], S, T)) break;
     // ---- block Arnoldi
-    MatrixXc R = MatrixXc::Zero(m * s, m * s), g = MatrixXc::Zero((m + 1) * s, s);
+    MatrixXc R = MatrixXc::Zero(static_cast<std::ptrdiff_t>(m) * s, static_cast<std::ptrdiff_t>(m) * s), g = MatrixXc::Zero(static_cast<std::ptrdiff_t>(m + 1) * s, s);
     g.topRows(s) = S;
     std::vector<MatrixXc> Q;                   // 2s x 2s unitary factors of the block Hessenberg QR
     Blk Z = K.make();
@@ -233,7 +233,7 @@ inline BlockSolverResult block_gmres(const LinearOperator& A, const MatrixXc& B,
       apply_all(A, *z, W);
       std::vector<const Blk*> Vp;
       for (int i = 0; i <= j; ++i) Vp.push_back(&V[static_cast<std::size_t>(i)]);
-      MatrixXc H = MatrixXc::Zero((j + 2) * s, s);
+      MatrixXc H = MatrixXc::Zero(static_cast<std::ptrdiff_t>(j + 2) * s, s);
       H.topRows((j + 1) * s) = K.dot(Vp, W);
       K.axpy(Vp, H.topRows((j + 1) * s), -1.0, W);
       MatrixXc Rw;
@@ -241,19 +241,19 @@ inline BlockSolverResult block_gmres(const LinearOperator& A, const MatrixXc& B,
       if (ok) H.bottomRows(s) = Rw;            // else: the new block is (nearly) dependent -> end of the cycle
       for (int c = 0; c < s; ++c)              // padding columns (zero vectors): decoupled unit equations
         if (c >= nb || bn[c] == 0.0) H(j * s + c, c) = 1.0;
-      for (int i = 0; i < j; ++i) H.middleRows(i * s, 2 * s) = (Q[static_cast<std::size_t>(i)].adjoint() * H.middleRows(i * s, 2 * s)).eval();
+      for (int i = 0; i < j; ++i) H.middleRows(static_cast<std::ptrdiff_t>(i) * s, 2 * s) = (Q[static_cast<std::size_t>(i)].adjoint() * H.middleRows(static_cast<std::ptrdiff_t>(i) * s, 2 * s)).eval();
       Eigen::HouseholderQR<MatrixXc> qr(H.bottomRows(2 * s));
-      Q.push_back(qr.householderQ() * MatrixXc::Identity(2 * s, 2 * s));
+      Q.push_back(qr.householderQ() * MatrixXc::Identity(std::ptrdiff_t{2} * s, std::ptrdiff_t{2} * s));
       H.bottomRows(2 * s) = (Q.back().adjoint() * H.bottomRows(2 * s)).eval();
-      g.middleRows(j * s, 2 * s) = (Q.back().adjoint() * g.middleRows(j * s, 2 * s)).eval();
-      R.block(0, j * s, (j + 1) * s, s) = H.topRows((j + 1) * s);
+      g.middleRows(static_cast<std::ptrdiff_t>(j) * s, 2 * s) = (Q.back().adjoint() * g.middleRows(static_cast<std::ptrdiff_t>(j) * s, 2 * s)).eval();
+      R.block(0, static_cast<std::ptrdiff_t>(j) * s, (j + 1) * s, s) = H.topRows((j + 1) * s);
       k = j + 1;
       ++res.block_steps;
       std::vector<double> rr(ns);
       bool all = true;
       for (int c = 0; c < nb; ++c) {
         const std::size_t q = static_cast<std::size_t>(c);
-        rr[q] = bn[c] > 0 ? g.block(k * s, c, s, 1).norm() : 0.0;
+        rr[q] = bn[c] > 0 ? g.block(static_cast<std::ptrdiff_t>(k) * s, c, s, 1).norm() : 0.0;
         res.residual_history[q].push_back(rr[q]);
         if (rr[q] <= opt.tol) { if (res.iterations[q] == 0) res.iterations[q] = res.block_steps; }
         else all = false;

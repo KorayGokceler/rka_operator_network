@@ -51,11 +51,11 @@ public:
   std::size_t bytes() const { return n_ * sizeof(float); }
 private:
 #ifdef _WIN32
-  static void* acquire(std::size_t bytes) { return _aligned_malloc(bytes, 64); }
-  static void release(void* p) { _aligned_free(p); }
+  static void* acquire(std::size_t bytes) { return _aligned_malloc(bytes, 64); }  // NOLINT(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc): the allocator of the pool
+  static void release(void* p) { _aligned_free(p); }  // NOLINT(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc): the allocator of the pool
 #else
-  static void* acquire(std::size_t bytes) { return std::aligned_alloc(64, bytes); }
-  static void release(void* p) { std::free(p); }
+  static void* acquire(std::size_t bytes) { return std::aligned_alloc(64, bytes); }  // NOLINT(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc): the allocator of the pool
+  static void release(void* p) { std::free(p); }  // NOLINT(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc): the allocator of the pool
 #endif
   float* p_ = nullptr;
   std::size_t n_ = 0;
@@ -118,7 +118,7 @@ inline void block_axpy(const float* V, const float* C, float* W, index_t n0, ind
     v8f r0{}, r1{}, i0{}, i1{}, s0{}, s1{}, j0{}, j1{};
 #pragma GCC unroll 4
     for (int a = 0; a < 8; a += 2) {
-      const v8f cr = c[2 * a], ci = c[2 * a + 1], dr = c[2 * a + 2], di = c[2 * a + 3];
+      const v8f cr = c[std::ptrdiff_t{2} * a], ci = c[2 * a + 1], dr = c[2 * a + 2], di = c[2 * a + 3];
       r0 += v[a] * cr; r1 += v[a + 8] * ci; i0 += v[a] * ci; i1 += v[a + 8] * cr;
       s0 += v[a + 1] * dr; s1 += v[a + 9] * di; j0 += v[a + 1] * di; j1 += v[a + 9] * dr;
     }
