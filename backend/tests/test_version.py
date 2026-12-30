@@ -51,3 +51,8 @@ def test_frontend_package_files():
     lock = json.loads((ROOT / "frontend/package-lock.json").read_text(encoding="utf-8"))
     assert [pkg["version"], lock["version"], lock["packages"][""]["version"]] == [V, V, V]
 
+
+
+def test_changelog_has_an_entry_for_this_version():
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.search(rf"^## \[{re.escape(V)}\]", text, re.M), f"CHANGELOG.md has no section [{V}]"
