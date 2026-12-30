@@ -319,6 +319,6 @@ sayfalarından denetlenmedi; ekran adları değişmiş olabilir. Resmi kılavuz:
    seç** ile bu dosyayı yükleyin. Dosya veri klasörüne `google_client.json` adıyla kaydedilir (başka bir yol için
    `RKA_GOOGLE_CLIENT` ortam değişkeni). Dosyayı paylaşmayın, depoya koymayın.
 
-Bağlantı, uygulamanın çalıştığı bilgisayardaki tarayıcıdan kurulur: masaüstü uygulamasında (bu bilgisayarda ya da GPU
-sunucusuna bağlıyken) çalışır. **Konteyner kurulumunda Google Drive bağlantısı kullanılamaz**; dosyaları indirip veri
-klasörünü ekleyin.
+Bağlantı, uygulamanın çalıştığı bilgisayardaki tarayıcıdan kurulur: masaüstü uygulaması için tasarlanmıştır (bu
+bilgisayarda ya da GPU sunucusuna bağlıyken). Docker konteynerinde kurulamaz; Apptainer ile denenmedi. Bu durumda
+dosyaları indirip klasörünü ekleyin.

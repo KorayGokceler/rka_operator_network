@@ -206,7 +206,9 @@ bağlıdır. Bir model yalnızca eğitildiği aile, frekans aralığı ve açı 
 
 ## 10. Tasarım
 
-**Tasarım** sayfası, eğitilmiş modeli olan bir parametrik ailede şekli değiştirip tahmini anında görmek içindir.
+**Tasarım** sayfası, eğitilmiş modeli olan bir parametrik ailede şekli değiştirip tahmini anında görmek içindir. Bu
+sayfa ve **Optimizasyon** yalnız ürünle gelen parametrik aileleri (uçak, gemi, İHA) tanır; kendi geometrilerinizden
+hazırladığınız veri setleri burada görünmez.
 
 - **Tasarım ailesi**, **Model**; **Gelen dalga** bölümünde **Frekans**, **Polarizasyon**, **Geliş açısı φ**.
 - **Şekil** bölümünde ailenin parametreleri sürgülerle değiştirilir; **Sıfırla**, **Rastgele**.
