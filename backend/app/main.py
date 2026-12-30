@@ -13,12 +13,14 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .api_docs import docs_page
 from .catalog import get_catalog
 from .demo_uav import close_uav
 from .geom_jobs import GeometryManager
+from .http_security import MIB, BodyLimit, SecurityHeaders
 from .optimize import close_optimizer
 from .jobs import JobManager
 from .library import get_library
@@ -84,9 +86,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             await manager.stop()
             await geoms.stop()
 
-    app = FastAPI(title="Crest Studio API", version=settings.version, lifespan=lifespan)
+    # /docs is served below: FastAPI's own pages load scripts from a CDN
+    app = FastAPI(title="Crest Studio API", version=settings.version, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.rka = AppState(settings=settings, store=store, manager=manager, geoms=geoms)
 
+    if "*" in settings.cors_origins:     # with credentials every web page could use the API
+        raise RuntimeError("RKA_CORS_ORIGINS=* kullanılamaz: izin verilen adresleri tek tek yazın.")
+    # innermost: request body limits (the upload and the image export have their own)
+    app.add_middleware(BodyLimit, limits={"/api/geometries/upload": settings.max_upload_bytes + MIB,
+                                          "/api/exports/": exports_router.MAX_BYTES})
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])
     # JSON (meshes, currents, RCS sweeps) compresses 3-5x; it matters behind the Colab / tunnel proxies.
@@ -96,7 +104,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         raise RuntimeError("RKA_REQUIRE_TOKEN=1 için RKA_TUNNEL_TOKEN ile bir erişim anahtarı verin.")
     # outermost: checked before anything else runs (static files and WebSockets included)
     app.add_middleware(TunnelAuthMiddleware, token=settings.tunnel_token, require_always=settings.require_token,
-                       trust_local_proxy=settings.trust_local_proxy, allow_no_token=settings.allow_no_token)
+                       trust_local_proxy=settings.trust_local_proxy, allow_no_token=settings.allow_no_token,
+                       allowed_hosts=settings.allowed_hosts, allowed_origins=settings.cors_origins)
+    # around everything, so that refusals carry the headers too
+    app.add_middleware(SecurityHeaders, frame_ancestors=settings.frame_ancestors, desktop=settings.desktop)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -105,6 +116,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @app.exception_handler(StarletteHTTPException)
     async def _http_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+    @app.get("/docs", include_in_schema=False)
+    def docs() -> HTMLResponse:
+        return HTMLResponse(docs_page(app.openapi()))
 
     for r in (system.router, geometries.router, jobs.router, results.router, reference.router, datasets.router):
         app.include_router(r)

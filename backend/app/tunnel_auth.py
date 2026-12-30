@@ -1,4 +1,5 @@
-"""Access key check of every request that does not come straight from this computer.
+"""Access key check of every request that does not come straight from this computer, and checks against other web pages
+open in the user's browser.
 
 Without the key a request passes only when it is *direct loopback*: both ends of the connection are loopback addresses
 and it carries no forwarding header (``X-Forwarded-*``, ``Forwarded``, ``X-Real-IP``, ``Via``, ``CF-*``, ...). A tunnel
@@ -10,21 +11,37 @@ All other requests (HTTP, WebSocket, static files) need the key as ``Authorizati
 cookie or a ``?token=`` query parameter; a correct query parameter also sets the cookie, so a browser opened at
 ``https://.../?token=...`` keeps working.
 
+Two checks protect a server that does not ask for the key:
+
+* *Host*: a request passes without the key only if it names the server by an IP address, ``localhost``,
+  ``*.localhost`` or a name in ``RKA_ALLOWED_HOSTS``. A web page that points its own domain name at this computer (DNS
+  rebinding) is refused. Not checked for the proxy of ``RKA_TRUST_LOCAL_PROXY``.
+* *Origin* (every POST / PUT / PATCH / DELETE and WebSocket, with or without a key): a browser request from another
+  page is refused. Programs that send no ``Origin`` (curl, scripts) and requests with a valid ``Authorization: Bearer``
+  key are not affected; ``RKA_CORS_ORIGINS`` are accepted.
+
 * ``RKA_TUNNEL_TOKEN``       the key ("" -> no key)
 * ``RKA_REQUIRE_TOKEN=1``    ask for it on direct loopback requests too (servers with several users)
 * ``RKA_TRUST_LOCAL_PROXY=1`` loopback requests forwarded by a proxy that has its own login pass without the key, unless
   they carry Cloudflare headers. Set by the Colab notebook: the Colab port proxy is bound to the owner's Google login.
 * ``RKA_ALLOW_NO_TOKEN=1``   without a key: serve other computers too (otherwise only connections to a loopback address)
+* ``RKA_ALLOWED_HOSTS``      further host names that need no key (comma separated, without port)
 """
 from __future__ import annotations
 
 import hmac
 import ipaddress
 import json
+import logging
+import re
 from http.cookies import SimpleCookie
-from typing import Any, Awaitable, Callable, Optional
-from urllib.parse import parse_qs, quote, unquote
+from typing import Any, Awaitable, Callable, Iterable, Optional
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+log = logging.getLogger("rka.auth")
+
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+_HOST_RE = re.compile(r"(?:\[(?P<v6>[^\]@/]*)\]|(?P<name>[^:@/\[\]]*))(?::\d*)?\Z")
 COOKIE = "rka_token"
 FORWARD_HEADERS = {"forwarded", "via", "x-real-ip", "true-client-ip", "x-client-ip", "x-cluster-client-ip",
                    "x-original-forwarded-for", "x-envoy-external-address", "tailscale-user-login"}
@@ -44,6 +61,24 @@ def loopback(host: Optional[str]) -> Optional[bool]:
     return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
 
 
+def host_name(value: str) -> Optional[str]:
+    """The name part of a ``Host`` value (lower case, no port, no brackets); None if it is not a valid one."""
+    m = _HOST_RE.match(value.strip())
+    if m is None:
+        return None
+    return (m["v6"] if m["v6"] is not None else m["name"]).lower().rstrip(".")
+
+
+def _authority(value: str, scheme: str = "") -> Optional[tuple[str, int]]:
+    """(host, port) of an origin or of a ``Host`` value; the default port of ``scheme`` if none is written."""
+    try:
+        u = urlsplit(value if "://" in value else f"{scheme}://{value}")
+        port = u.port or (443 if u.scheme in ("https", "wss") else 80)
+        return (u.hostname.rstrip("."), port) if u.hostname else None
+    except ValueError:
+        return None
+
+
 def is_forwarded(headers: dict[str, str]) -> bool:
     return any(h in FORWARD_HEADERS or h.startswith(FORWARD_PREFIXES) for h in headers)
 
@@ -54,8 +89,11 @@ def _host(addr: Any) -> Optional[str]:
 
 class TunnelAuthMiddleware:
     def __init__(self, app: ASGIApp, token: str, require_always: bool = False, trust_local_proxy: bool = False,
-                 allow_no_token: bool = False) -> None:
+                 allow_no_token: bool = False, allowed_hosts: Iterable[str] = (),
+                 allowed_origins: Iterable[str] = ()) -> None:
         self.app = app
+        self.allowed_hosts = {h.strip().lower().rstrip(".") for h in allowed_hosts if h.strip()}
+        self.allowed_origins = {o.strip().lower().rstrip("/") for o in allowed_origins}
         self.token = token
         self.require_always = require_always
         self.trust_local_proxy = trust_local_proxy
@@ -74,19 +112,64 @@ class TunnelAuthMiddleware:
             return not any(h.startswith("cf-") for h in headers)
         return bool(loopback(_host(scope.get("client")))) and local is not False and not is_forwarded(headers)
 
+    def _host_ok(self, scope: Scope, headers: dict[str, str]) -> bool:
+        """May this name be used without the key? (An address cannot be re-pointed by DNS; a domain name can.)"""
+        local = loopback(_host(scope.get("server")))
+        if local is None or (local and self.trust_local_proxy):      # not a TCP connection / the proxy sets the name
+            return True
+        if "host" not in headers:                                    # no browser leaves it out
+            return True
+        name = host_name(headers["host"])
+        if name is None:
+            return False
+        if name == "localhost" or name.endswith(".localhost") or name in self.allowed_hosts:
+            return True
+        try:
+            ipaddress.ip_address(name.split("%")[0])
+        except ValueError:
+            return False
+        return True
+
+    def _origin_ok(self, scope: Scope, headers: dict[str, str]) -> bool:
+        """Does a state-changing request or a WebSocket come from a page of this application (or from no page)?"""
+        origin = headers.get("origin")
+        site = headers.get("sec-fetch-site", "").lower()
+        if origin is None and not site:
+            return True                                              # not a browser
+        if origin is not None and origin.lower().rstrip("/") in self.allowed_origins:
+            return True
+        if site:                                                     # set by the browser, a page cannot forge it
+            return site in ("same-origin", "none")
+        scheme = "https" if scope.get("scheme") in ("https", "wss") else "http"
+        theirs = _authority(origin or "")
+        for name in (headers.get("host"), headers.get("x-forwarded-host", "").split(",")[0].strip()):
+            if theirs and name and theirs == _authority(name, urlsplit(origin or "").scheme or scheme):
+                return True
+        if self.trust_local_proxy and loopback(_host(scope.get("server"))):
+            log.info("Origin %s does not match the Host the proxy passed on; accepted (RKA_TRUST_LOCAL_PROXY)", origin)
+            return True
+        return False
+
     async def __call__(self, scope: Scope, receive, send) -> None:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        changes = scope["type"] == "websocket" or scope.get("method", "GET").upper() not in SAFE_METHODS
+        foreign_origin = "İstek başka bir web sayfasından geldiği için reddedildi."
         if not self.token:
             if not self.allow_no_token and loopback(_host(scope.get("server"))) is False:
                 return await self._refuse(scope, send, 403, "Bu sunucu erişim anahtarı olmadan başlatıldı ve yalnız "
                                           "çalıştığı bilgisayardan açılabilir (RKA_TUNNEL_TOKEN ile anahtar verin).")
-            return await self.app(scope, receive, send)
-        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
-        if self._exempt(scope, headers):
+            if not self._host_ok(scope, headers):
+                return await self._refuse(scope, send, 403, "Bu adla anahtarsız erişim yok: IP adresi ya da localhost "
+                                          "kullanın (başka adlar: RKA_ALLOWED_HOSTS).")
+            if changes and not self._origin_ok(scope, headers):
+                return await self._refuse(scope, send, 403, foreign_origin)
             return await self.app(scope, receive, send)
         auth = headers.get("authorization", "")
         bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if self._ok(bearer):                                          # a page cannot add this header to another site
+            return await self.app(scope, receive, send)
         cookie = SimpleCookie()
         try:
             cookie.load(headers.get("cookie", ""))
@@ -94,23 +177,25 @@ class TunnelAuthMiddleware:
             pass
         from_cookie = unquote(cookie[COOKIE].value) if COOKIE in cookie else ""
         query = (parse_qs(scope.get("query_string", b"").decode("latin-1")).get("token") or [""])[0]
-        if self._ok(bearer) or self._ok(from_cookie):
+        exempt = self._exempt(scope, headers) and self._host_ok(scope, headers)
+        if not (exempt or self._ok(from_cookie) or self._ok(query)):
+            return await self._refuse(scope, send, 401,
+                                      "Erişim anahtarı gerekli (Authorization: Bearer … ya da ?token=…).")
+        if changes and not self._origin_ok(scope, headers):
+            return await self._refuse(scope, send, 403, foreign_origin)
+        if exempt or self._ok(from_cookie) or scope["type"] != "http":
             return await self.app(scope, receive, send)
-        if self._ok(query):
-            if scope["type"] != "http":
-                return await self.app(scope, receive, send)
-            # "Secure" only behind https: a browser drops such a cookie on plain http (http://192.168.x.x:8000)
-            https = (scope.get("scheme") == "https" or "cf-ray" in headers
-                     or headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https")
-            value = (f"{COOKIE}={quote(self.token, safe='')}; Path=/; HttpOnly; {'Secure; ' if https else ''}"
-                     "SameSite=Lax").encode()
+        # "Secure" only behind https: a browser drops such a cookie on plain http (http://192.168.x.x:8000)
+        https = (scope.get("scheme") == "https" or "cf-ray" in headers
+                 or headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https")
+        value = (f"{COOKIE}={quote(self.token, safe='')}; Path=/; HttpOnly; {'Secure; ' if https else ''}"
+                 "SameSite=Lax").encode()
 
-            async def send_with_cookie(msg: dict) -> None:
-                if msg["type"] == "http.response.start":
-                    msg = dict(msg, headers=list(msg.get("headers", [])) + [(b"set-cookie", value)])
-                await send(msg)
-            return await self.app(scope, receive, send_with_cookie)
-        await self._refuse(scope, send, 401, "Erişim anahtarı gerekli (Authorization: Bearer … ya da ?token=…).")
+        async def send_with_cookie(msg: dict) -> None:
+            if msg["type"] == "http.response.start":
+                msg = dict(msg, headers=list(msg.get("headers", [])) + [(b"set-cookie", value)])
+            await send(msg)
+        return await self.app(scope, receive, send_with_cookie)
 
     @staticmethod
     async def _refuse(scope: Scope, send, status: int, detail: str) -> None:
