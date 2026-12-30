@@ -36,7 +36,7 @@ def test_dataset_val_fraction(tmp_path):
 
 
 def test_presets_hold_out_val():
-    from app.train_config import EXTRA_KEYS, preset_overrides
+    from backend.app.train_config import EXTRA_KEYS, preset_overrides
     assert "data.val_fraction" in EXTRA_KEYS
     for dev in ("cpu", "gpu"):
         assert preset_overrides("sunum", dev, None)[1]["data.val_fraction"] == 0.1

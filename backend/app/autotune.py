@@ -270,7 +270,7 @@ def staging_plan(shards: Sequence[str], settings: Any) -> dict[str, Any]:
     msg = None
     if not ok:
         msg = (f"Yerel diskte yer yok: {need / GIB:.1f} GiB kopyalanacak, {(free or 0) / GIB:.1f} GiB boş "
-               f"({sdir}). Daha az shard seçin ya da diskte yer açın.")
+               f"({sdir}). Daha az veri seti seçin ya da diskte yer açın.")
     return {"needed": staged, "stage_dir": str(sdir), "files": files, "bytes_to_copy": need,
             "bytes_total": sum(f["size"] or 0 for f in files if f["staged"]), "free_bytes": free, "ok": ok, "message": msg}
 
@@ -376,7 +376,7 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
             bf16 = bool(probe["bf16"])
         vals["train.precision"] = "bf16-mixed" if bf16 else "16-mixed"
         why["train.precision"] = ("bf16 destekli GPU (Ampere ve sonrası)" if bf16
-                                  else "GPU bf16 desteklemiyor (ör. T4): fp16 + dinamik kayıp ölçekleme")
+                                  else "GPU bf16 desteklemiyor (ör. T4): fp16 ve dinamik kayıp ölçekleme")
         vals["train.matmul_precision"] = "high"
         why["train.matmul_precision"] = "fp32 matris çarpımları TF32 ile (Ampere+; diğerlerinde etkisiz)"
         vals["train.accelerator"] = "gpu"
@@ -471,9 +471,9 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
                      "sığmayanlar yerel diskten okunur, eğitim yavaşlayabilir.")
     elif ram_avail and feat > 0.6 * ram_avail:
         notes.append(f"Öznitelik önbelleği RAM'de ~{feat / GIB:.0f} GiB tutabilir (boş {ram_avail / GIB:.0f} GiB): "
-                     "daha az shard seçin.")
+                     "daha az veri seti seçin.")
     vals["data.cache_dir"] = str(cache_dir(settings))
-    why["data.cache_dir"] = "öznitelik önbelleği hızlı yerel diskte (Drive'da değil)"
+    why["data.cache_dir"] = "öznitelik önbelleği hızlı yerel diskte"
     thr, thr_why = train_threads(cpus)
     runtime = {"threads": thr}
     why["runtime.threads"] = f"{thr} iş parçacığı: {thr_why}"

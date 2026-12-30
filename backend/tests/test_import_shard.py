@@ -142,7 +142,7 @@ def test_datasets_api_lists_and_imports_without_restart(tmp_path):
 def test_current_operator_matches_the_rwg_sum():
     """J = A @ I (one sparse product for every current) equals the per-edge RWG sum at the triangle centroids."""
     import numpy as np
-    from app.datasets import apply_currents, current_operator
+    from backend.app.datasets import apply_currents, current_operator
     from rka_surrogate.tools.meshgen import icosphere
     from .test_training import _rwg
     v, t = icosphere(0.05, 2)
@@ -164,8 +164,8 @@ def test_current_operator_matches_the_rwg_sum():
 
 def test_import_with_preload_and_reuse(tmp_path):
     """Import through the in-memory (core driver) open; a second import reuses the jobs and adds only new ones."""
-    from app import datasets as ds
-    from app.storage import Store
+    from backend.app import datasets as ds
+    from backend.app.storage import Store
     from .test_training import make_shard
     p = make_shard(tmp_path / "s.h5", splits=("train", "test"))
     st = Store(tmp_path / "store")

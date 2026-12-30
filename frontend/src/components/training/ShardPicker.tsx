@@ -4,26 +4,14 @@ import type { TrainingFile } from '../../api/training';
 import { formatBytes, formatInt } from '../../lib/format';
 
 
-/** One line of a `datagen subset` selection: frequencies, current / field label specs, splits. */
-function subsetText(spec: Record<string, unknown>): string {
-  const t = getT().training.subset;
-  const parts: string[] = [];
-  const fr = spec.freq_indices;
-  if (Array.isArray(fr)) parts.push(t.freqs(fr.join(',')));
-  if (spec.coef) parts.push(t.coef(String(spec.coef)));
-  if (spec.eval_coef && spec.eval_coef !== spec.coef) parts.push(t.evalCoef(String(spec.eval_coef)));
-  if (spec.field) parts.push(t.field(String(spec.field)));
-  if (Array.isArray(spec.splits)) parts.push(t.splits(spec.splits.join(',')));
-  return parts.join(' · ');
-}
-
 function splitsText(s: Record<string, number>): string {
+  const names = getT().dataset.splits;
   return Object.entries(s)
-    .map(([k, v]) => `${k} ${formatInt(v)}`)
+    .map(([k, v]) => `${names[k] ?? k} ${formatInt(v)}`)
     .join(' · ');
 }
 
-/** Shard files of the dataset folders grouped by folder, with "whole folder" selection. */
+/** Dataset files of the library grouped by folder, with "whole folder" selection. */
 export function ShardPicker(props: {
   files: TrainingFile[];
   selected: string[];
@@ -121,15 +109,6 @@ export function ShardPicker(props: {
                     {f.frequencies_hz.length > 0 && ` · ${t.nFreqs(f.frequencies_hz.length)}`}
                     {` · ${formatBytes(f.size_bytes)}`}
                   </span>
-                  {f.pack && (
-                    <span
-                      className="badge done"
-                      title={f.pack.subset ? t.subsetTitle(subsetText(f.pack.subset)) : t.packTitle(f.pack.sources)}
-                    >
-                      {f.pack.subset ? t.subsetBadge : t.packBadge}
-                    </span>
-                  )}
-                  {f.on_drive && <span className="badge cancelled">{t.onDrive}</span>}
                 </label>
               ))}
             </div>

@@ -76,7 +76,7 @@ class Probe:
             dc["freq_indices"] = list(dc["train_freq_indices"])
         ids = self._train_ids(dc["shards"], dc.get("train_splits") or ["train"], int(self.req.get("max_designs") or 4))
         if not ids:
-            res["error"] = "Seçilen shard'larda eğitim (train) tasarımı yok."
+            res["error"] = "Seçilen dosyalarda eğitim (train) bölümünde tasarım yok."
             self.finish(res)
             return 1
         dc["design_ids"] = ids

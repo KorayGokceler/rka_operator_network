@@ -16,9 +16,9 @@ import {
   type Tuned,
 } from '../../api/training';
 import { useUi } from '../../store/ui';
-import { formatBytes, formatFrequency } from '../../lib/format';
-import { RUN_NAME_RE, flatten, sameValue, unflatten } from '../../lib/training';
-import { Check, Field, Loading, NumInput, Panel, Toggle } from '../ui';
+import { formatBytes, formatFrequency, formatInt } from '../../lib/format';
+import { RUN_NAME_RE, flatten, formatParams, formatShortDuration, sameValue, unflatten } from '../../lib/training';
+import { Check, Field, KV, Loading, NumInput, Panel, ProgressBar, Toggle } from '../ui';
 import { ConfigEditor, type ValueOrigin } from './ConfigEditor';
 import { HardwarePanel } from './HardwarePanel';
 import { ShardPicker } from './ShardPicker';
@@ -42,8 +42,8 @@ function errText(e: unknown): string {
 }
 
 /**
- * New training run: shards, preset (+ variant), device, time budget, basic fields, the full hyperparameter editor and
- * the hardware / auto-tuning panel. Auto-tuned values fill keys the user has not edited.
+ * New training run: data set, type of training, name and time; every other setting is chosen for the data set and the
+ * hardware and can be changed under "Gelişmiş ayarlar". A time target is met by measuring the speed before the start.
  */
 export function NewRunForm(props: { options: TrainingOptions; copyFrom: string | null; onStarted: (id: string) => void }) {
   const t = useT().training;
@@ -52,7 +52,7 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
   const pushToast = useUi((s) => s.pushToast);
   const hasGpu = hw.gpus.length > 0;
   const presetIds = options.presets.map((p) => p.id);
-  const defaultPreset = hasGpu && presetIds.includes('sunum') ? 'sunum' : 'hizli';
+  const defaultPreset = presetIds.includes('onerilen') ? 'onerilen' : (options.presets[0]?.id ?? 'hizli');
 
   const [preset, setPresetRaw] = useState(defaultPreset);
   const presetInfo = options.presets.find((p) => p.id === preset);
@@ -72,6 +72,8 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
   const [probeId, setProbeId] = useState<string | null>(null);
   const [probeStarting, setProbeStarting] = useState(false);
   const [modelSize, setModelSize] = useState<ModelSize | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const [copiedName, setCopiedName] = useState<string | null>(null);
 
   const pc = usePresetConfig(preset, effDevice, variant);
@@ -271,11 +273,11 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
 
   // ---------------------------------------------------------------- start
   const start = useStartRun();
+  const shownPresets = options.presets.filter((p) => !p.hidden || p.id === preset);
   const nameOk = !name.trim() || RUN_NAME_RE.test(name.trim());
   const stagingBad = staging.data && !staging.data.ok;
-  const canStart = shards.length > 0 && nameOk && !!pc.data && !start.isPending && !stagingBad;
-  const submit = () => {
-    if (!canStart) return;
+  const canStart = shards.length > 0 && nameOk && !!pc.data && !start.isPending && !starting && !stagingBad;
+  const send = () => {
     start.mutate(
       {
         name: name.trim() || undefined,
@@ -294,6 +296,25 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
       { onSuccess: (r) => props.onStarted(r.id) },
     );
   };
+  /** A time target needs the measured speed: measure first (once), then start with the measured settings. */
+  const measured = tuned?.method === 'probe';
+  const submit = () => {
+    if (!canStart) return;
+    if (autoOn && budgetH && !measured) {
+      setStarting(true);
+      void startProbe();
+    } else send();
+  };
+  const probeStatus = probe.data?.status;
+  useEffect(() => {
+    if (!starting) return;
+    if (tuneError || probeStatus === 'failed' || probeStatus === 'lost') setStarting(false);
+    else if (measured) {
+      setStarting(false);
+      send();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the measurement ends
+  }, [starting, measured, tuneError, probeStatus]);
 
   const num = (k: string) => (typeof values[k] === 'number' ? (values[k] as number) : 0);
   const basicBadge = (k: string) =>
@@ -310,7 +331,7 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
         {copiedName && <div className="alert info">{t.copiedFrom(copiedName)}</div>}
         {options.warnings.map((w) => (
           <div key={w} className="alert">
-            {w}
+            {bt(w)}
           </div>
         ))}
         <Panel title={t.shards}>
@@ -327,38 +348,12 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
         </Panel>
 
         <Panel title={t.basics}>
-          <div className="stack" style={{ gap: 12 }}>
+          <div className="stack" style={{ gap: 14 }}>
             <Field label={t.preset} group>
-              <Toggle
-                value={preset}
-                onChange={setPreset}
-                options={options.presets.map((p) => ({ value: p.id, label: bt(p.label) }))}
-              />
+              <Toggle value={preset} onChange={setPreset} options={shownPresets.map((p) => ({ value: p.id, label: bt(p.label) }))} />
             </Field>
-            {presetInfo && <div className="small faint">{bt(presetInfo.description)}</div>}
+            {presetInfo?.description && <div className="small faint">{bt(presetInfo.description)}</div>}
             <div className="tr-basic-grid">
-              {presetInfo && presetInfo.variants.length > 0 && (
-                <Field label={t.variant}>
-                  <select value={variant ?? ''} onChange={(e) => setVariant(e.target.value || null)}>
-                    {presetInfo.variants.map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              )}
-              <Field label={t.device} group>
-                <Toggle
-                  value={device}
-                  onChange={setDevice}
-                  options={[
-                    { value: 'auto', label: `${t.deviceAuto} (${hw.default_device.toUpperCase()})` },
-                    { value: 'gpu', label: t.deviceGpu, disabled: !hasGpu },
-                    { value: 'cpu', label: t.deviceCpu },
-                  ]}
-                />
-              </Field>
               <Field label={t.name} hint={!nameOk ? <span style={{ color: 'var(--err)' }}>{t.nameBad}</span> : undefined}>
                 <input
                   type="text"
@@ -381,100 +376,157 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
                   }}
                 />
               </Field>
-            </div>
-            {pc.data && (
-              <div className="tr-basic-grid">
-                <Field label={<>{t.steps} {basicBadge('train.max_steps')}</>}>
-                  <NumInput value={num('train.max_steps')} min={1} step={100} onChange={(v) => setValue('train.max_steps', Math.max(1, Math.round(v)))} />
-                </Field>
-                <Field label={<>{t.batch} {basicBadge('data.batch_size')}</>}>
-                  <NumInput value={num('data.batch_size')} min={1} onChange={(v) => setValue('data.batch_size', Math.max(1, Math.round(v)))} />
-                </Field>
-                <Field label={t.lr}>
-                  <NumInput value={num('train.lr')} min={0} step={1e-4} onChange={(v) => setValue('train.lr', v)} />
-                </Field>
-                <Field label={t.tokens}>
-                  <NumInput
-                    value={num('data.token_budget')}
-                    min={16}
-                    step={512}
-                    onChange={(v) => setValue('data.token_budget', Math.max(16, Math.round(v)))}
+              {hasGpu && (
+                <Field label={t.device} group>
+                  <Toggle
+                    value={effDevice}
+                    onChange={setDevice}
+                    options={[
+                      { value: 'gpu', label: t.deviceGpu },
+                      { value: 'cpu', label: t.deviceCpu },
+                    ]}
                   />
                 </Field>
-              </div>
-            )}
-            {freqs.length > 1 && (
-              <Field label={t.heldOut} hint={t.heldOutHint} group>
-                <div className="chips">
-                  {freqs.map((f, i) => {
-                    const on = heldOut.includes(i);
-                    return (
-                      <button
-                        key={i}
-                        type="button"
-                        className={`chip ${on ? 'on' : ''}`}
-                        disabled={!on && heldOut.length >= freqs.length - 1}
-                        onClick={() => setHeldOut((h) => (on ? h.filter((x) => x !== i) : [...h, i].sort((a, b) => a - b)))}
-                      >
-                        <span className="sw" style={on ? { background: 'var(--warn)' } : undefined} />
-                        {formatFrequency(f)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </Field>
-            )}
-            <Check checked={evalCurrents} onChange={setEvalCurrents}>
-              {t.evalAtEnd}
-            </Check>
+              )}
+            </div>
           </div>
         </Panel>
 
-        <Panel title={t.config} actions={pc.data ? <span className="small faint mono">{pc.data.base_file}</span> : undefined}>
-          {pc.isLoading && <Loading />}
-          {pc.data && (
-            <ConfigEditor
-              schema={schema}
-              sectionTitles={pc.data.section_titles}
-              values={values}
-              preset={presetFlat}
-              origins={origins}
-              reasons={autoOn && tuned ? tuned.reasons : {}}
-              onChange={setValue}
-              onReset={resetKey}
-              onResetAll={() => setEdits({})}
+        <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start' }} aria-expanded={advanced} onClick={() => setAdvanced((x) => !x)} data-testid="advanced">
+          {advanced ? '▾' : '▸'} {t.advanced}
+          {Object.keys(edits).length > 0 && ` · ${t.nChanged(Object.keys(edits).length)}`}
+        </button>
+        {advanced && (
+          <>
+            <Panel>
+              <div className="stack" style={{ gap: 14 }}>
+                {presetInfo && presetInfo.variants.length > 0 && (
+                  <Field label={t.variant}>
+                    <select value={variant ?? ''} onChange={(e) => setVariant(e.target.value || null)}>
+                      {presetInfo.variants.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+                {pc.data && (
+                  <div className="tr-basic-grid">
+                    <Field label={<>{t.steps} {basicBadge('train.max_steps')}</>}>
+                      <NumInput value={num('train.max_steps')} min={1} step={100} onChange={(v) => setValue('train.max_steps', Math.max(1, Math.round(v)))} />
+                    </Field>
+                    <Field label={<>{t.batch} {basicBadge('data.batch_size')}</>}>
+                      <NumInput value={num('data.batch_size')} min={1} onChange={(v) => setValue('data.batch_size', Math.max(1, Math.round(v)))} />
+                    </Field>
+                    <Field label={t.lr}>
+                      <NumInput value={num('train.lr')} min={0} step={1e-4} onChange={(v) => setValue('train.lr', v)} />
+                    </Field>
+                  </div>
+                )}
+                {freqs.length > 1 && (
+                  <Field label={t.heldOut} hint={t.heldOutHint} group>
+                    <div className="chips">
+                      {freqs.map((f, i) => {
+                        const on = heldOut.includes(i);
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            className={`chip ${on ? 'on' : ''}`}
+                            disabled={!on && heldOut.length >= freqs.length - 1}
+                            onClick={() => setHeldOut((h) => (on ? h.filter((x) => x !== i) : [...h, i].sort((a, b) => a - b)))}
+                          >
+                            <span className="sw" style={on ? { background: 'var(--warn)' } : undefined} />
+                            {formatFrequency(f)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Field>
+                )}
+                <Check checked={evalCurrents} onChange={setEvalCurrents}>
+                  {t.evalAtEnd}
+                </Check>
+              </div>
+            </Panel>
+            <HardwarePanel
+              hw={hw}
+              device={effDevice}
+              autoOn={autoOn}
+              onAutoOn={setAutoOn}
+              tuned={tuned}
+              tuning={tuning}
+              tuneError={tuneError}
+              canProbe={shards.length > 0 && !!pc.data}
+              probe={probe.data ?? null}
+              probing={probeStarting}
+              onProbe={() => void startProbe()}
+              onCancelProbe={stopProbe}
+              modelSize={modelSize}
+              maxSteps={maxSteps}
             />
-          )}
-        </Panel>
+            <Panel title={t.config}>
+              {pc.isLoading && <Loading />}
+              {pc.data && (
+                <ConfigEditor
+                  schema={schema}
+                  sectionTitles={pc.data.section_titles}
+                  values={values}
+                  preset={presetFlat}
+                  origins={origins}
+                  reasons={autoOn && tuned ? tuned.reasons : {}}
+                  onChange={setValue}
+                  onReset={resetKey}
+                  onResetAll={() => setEdits({})}
+                />
+              )}
+            </Panel>
+          </>
+        )}
       </div>
 
       <div className="stack tr-new-side">
-        <HardwarePanel
-          hw={hw}
-          device={effDevice}
-          autoOn={autoOn}
-          onAutoOn={setAutoOn}
-          tuned={tuned}
-          tuning={tuning}
-          tuneError={tuneError}
-          canProbe={shards.length > 0 && !!pc.data}
-          probe={probe.data ?? null}
-          probing={probeStarting}
-          onProbe={() => void startProbe()}
-          onCancelProbe={stopProbe}
-          modelSize={modelSize}
-          maxSteps={maxSteps}
-        />
         <Panel>
-          <div className="stack" style={{ gap: 10 }}>
+          <div className="stack" style={{ gap: 12 }}>
+            <KV
+              items={[
+                [t.hwData, selFiles.length ? t.nDesigns(formatInt(selFiles.reduce((a, f) => a + (f.n_designs || 0), 0))) : '—'],
+                [effDevice === 'gpu' ? t.hwGpu : t.hwCpu, effDevice === 'gpu' ? (hw.gpus[0]?.name ?? '—') : t.hwCores(hw.cpu_count)],
+                [t.modelSize, modelSize?.n_params != null ? `${formatParams(modelSize.n_params)} ${t.params}` : '—'],
+                [t.estTime, budgetH ? formatShortDuration(budgetH * 3600) : tuned?.estimate.train_seconds ? formatShortDuration(tuned.estimate.train_seconds) : '—'],
+              ]}
+            />
+            {starting && (
+              <div className="stack" style={{ gap: 4 }} data-testid="measuring">
+                <ProgressBar fraction={probe.data?.fraction || 0} />
+                <div className="row small muted">
+                  <span>{t.measuring}</span>
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      setStarting(false);
+                      stopProbe();
+                    }}
+                  >
+                    {t.cancelProbe}
+                  </button>
+                </div>
+              </div>
+            )}
+            {!starting && (probeStatus === 'failed' || probeStatus === 'lost') && (
+              <div className="alert err">
+                {t.probeFailed}: {bt(probe.data?.error || probe.data?.message)}
+              </div>
+            )}
+            {tuneError && <div className="alert err">{bt(tuneError)}</div>}
             {shards.length === 0 && <div className="small faint">{t.needShards}</div>}
             <button type="button" className="btn primary block" disabled={!canStart} onClick={submit} data-testid="start-run">
-              {start.isPending ? t.starting : t.start}
+              {start.isPending || starting ? t.starting : t.start}
             </button>
             {start.error && <div className="alert err">{bt(errText(start.error))}</div>}
-            <div className="small faint">
-              {t.modelRoot}: <span className="mono">{options.model_root}</span>
-            </div>
           </div>
         </Panel>
       </div>

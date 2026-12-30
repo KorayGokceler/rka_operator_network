@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useState, type ReactNode } from 'react';
 import { bt, useT } from '../../i18n';
 import {
@@ -38,6 +39,7 @@ function Tile(props: { label: string; value: ReactNode; sub?: ReactNode; testId?
 }
 
 function EvalTable({ ev }: { ev: EvalResult }) {
+  const names = useT().dataset.splits;
   const t = useT().training;
   const splits = Object.entries(ev.splits ?? {});
   if (!splits.length) return <div className="small faint">{bt(ev.error) ?? t.evalRunning}</div>;
@@ -63,7 +65,7 @@ function EvalTable({ ev }: { ev: EvalResult }) {
           {splits.map(([name, s]) => (
             <tr key={name}>
               <td>
-                <b>{name}</b>
+                <b>{names[name] ?? name}</b>
                 {s.n_items != null && <span className="faint small"> ({s.n_items})</span>}
               </td>
               <td className="mono">{formatNum(s.rms_db, 3)}</td>
@@ -94,7 +96,7 @@ function EvalTable({ ev }: { ev: EvalResult }) {
             <tbody>
               {splits.map(([name, s]) => (
                 <tr key={name}>
-                  <td>{name}</td>
+                  <td>{names[name] ?? name}</td>
                   {freqKeys.map((f) => (
                     <td key={f} className="mono">
                       {formatPercent(s.coef_rel_l2_per_frequency?.[f])}
@@ -118,6 +120,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
   const active = isActive(run.status);
   const metrics = useRunMetrics(run.id, active);
   const rc = useRunConfig(run.id);
+  const [details, setDetails] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const log = useRunLog(run.id, active, showLog);
   const stop = useStopRun();
@@ -178,6 +181,11 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
                 </button>
               </>
             )}
+            {r.in_model_list && r.best && (
+              <Link className="btn sm primary" to="/tasarim">
+                {t.useModel}
+              </Link>
+            )}
             {rc.data?.config && (
               <button type="button" className="btn sm" onClick={() => props.onCopy(r.id)}>
                 {t.copy}
@@ -216,21 +224,15 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
             <Tile label={t.eta} value={active ? formatShortDuration(r.eta_s) : '—'} sub={`${t.elapsed}: ${formatShortDuration(r.elapsed_s)}`} />
             <Tile label={t.lastTrain} value={formatNum(r.last_train_loss)} sub={`${t.lastVal}: ${formatNum(r.last_val_loss)}`} />
             <Tile
-              label={`${t.best} (${r.best?.monitor ?? r.monitor})`}
-              value={
-                r.best
-                  ? r.best.monitor.includes('coef_rel')
-                    ? formatPercent(r.best.score)
-                    : formatNum(r.best.score)
-                  : '—'
-              }
+              label={r.best?.monitor.includes('coef_rel') ? t.valCurrent : t.best}
+              value={r.best ? (r.best.monitor.includes('coef_rel') ? formatPercent(r.best.score) : formatNum(r.best.score)) : '—'}
               sub={r.best?.step != null ? `${t.step} ${formatInt(r.best.step)}` : undefined}
             />
             <Tile
               label={t.testCurrent}
               testId="tile-test-current"
               value={testCur != null ? formatPercent(testCur) : '—'}
-              sub={r.eval?.splits?.test?.rms_db != null ? `σ RMS ${formatNum(r.eval.splits.test.rms_db, 3)} dB` : undefined}
+              sub={r.eval?.splits?.test?.rms_db != null ? `${t.rcsError} ${formatNum(r.eval.splits.test.rms_db, 3)} dB` : undefined}
             />
           </div>
         </div>
@@ -253,6 +255,11 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
         <Panel title={t.eval}>{r.eval ? <EvalTable ev={r.eval} /> : <Loading text={t.evalRunning} />}</Panel>
       )}
 
+      <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start' }} aria-expanded={details} onClick={() => setDetails((v) => !v)} data-testid="run-details">
+        {details ? '▾' : '▸'} {t.details}
+      </button>
+      {details && (
+        <>
       {rc.data?.autotune && (rc.data.autotune.reasons || rc.data.autotune.values) && (
         <Panel title={t.autotuneRec}>
           <table className="table tr-table-compact">
@@ -318,6 +325,8 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
           <div className="small faint mono" style={{ overflowWrap: 'anywhere' }}>{r.path}/train.log</div>
         )}
       </Panel>
+        </>
+      )}
     </div>
   );
 }

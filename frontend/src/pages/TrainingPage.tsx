@@ -27,7 +27,6 @@ function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () =
         <div className="small faint tr-ellipsis">
           {formatInt(r.step)}
           {r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''} {t.stepUnit}
-          {r.preset ? ` · ${r.preset}${r.variant ? `/${r.variant}` : ''}` : ''}
           {isActive(r.status) && r.eta_s != null ? ` · ${formatShortDuration(r.eta_s)}` : ''}
           {r.source === 'external' ? ` · ${t.external}` : ''}
         </div>
@@ -86,11 +85,6 @@ export default function TrainingPage() {
             {list.map((r) => (
               <RunItem key={r.id} r={r} on={tab === 'runs' && r.id === runId} onClick={() => go({ run: r.id })} />
             ))}
-            {runs.data && (
-              <div className="small faint tr-ellipsis" style={{ marginTop: 10 }} title={runs.data.model_root}>
-                {t.modelRoot}: {runs.data.model_root}
-              </div>
-            )}
           </Section>
           <Section id="usage" title={t.server}>
             <SystemUsagePanel />

@@ -101,7 +101,7 @@ def list_designs(request: Request, file: str = Query(...)) -> dict[str, Any]:
             with ds.Shards([p]) as sh:
                 rows = sh.describe()
         except OSError as exc:
-            raise HTTPException(422, f"Shard okunamadı ({p.name}): {exc}") from exc
+            raise HTTPException(422, f"Veri seti okunamadı ({p.name}): {exc}") from exc
     idx = ds.imported_index(st.store)
     rows = [dict(r) for r in rows]
     for r in rows:
@@ -134,5 +134,5 @@ async def import_designs(body: ImportRequest, request: Request) -> dict[str, Any
     except ds.SurrogateUnavailable as exc:
         raise HTTPException(422, str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(422, f"Shard okunamadı ({p.name}): {exc}") from exc
+        raise HTTPException(422, f"Veri seti okunamadı ({p.name}): {exc}") from exc
     return {"jobs": jobs}

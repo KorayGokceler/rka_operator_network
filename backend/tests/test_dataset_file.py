@@ -5,7 +5,7 @@ import pytest
 
 pytest.importorskip("torch")
 
-from app.catalog import _describe_file  # noqa: E402
+from backend.app.catalog import _describe_file  # noqa: E402
 from rka_py.datagen.dataset import build_dataset  # noqa: E402
 from rka_surrogate.data import RcsDataset  # noqa: E402
 

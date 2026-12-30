@@ -32,7 +32,6 @@ export function HardwareSummary({ hw }: { hw: Hardware }) {
     t.hwDisk,
     <span key="disk" title={hw.cache_dir}>
       {formatBytes(hw.cache_free_bytes)} {t.hwFree}
-      {hw.colab && <span className="faint"> · Colab</span>}
     </span>,
   ]);
   return <KV items={items} />;

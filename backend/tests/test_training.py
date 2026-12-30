@@ -364,7 +364,7 @@ def test_resumed_run_hides_the_previous_error(tmp_path):
     import os
     from types import SimpleNamespace
 
-    from app.training import TrainingManager
+    from backend.app.training import TrainingManager
     run = tmp_path / "run"
     run.mkdir()
     (run / "ui_job.json").write_text(json.dumps({"pid": os.getpid(), "created": 0}))
@@ -378,3 +378,22 @@ def test_resumed_run_hides_the_previous_error(tmp_path):
     m._alive = lambda run, job: False                         # a dead worker: the last error is shown
     (run / "status.json").write_text(json.dumps({"status": "failed"}))
     assert m.status_of(run)["error"] == "SIGTERMException: "
+
+
+def test_recommended_preset_fits_the_data_set_and_keeps_what_the_user_typed():
+    gpu = {"gpus": [{"memory_total_bytes": 48 * 2 ** 30}]}
+    base = tcfg.preset_config("onerilen", "gpu")
+    assert tcfg.flatten(base).get("model.arch", "rcs") == "rcs"          # our own architecture
+    small, _, _ = tcfg.fit_to_data(base, base, {"n_rwg_max": 66_000, "splits": {"train": 100}}, gpu)
+    big, vals, why = tcfg.fit_to_data(base, base, {"n_rwg_max": 1_067_000, "splits": {"train": 192, "val": 32}}, gpu)
+    assert small["data"]["token_budget"] == 8192 and small["data"]["val_fraction"] == 0.1
+    assert big["data"]["token_budget"] == 65536 and big["data"]["batch_size"] == 1 and big["data"]["val_fraction"] == 0
+    assert set(vals) == set(why) and tcfg.validate(big)[1] == []
+    typed = tcfg.preset_config("onerilen", "gpu")
+    typed["data"]["token_budget"] = 4000
+    kept, _, _ = tcfg.fit_to_data(typed, base, {"n_rwg_max": 1_067_000, "splits": {}}, gpu)
+    assert kept["data"]["token_budget"] == 4000
+
+
+def test_only_general_presets_are_offered():
+    assert [p["id"] for p in tcfg.presets() if not p["hidden"]] == ["onerilen", "hizli"]

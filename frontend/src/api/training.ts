@@ -82,6 +82,8 @@ export interface PresetInfo {
   label: string;
   description: string;
   variants: string[];
+  /** belongs to an earlier study: valid for its runs, not offered for new ones */
+  hidden?: boolean;
 }
 
 export interface TrainingFile {

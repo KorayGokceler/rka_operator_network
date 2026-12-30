@@ -66,7 +66,7 @@ def _resolve_shards(request: Request, items: list[str]) -> list[str]:
             under = [f["path"] for f in cat.files if ds.inside(Path(f["path"]), [p])]
             under = under or sorted(glob.glob(str(p / "*.h5")))
             if not under:
-                raise HTTPException(422, f"Klasörde shard dosyası yok: {it}")
+                raise HTTPException(422, f"Klasörde veri seti dosyası yok: {it}")
             out += [u for u in under if u not in out]
         elif p.is_file():
             rp = str(p.resolve())
@@ -75,7 +75,7 @@ def _resolve_shards(request: Request, items: list[str]) -> list[str]:
         else:
             raise HTTPException(404, f"Dosya bulunamadı: {it}")
     if not out:
-        raise HTTPException(422, "En az bir shard dosyası seçin.")
+        raise HTTPException(422, "En az bir veri seti seçin.")
     return out
 
 
@@ -147,11 +147,10 @@ def options(request: Request) -> dict[str, Any]:
                       "n_current_excitations": facts["n_current_excitations"],
                       "on_drive": at.is_slow_fs(Path(f["path"]))})
     warnings = []
-    if hw["colab"] and not hw["gpus"]:
-        warnings.append("Colab çalışma zamanında GPU yok: Çalışma zamanı → Çalışma zamanı türünü değiştir → GPU "
-                        "(L4 / A100 / T4) seçip hücreyi yeniden çalıştırın. CPU ile yalnızca 'Hızlı' ön ayarı anlamlıdır.")
+    if not hw["gpus"]:
+        warnings.append("Bu bilgisayarda kullanılabilir bir GPU yok. Eğitim CPU ile yürür ve çok daha uzun sürer.")
     if not st.model_dirs:
-        warnings.append(f"RKA_MODEL_DIRS tanımlı değil: eğitimler {m.root} altına yazılır ve model listesinde görünmez.")
+        warnings.append(f"Model klasörü tanımlı değil: eğitimler {m.root} altına yazılır ve model listesinde görünmez.")
     return {"presets": tcfg.presets(), "config_files": tcfg.config_files(), "hardware": hw, "files": files,
             "dataset_roots": [str(r) for r in st.dataset_dirs], "model_root": str(m.root),
             "model_root_listed": bool(st.model_dirs), "max_active": m.max_active, "warnings": warnings,
@@ -208,6 +207,11 @@ class AutotuneRequest(BaseModel):
     probe_id: Optional[str] = None  # re-tune (e.g. a new time budget) with the result of an earlier probe
 
 
+def _with_fit(tuned: dict[str, Any], fitted: dict[str, Any], reasons: dict[str, str]) -> dict[str, Any]:
+    """Add the values fitted to the data set; a value set by the hardware tuning wins."""
+    return {**tuned, "values": {**fitted, **tuned["values"]}, "reasons": {**reasons, **tuned["reasons"]}}
+
+
 @router.post("/autotune")
 async def autotune(body: AutotuneRequest, request: Request) -> dict[str, Any]:
     st = get_state(request).settings
@@ -217,14 +221,17 @@ async def autotune(body: AutotuneRequest, request: Request) -> dict[str, Any]:
     cfg, _, facts, plan = await asyncio.to_thread(_prepare, request, body.preset, body.variant, dev, shards,
                                                   body.config, body.held_out_freqs)
     budget_s = (at.round_budget_hours(body.time_budget_h) or 0) * 3600 or None
+    fitted, reasons = {}, {}
+    if body.preset == "onerilen":
+        cfg, fitted, reasons = tcfg.fit_to_data(cfg, tcfg.preset_config(body.preset, dev, body.variant), facts, hw)
     size = await asyncio.to_thread(tcfg.model_size, tcfg.resolve_model(cfg["model"]))
     if not body.probe:
         earlier = probes(request).get(body.probe_id) if body.probe_id else None
         result = earlier["result"] if earlier and earlier["status"] == "done" else None
         if result and result.get("device") != dev:
             result = None
-        return {"status": "done", "tuned": at.tune(tcfg.flatten(cfg), hw, facts, dev, st, budget_s, result, size["n_params"]),
-                "staging": plan}
+        tuned = at.tune(tcfg.flatten(cfg), hw, facts, dev, st, budget_s, result, size["n_params"])
+        return {"status": "done", "tuned": _with_fit(tuned, fitted, reasons), "staging": plan}
     m = manager(request)
     if m.active_ui_runs():
         raise HTTPException(409, "Bir eğitim çalışırken donanım denemesi yapılamaz (ölçüm yanlış olur).")
@@ -236,7 +243,7 @@ async def autotune(body: AutotuneRequest, request: Request) -> dict[str, Any]:
         pid_ = probes(request).start({"config": probe_cfg, "device": dev, "threads": thr, "max_designs": 4,
                                       "time_budget_s": budget_s, "preset": body.preset, "variant": body.variant,
                                       "cfg_flat": tcfg.flatten(cfg), "hardware": hw, "dataset": facts,
-                                      "n_params": size["n_params"]})
+                                      "fitted": fitted, "fit_reasons": reasons, "n_params": size["n_params"]})
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"status": "running", "probe_id": pid_, "staging": plan}
@@ -251,9 +258,10 @@ def autotune_status(probe_id: str, request: Request) -> dict[str, Any]:
     if r["status"] == "done":
         from ..storage import read_json
         req = read_json(pm.root / probe_id / "request.json") or {}
-        r["tuned"] = at.tune(req.get("cfg_flat") or {}, req.get("hardware") or _hardware(request), req.get("dataset") or {},
-                             req.get("device") or "cpu", get_state(request).settings, req.get("time_budget_s"),
-                             r["result"], req.get("n_params"))
+        tuned = at.tune(req.get("cfg_flat") or {}, req.get("hardware") or _hardware(request), req.get("dataset") or {},
+                        req.get("device") or "cpu", get_state(request).settings, req.get("time_budget_s"),
+                        r["result"], req.get("n_params"))
+        r["tuned"] = _with_fit(tuned, req.get("fitted") or {}, req.get("fit_reasons") or {})
     return r
 
 

@@ -155,7 +155,7 @@ FALLBACK_HELP = {
     "seed": "rastgelelik tohumu (ağırlık başlatma, örnekleme)",
     "data.batch_size": "adım başına (tasarım, frekans) öğesi sayısı", "data.label_seed": "kısmi etiket seçiminin tohumu",
     "data.train_splits": "eğitimde kullanılan bölümler", "data.val_splits": "doğrulama bölümleri",
-    "data.val_fraction": "doğrulamaya ayrılan eğitim tasarımı oranı (shard'larda val yoksa)",
+    "data.val_fraction": "doğrulamaya ayrılan eğitim tasarımı oranı (veri setinde doğrulama bölümü yoksa)",
     "data.prepare_workers": "öznitelik hazırlığında paralel süreç sayısı (boş = çekirdek − 1; 0 = sıralı)",
     "data.test_splits": "test bölümleri (yalnız son değerlendirme)",
     "model.dim": "gövde genişliği (token gömme boyutu)", "model.n_heads": "dikkat başı sayısı (dim'i tam bölmeli)",
@@ -352,35 +352,61 @@ def iha_sweep() -> Optional[dict[str, Any]]:
 
 
 def presets() -> list[dict[str, Any]]:
-    out = [
-        {"id": "hizli", "label": "Hızlı (demo)", "variants": [],
-         "description": "Küçük model, birkaç dakika: eğrilerin nasıl aktığını göstermek için."},
-        {"id": "standart", "label": "Standart (akım odaklı)", "variants": [],
-         "description": "Anchor omurga, loss.coef 3, öğe başına 8 katsayılı uyarım, EMA 0.999, en iyi kayıt val/coef_rel ile; "
-                        "T 2048 (CPU) / 4096 (GPU)."},
-        {"id": "uzun", "label": "Uzun", "variants": [],
-         "description": "Standart ayarlar, daha uzun eğitim; T 2048 (CPU) / 8192 (GPU)."},
+    """Presets of the interface. ``hidden`` ones belong to earlier studies: they stay valid so that their runs can be
+    resumed and copied, but the new-run form does not offer them."""
+    out: list[dict[str, Any]] = [
+        {"id": "onerilen", "label": "Önerilen", "variants": [], "hidden": False,
+         "description": "Model boyutu ve örnekleme, seçtiğiniz veri setine ve bu bilgisayarın donanımına göre ayarlanır."},
+        {"id": "hizli", "label": "Hızlı deneme", "variants": [], "hidden": False,
+         "description": "Küçük model, birkaç dakika. Veri setinin sorunsuz okunduğunu ve eğitimin yürüdüğünü görmek için."},
+        {"id": "standart", "label": "Standart", "variants": [], "hidden": True, "description": ""},
+        {"id": "uzun", "label": "Uzun", "variants": [], "hidden": True, "description": ""},
     ]
-    sw = sunum_sweep()
-    if sw is not None:
-        out.insert(0, {"id": "sunum", "label": "Sunum (PRIME, akım odaklı)", "variants": list(sw["variants"]),
-                       "description": "surrogate/configs/sweeps/prime_akim.yaml: gpu24.yaml + akım odaklı ayarlar "
-                                      "(loss.coef 3, 8 katsayılı uyarım, freq_terms 3, EMA 0.999, val/coef_rel); "
-                                      "akim_query: AB-UPT sorgu çözücüsü (rastgele RWG'lerde noktasal akım kaybı); "
-                                      "akim_abupt / akim_abupt_q: makaledeki AB-UPT mimarisi (16k rastgele çapa RWG, "
-                                      "ViT-tiny, Lion, batch 1; _q: ayrıca 16k sorgu RWG'sinde kayıp)."})
-    iha = iha_sweep()
-    if iha is not None:
-        out.insert(1 if sw is not None else 0, {
-            "id": "iha_1m", "label": "İHA (1 milyon bilinmeyen)", "variants": list(iha["variants"]),
-            "description": "Her tasarımın kendi ağı olan İHA seti için. iha_8m: 8,1 milyon parametre, 32 bin çapa; "
-                           "iha_3m: 2,6 milyon parametre; iha_8m_16k: 16 bin çapa, daha hızlı adım. A100 önerilir."})
+    for pid, label, sw in (("sunum", "PRIME", sunum_sweep()), ("iha_1m", "İHA", iha_sweep())):
+        if sw is not None:
+            out.append({"id": pid, "label": label, "variants": list(sw["variants"]), "hidden": True, "description": ""})
     return out
+
+
+def fit_to_data(cfg: dict[str, Any], baseline: dict[str, Any], facts: dict[str, Any],
+                hw: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Fit the "onerilen" preset to a data set and a GPU: (config, values, reasons).
+
+    Only keys that still have their preset value are touched, so what the user typed stays. The tokens per square
+    wavelength decide how well the current is resolved, so the token count follows the number of unknowns N
+    (configs/gpu24_1m.yaml: 65,536 tokens at N = 1M, as dense as 4,096 at 66k)."""
+    flat, base = flatten(cfg), flatten(baseline)
+    vals: dict[str, Any] = {}
+    why: dict[str, str] = {}
+
+    def put(key: str, value: Any, reason: str) -> None:
+        if key in base and _canon(flat.get(key)) == _canon(base.get(key)):
+            vals[key], why[key] = value, reason
+
+    if (facts.get("splits") or {}).get("val"):
+        put("data.val_fraction", 0.0, "veri setinin kendi doğrulama tasarımları var")
+    gpus = hw.get("gpus") or []
+    N = int(facts.get("n_rwg_max") or 0)
+    if N and gpus and flat.get("train.accelerator") == "gpu":
+        gib = float(gpus[0].get("memory_total_bytes") or 0) / 2 ** 30
+        cap = 65536 if gib >= 20 else 32768 if gib >= 11 else 8192
+        tokens = min(cap, max(8192, 1024 * round(0.0655 * N / 1024)))
+        reason = f"{N} bilinmeyen, {gib:.0f} GiB GPU belleği"
+        put("data.token_budget", tokens, reason)
+        put("model.n_anchors", 2048 if tokens > 16384 else 1024, reason)
+        if N > 500_000:
+            put("data.n_exc_per_item", 16, reason)
+            put("data.batch_size", 1, reason)
+    out = copy.deepcopy(cfg)
+    for k, v in vals.items():
+        set_dotted(out, k, v)
+    return out, vals, why
 
 
 def preset_overrides(preset: str, device: str, variant: Optional[str] = None) -> tuple[str, dict[str, Any]]:
     """(base yaml file name, dotted overrides) of a preset on "cpu" or "gpu".
 
+    onerilen : the standart settings; on a GPU tokens and anchors are then fitted to the data (fit_to_data)
     sunum    : prime_akim.yaml (common + variant: T4096 / T8192) on gpu24.yaml
     iha_1m   : uav_1m.yaml (common + variant) on gpu24.yaml
     hizli    : small model, a few minutes (demo): T 256 (CPU) / 1024 (GPU)
@@ -395,7 +421,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
         "train.val_coef": True, "train.monitor": "val/coef_rel", "train.progress_bar": False, "train.max_epochs": 100000,
         "train.accelerator": "gpu" if gpu else "cpu", "train.precision": "auto" if gpu else "32-true",
         "data.num_workers": 2 if gpu else 0, "data.pin_memory": gpu,
-        "data.val_fraction": 0.1,     # TRUBA shards have no val split: hold out ~10 % of the train designs
+        "data.val_fraction": 0.1,     # hold out ~10 % of the train designs (fit_to_data: 0 if the data has a val split)
     }
     if gpu:
         common.update({"data.prefetch_factor": 4, "data.anchors": "auto", "train.matmul_precision": "high"})
@@ -430,7 +456,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
              "train.log_every_n_steps": 10 if gpu else 5,
              "train.trainer_kwargs": {"val_check_interval": 250 if gpu else 100, "check_val_every_n_epoch": None,
                                       "limit_val_batches": 60 if gpu else 12}}
-    elif preset == "standart":
+    elif preset in ("standart", "onerilen"):
         p = {"data.token_budget": 4096 if gpu else 2048, "data.n_exc_per_item": 32, "data.batch_size": 2,
              "data.max_coef_exc": 8, "model.n_anchors": 1024 if gpu else 256, "model.grad_checkpoint": gpu,
              "train.max_steps": 20000 if gpu else 3000, "train.warmup_steps": 500 if gpu else 200, "train.lr": 1e-3,
