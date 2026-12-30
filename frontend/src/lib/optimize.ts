@@ -27,6 +27,8 @@ export interface OptimizeForm {
   trusted: boolean;
   population: number;
   generations: number;
+  /** accepted model − solver difference (dB); null: from the model card */
+  limitDb: number | null;
 }
 
 export const TRUST_LIMIT = 1.25;
@@ -52,6 +54,7 @@ export function initialForm(fam: DemoFamily, base?: Record<string, number>): Opt
     trusted: true,
     population: 16,
     generations: 25,
+    limitDb: null,
   };
 }
 
@@ -95,6 +98,7 @@ export function toRequest(f: OptimizeForm, fam: DemoFamily, model: string): Opti
     generations: f.generations,
     patience: 8,
     seed: 0,
+    limit_db: f.limitDb !== null && f.limitDb > 0 ? f.limitDb : null,
   };
 }
 

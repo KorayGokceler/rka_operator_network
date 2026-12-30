@@ -29,6 +29,8 @@ export interface OptimizeRequest {
   generations: number;
   patience: number;
   seed: number;
+  /** accepted |model − solver| in dB; null: the test error of the model card, else no verdict */
+  limit_db: number | null;
 }
 
 export interface FoundDesign {
@@ -54,6 +56,15 @@ export interface Verification {
   error: string | null;
   solver_dbsm?: number;
   curves?: number[][][];
+  /** verdict, once solved: model − solver, the limit held against it (null: none) and whether it holds */
+  difference_db?: number | null;
+  limit_db?: number | null;
+  limit_source?: 'request' | 'model_card' | null;
+  agrees?: boolean | null;
+  /** excitations of the check that did not converge */
+  not_converged?: number;
+  /** the same design on a mesh with half the edge length */
+  refined?: { jobs: string[]; state?: Verification['state']; solver_dbsm?: number; change_db?: number };
 }
 
 export interface OptimizeRunInfo {
@@ -91,7 +102,8 @@ const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Cont
 export const startOptimization = (body: OptimizeRequest) => requestJson<OptimizeRunInfo>('/optimize/runs', json(body));
 export const stopOptimization = (id: string) => requestJson<OptimizeRunInfo>(`${path(id)}/stop`, { method: 'POST' });
 export const deleteOptimization = (id: string) => requestJson<{ deleted: boolean }>(path(id), { method: 'DELETE' });
-export const verifyDesigns = (id: string, designs: number[]) => requestJson<OptimizeRun>(`${path(id)}/verify`, json({ designs }));
+export const verifyDesigns = (id: string, designs: number[], refine = false) =>
+  requestJson<OptimizeRun>(`${path(id)}/verify`, json(refine ? { designs, refine } : { designs }));
 
 export const useOptimizations = () =>
   useQuery({
