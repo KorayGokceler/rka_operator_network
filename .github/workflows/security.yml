@@ -1,0 +1,87 @@
+# Secret scan, known vulnerabilities of the locked dependencies, and software bills of materials (CycloneDX).
+# Report only for now: a finding marks its step but does not fail the run. Publishes nothing and needs no secrets.
+name: security
+
+on:
+  push:
+    branches: [main, "std/**"]
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"          # advisories appear without a change of ours
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: secret scan (whole history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # only the number of findings in the public log; run the same command with -v locally to see them
+      - name: gitleaks
+        continue-on-error: true
+        run: >
+          docker run --rm --network none -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --no-banner
+
+  dependencies:
+    name: dependency audit and SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: pip-audit
+        run: python -m pip install --require-hashes --no-deps -r tools/security/audit.lock
+      - name: Python packages
+        continue-on-error: true
+        run: |
+          status=0
+          for f in backend/requirements.lock backend/requirements-train.lock desktop/packaging/windows.lock \
+                   desktop/crest_desktop/gmsh.lock tools/security/audit.lock; do
+            echo "== $f"; pip-audit -r "$f" --require-hashes --disable-pip || status=1
+          done
+          # PyTorch is installed by version from its own index, so it is not in a lock
+          sed -n 's/^ARG TORCH_VERSION=/torch==/p' Dockerfile > torch.txt
+          echo "== PyTorch"; pip-audit -r torch.txt --no-deps --disable-pip || status=1
+          exit $status
+      - name: Frontend packages (shipped, then development tools)
+        continue-on-error: true
+        run: |
+          status=0
+          npm audit --prefix frontend --package-lock-only --omit=dev || status=1
+          npm audit --prefix frontend --package-lock-only || status=1
+          exit $status
+      - name: SBOM
+        run: |
+          mkdir sbom
+          for f in backend/requirements-train.lock desktop/packaging/windows.lock desktop/crest_desktop/gmsh.lock; do
+            out=sbom/$(basename "$(dirname "$f")")-$(basename "$f" .lock).cdx.json
+            pip-audit -r "$f" --require-hashes --disable-pip -f cyclonedx-json -o "$out" || test -s "$out"
+          done
+          sed -n 's/^ARG TORCH_VERSION=/torch==/p' Dockerfile > torch.txt
+          pip-audit -r torch.txt --no-deps --disable-pip -f cyclonedx-json -o sbom/pytorch.cdx.json || test -s sbom/pytorch.cdx.json
+          (cd frontend && npm sbom --package-lock-only --omit=dev --sbom-format cyclonedx) > sbom/frontend.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom
+          path: sbom

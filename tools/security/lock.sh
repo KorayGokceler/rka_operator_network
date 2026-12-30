@@ -18,6 +18,7 @@ train = app + project("surrogate")
 window = [r for r in train if not r.startswith("gmsh")] + lines("desktop/packaging/components.txt")
 for name, reqs in (("app", app), ("train", train), ("window", window), ("gmsh", [r for r in app if r.startswith("gmsh")])):
     open(f"{out}/{name}.in", "w").write("\n".join(reqs) + "\n")
+open(f"{out}/audit.in", "w").write("pip-audit>=2.9,<3\n")      # .github/workflows/security.yml
 # an impossible marker takes a package, and what only it needs, out of the resolution
 open(f"{out}/no-torch.txt", "w").write("torch ; sys_platform == 'never'\n")
 open(f"{out}/no-torch-gmsh.txt", "w").write("torch ; sys_platform == 'never'\ngmsh ; sys_platform == 'never'\n")
@@ -38,6 +39,7 @@ PY
   echo "$file"
 }
 UPGRADE=${1:-}
+lock audit tools/security/audit.lock "pip-audit of the security workflow." --universal --python-version 3.12
 lock app backend/requirements.lock "Backend without the training tab (container built without PyTorch)." \
   --universal --python-version 3.12
 lock train backend/requirements-train.lock "Backend and surrogate; PyTorch and what only it needs are installed before." \
