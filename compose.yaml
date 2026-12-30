@@ -1,0 +1,30 @@
+# The product without the `rka` command:   docker compose up -d --build     (address and key: docker compose logs rka)
+# With an NVIDIA card:   docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+#
+# Optional variables (shell or a .env file next to this one):
+#   RKA_DATA             folder of the results, models and the access key (default ~/rka-data; create it yourself first)
+#   RKA_PORT             port on this computer (8000); only this computer can reach it
+#   RKA_UID / RKA_GID    owner of that folder on Linux: `id -u`, `id -g` (1000)
+#   RKA_TUNNEL_TOKEN     an access key of your own (default: made at the first start)
+name: rka
+services:
+  rka:
+    image: rka:cpu
+    build:
+      context: .
+      args:
+        TORCH_VARIANT: cpu
+    init: true
+    user: "${RKA_UID:-1000}:${RKA_GID:-1000}"
+    ports:
+      - "127.0.0.1:${RKA_PORT:-8000}:8000"
+    environment:
+      RKA_PUBLIC_PORT: "${RKA_PORT:-8000}"
+      RKA_TUNNEL_TOKEN: "${RKA_TUNNEL_TOKEN:-}"
+    volumes:
+      - "${RKA_DATA:-~/rka-data}:/data"
+      - work:/work
+    shm_size: 4gb
+    stop_grace_period: 30s
+volumes:
+  work:

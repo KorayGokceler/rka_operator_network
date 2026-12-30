@@ -1,6 +1,6 @@
 """FastAPI application factory.
 
-    uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+    python -m backend            # or: uvicorn backend.app.main:app --port 8000
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from .sysmon import get_monitor
 from .routers import demo as demo_router
 from .routers import demo_uav as demo_uav_router
 from .routers import exports as exports_router
+from .routers import targets as targets_router
 from .settings import Settings
 from .state import AppState
 from .storage import Store
@@ -66,7 +67,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         get_monitor().start()                    # CPU / GPU usage history of the training page
         if settings.dataset_dirs or settings.model_dirs:
             get_catalog(settings).ensure()       # scan the (Drive) dataset folders in the background right away
-        log.info("Crest Studio backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "mock")
+        if settings.solver_kind == "none":
+            log.warning("çözücü bulunamadı: arayüz açılır, çözüm işleri başlatılamaz (RKA_SOLVER_PATH / RKA_MOCK_SOLVER)")
+        log.info("Crest Studio backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "-")
         try:
             yield
         finally:
@@ -83,8 +86,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # JSON (meshes, currents, RCS sweeps) compresses 3-5x; it matters behind the Colab / tunnel proxies.
     # Responses that already carry Content-Encoding (the pre-compressed SPA assets below) pass through untouched.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
-    if settings.tunnel_token:                    # outermost: checked before anything else runs
-        app.add_middleware(TunnelAuthMiddleware, token=settings.tunnel_token)
+    if settings.require_token and not settings.tunnel_token:
+        raise RuntimeError("RKA_REQUIRE_TOKEN=1 için RKA_TUNNEL_TOKEN ile bir erişim anahtarı verin.")
+    # outermost: checked before anything else runs (static files and WebSockets included)
+    app.add_middleware(TunnelAuthMiddleware, token=settings.tunnel_token, require_always=settings.require_token,
+                       trust_local_proxy=settings.trust_local_proxy, allow_no_token=settings.allow_no_token)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -100,6 +106,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(demo_router.router)
     app.include_router(demo_uav_router.router)
     app.include_router(exports_router.router)
+    app.include_router(targets_router.router)
 
     _mount_frontend(app, settings.frontend_dist)
     return app

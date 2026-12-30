@@ -1,7 +1,7 @@
 # RKA backend (FastAPI)
 
 REST + WebSocket API (`docs/contracts/rest_api.md`) in front of the `rka_solve` CLI
-(`docs/contracts/solver_cli.md`). Until the real C++ solver exists, `backend/mock_solver.py`
+(`docs/contracts/solver_cli.md`). For interface work without the C++ solver (`RKA_MOCK_SOLVER=1`), `backend/mock_solver.py`
 implements the same contract (Mie series for spheres, physical-optics-like data otherwise).
 
 ## Run
@@ -10,9 +10,9 @@ From the repository root (Python 3.10+; `pip install -r backend/requirements.txt
 `pip install -e python`, or the code falls back to `PYTHONPATH=python`):
 
 ```bash
-backend/run.sh                     # uvicorn backend.app.main:app on 0.0.0.0:8000
+backend/run.sh                     # uvicorn backend.app.main:app on 127.0.0.1:8000
 python -m backend                  # same (RKA_HOST / RKA_PORT / RKA_RELOAD=1)
-uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8000     # from the repo root
 ```
 
 * **Dev**: run the backend on :8000 and `npm run dev` in `frontend/` (Vite on :5173 proxies `/api`,
@@ -26,7 +26,7 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
 | Variable | Default | Meaning |
 |---|---|---|
 | `RKA_DATA_DIR` | `backend/data` | storage root (geometries, jobs) |
-| `RKA_SOLVER_PATH` | auto | real `rka_solve` binary; else `build/*/apps/rka_solve/rka_solve`, `build/apps/rka_solve/rka_solve`, else the mock. `/api/health` reports `solver: real|mock` |
+| `RKA_SOLVER_PATH` | auto | real `rka_solve` binary; else `build/*/apps/rka_solve/rka_solve`, `build/apps/rka_solve/rka_solve`; the mock only with `RKA_MOCK_SOLVER=1`. `/api/health` reports `solver: real|mock|none` |
 | `RKA_MAX_JOBS` | `1` | concurrently running jobs |
 | `RKA_THREADS` | cpu_count / max_jobs | `--threads` passed to the solver |
 | `RKA_KILL_TIMEOUT` | `5` | seconds between SIGTERM and SIGKILL on cancellation |
@@ -39,7 +39,13 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000     # from the repo root
 | `RKA_MESH_THREADS` | `RKA_THREADS`, else all usable cores | Gmsh meshing threads of the geometry worker |
 | `RKA_CAD_WORKERS` | min(rungs, cores, memory/1.5 GB) | healing-ladder rungs evaluated concurrently (child processes) |
 | `RKA_CAD_RUNG_TIMEOUT` | `300` | a healing rung running longer is killed and recorded as failed (s) |
-| `RKA_HOST`, `RKA_PORT`, `RKA_RELOAD` | `0.0.0.0`, `8000`, `0` | used by `python -m backend` / `run.sh` |
+| `RKA_HOST`, `RKA_PORT`, `RKA_RELOAD` | `127.0.0.1`, `8000`, `0` | used by `python -m backend` / `run.sh`; another address needs `RKA_TUNNEL_TOKEN` |
+| `RKA_TUNNEL_TOKEN` | – | access key: required on every request except direct ones from this computer |
+| `RKA_REQUIRE_TOKEN` | `0` | `1`: the key also from this computer (shared servers, proxies that add no headers) |
+| `RKA_ALLOW_NO_TOKEN` | `0` | `1`: serve other computers without a key (a closed network of your own) |
+| `RKA_TRUST_LOCAL_PROXY` | `0` | `1`: a proxy on this computer needs no key (Colab's page) |
+| `RKA_TARGETS_FILE` | `<data>/targets.json` | other computers that solve jobs (`docs/HESAP_HEDEFLERI.md`) |
+| `RKA_KEEP_JOBS` | `0` | `1`: local solves go on when the server is shut down |
 | `RKA_MOCK_SPEED` | `1` | mock solver speed factor (`0` = no delays; 1 ≈ 0.004 s per iteration) |
 | `RKA_MOCK_FAIL` | – | `mesh` or `solve`: make the mock solver fail |
 
@@ -101,8 +107,9 @@ closed mesh), writes `job.json`, queues the job. A worker task starts the solver
 `asyncio.create_subprocess_exec`, reads stdout line by line (every event is stored, applied to
 `progress` and broadcast), drains stderr into `solver.log`, and decides the outcome from the exit
 code and `result.h5` (failure messages include the solver's `error` event or the stderr tail).
-Cancellation sends SIGTERM, then SIGKILL after `RKA_KILL_TIMEOUT`. On startup, jobs left `running`
-become `failed` ("sunucu yeniden başlatıldı") and `queued` jobs are re-queued.
+Cancellation sends SIGTERM, then SIGKILL after `RKA_KILL_TIMEOUT`. On startup, a solve that
+is still running (after a crash of the server) is found by pid + start time and followed again, or its finished
+result is taken over; otherwise it becomes `failed`. `queued` jobs are re-queued. Where a job runs: `backend/app/targets`.
 
 `progress.fraction` is the overall fraction: fill 0–0.10, precondition 0.10–0.15, solve 0.15–0.95
 (by completed excitations), farfield 0.95–0.98, write 0.98–1; never decreases; 1.0 when completed.

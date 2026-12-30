@@ -9,11 +9,52 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(RKA_BUILD_TESTS "Build unit tests" ON)
-option(RKA_NATIVE "Compile with -march=native" ON)
+# Instruction set.  The default binary runs on every x86-64 CPU with AVX2 + FMA (x86-64-v3: Intel Haswell 2013 /
+# AMD Zen 2017 and later), so it can be cached, copied to another machine or put in a container image.
+#   -DRKA_NATIVE=ON          only for a binary that stays on the machine it is built on
+#   -DRKA_ARCH=x86-64-v4     AVX-512 machines only: as fast as native there; v3 needs about 1.5x the time for dense MoM
+#                            and 1.07x for MLFMA (Xeon 2.3 GHz, 1 thread).  x86-64-v2: older CPUs; empty: compiler default
+# Other processors (ARM) get no flag.  A -march / -mcpu in CMAKE_CXX_FLAGS wins over all of this.
+option(RKA_NATIVE "Compile for the CPU of this machine (-march=native); the binary may crash elsewhere" OFF)
+set(RKA_ARCH "x86-64-v3" CACHE STRING "x86-64 instruction set level when RKA_NATIVE is OFF (-march value)")
 
-if(RKA_NATIVE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-march=native)
+include(CheckCXXCompilerFlag)
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#if !defined(__x86_64__) && !defined(_M_X64)
+#error not x86-64
+#endif
+int main() { return 0; }" RKA_X86_64)
+set(RKA_ARCH_FLAGS "")
+if(CMAKE_CXX_FLAGS MATCHES "(-march=|-mcpu=|/arch:)")
+  set(RKA_ARCH_NOTE "from CMAKE_CXX_FLAGS")
+elseif(RKA_NATIVE)
+  check_cxx_compiler_flag(-march=native RKA_HAS_MARCH_NATIVE)
+  check_cxx_compiler_flag(-mcpu=native RKA_HAS_MCPU_NATIVE)
+  if(RKA_HAS_MARCH_NATIVE)
+    set(RKA_ARCH_FLAGS -march=native)
+  elseif(RKA_HAS_MCPU_NATIVE)                      # some ARM compilers
+    set(RKA_ARCH_FLAGS -mcpu=native)
+  endif()
+elseif(RKA_X86_64 AND RKA_ARCH)
+  string(MAKE_C_IDENTIFIER "RKA_HAS_MARCH_${RKA_ARCH}" RKA_ARCH_CHECK)
+  check_cxx_compiler_flag(-march=${RKA_ARCH} ${RKA_ARCH_CHECK})
+  if(${RKA_ARCH_CHECK})
+    set(RKA_ARCH_FLAGS -march=${RKA_ARCH})
+  elseif(RKA_ARCH STREQUAL "x86-64-v3" AND MSVC)
+    set(RKA_ARCH_FLAGS /arch:AVX2)
+  elseif(RKA_ARCH STREQUAL "x86-64-v3" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")   # GCC < 11, Clang < 12
+    set(RKA_ARCH_FLAGS -mavx2 -mfma -mbmi -mbmi2 -mf16c -mlzcnt -mmovbe -mpopcnt)
+  else()
+    message(WARNING "the compiler does not know -march=${RKA_ARCH}; building for its default CPU")
+  endif()
 endif()
+if(RKA_ARCH_FLAGS)
+  add_compile_options(${RKA_ARCH_FLAGS})
+elseif(NOT RKA_ARCH_NOTE)
+  set(RKA_ARCH_NOTE "compiler default")
+endif()
+message(STATUS "RKA instruction set: ${RKA_ARCH_FLAGS}${RKA_ARCH_NOTE} (${CMAKE_SYSTEM_PROCESSOR}, ${CMAKE_CXX_COMPILER_ID})")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()

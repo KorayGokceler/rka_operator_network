@@ -86,8 +86,7 @@ if IN_COLAB:
             "cmake g++ libeigen3-dev libhdf5-dev nlohmann-json3-dev libgtest-dev libglu1-mesa "
             "libxcursor1 libxft2 libxinerama1 > /dev/null", quiet=True)
     print(f"apt: {dt:.0f} s")
-    dt = sh(f"pip install -q -e {ROOT}/python fastapi 'uvicorn[standard]' python-multipart gmsh h5py",
-            quiet=True)
+    dt = sh(f"pip install -q -r {ROOT}/backend/requirements.txt -e {ROOT}/python", quiet=True)
     print(f"pip: {dt:.0f} s")
 
 # make rka_py importable in this kernel without a restart
@@ -102,7 +101,8 @@ md("""## 4. C++ çözücüyü derle
 derlenir. 2 vCPU'da ~2–4 dk sürer.""")
 code(r'''
 t0 = time.time()
-sh(f"cmake -S {ROOT} -B {BUILD} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=ON > /dev/null", quiet=True)
+sh(f"cmake -S {ROOT} -B {BUILD} -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=ON -DRKA_NATIVE=ON > /dev/null",
+   quiet=True)                                    # built and used on this machine only, never cached
 sh(f"cmake --build {BUILD} -j{NPROC} --target rka_solve rka_mlfma_bench_scaling 2>&1 | tail -n 3")
 RKA_SOLVE = os.path.join(BUILD, "apps", "rka_solve", "rka_solve")
 RKA_BENCH = os.path.join(BUILD, "core", "mlfma", "rka_mlfma_bench_scaling")
@@ -282,7 +282,8 @@ except Exception:
 
 # backend'i başlat (zaten çalışıyorsa önce durdur)
 DATA_DIR = os.path.join(WORK, "backend_data")
-import urllib.request
+import secrets, urllib.request
+TUNNEL_TOKEN = secrets.token_urlsafe(24)
 
 def start_backend():
     global BACKEND
@@ -292,9 +293,10 @@ def start_backend():
         pass
     env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{SRC}/surrogate", RKA_SOLVER_PATH=RKA_SOLVE,
                RKA_THREADS=str(NPROC), RKA_DATA_DIR=DATA_DIR, RKA_FRONTEND_DIST=os.path.join(FRONT, "dist"),
-               RKA_DATASET_DIRS=DATASET_DIR.strip(), RKA_MODEL_DIRS=MODEL_DIR.strip(), RKA_SURROGATE_DEVICE=SURR_DEVICE)
+               RKA_DATASET_DIRS=DATASET_DIR.strip(), RKA_MODEL_DIRS=MODEL_DIR.strip(), RKA_SURROGATE_DEVICE=SURR_DEVICE,
+               RKA_TUNNEL_TOKEN=TUNNEL_TOKEN, RKA_TRUST_LOCAL_PROXY="1")   # key: only the tunnel (section 9) needs it
     log = open(os.path.join(WORK, "backend.log"), "w")
-    BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0",
+    BACKEND = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app.main:app", "--host", "127.0.0.1",
                                 "--port", "8000"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(60):
         try:
@@ -318,7 +320,7 @@ else:
 md("""## 9. (İsteğe bağlı) Herkese açık tünel — cloudflared
 
 Colab proxy bağlantısı açılmazsa ya da arayüzü başka bir cihazdan/kişiyle açmak isterseniz bunu
-çalıştırın. **Dikkat:** verilen `trycloudflare.com` adresi linke sahip herkes tarafından açılabilir;
+çalıştırın. **Dikkat:** yazılan adres erişim anahtarını (`?token=…`) içerir ve ona sahip herkes arayüzü açabilir;
 işiniz bitince hücreyi durdurun / çalışma zamanını kapatın.""")
 code(r'''
 CF = os.path.join(WORK, "cloudflared")
@@ -331,7 +333,7 @@ import re
 for _ in range(60):
     m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(cf_log).read())
     if m:
-        print("Herkese açık arayüz adresi:", m.group(0)); break
+        print("Herkese açık arayüz adresi:", f"{m.group(0)}/?token={TUNNEL_TOKEN}"); break
     time.sleep(1)
 else:
     print(open(cf_log).read()[-2000:])

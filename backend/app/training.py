@@ -24,10 +24,6 @@ import json
 import logging
 import os
 import re
-import signal
-import socket
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -35,69 +31,15 @@ from typing import Any, Optional, Sequence
 
 from . import REPO_ROOT
 from .storage import read_json, write_json_atomic
+from .targets import Handle, JobSpec, LocalTarget
+from .targets.procs import host_name
 
 log = logging.getLogger("rka.training")
 
-SURROGATE_DIR = REPO_ROOT / "surrogate"
 ACTIVE = ("starting", "staging", "preparing", "training", "evaluating", "stopping")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 SKIP_DIRS = {"cache", "node_modules", "__pycache__", "work", "checkpoints", "lightning_logs", "report", "plots"}
 STALE_S = 600.0                    # an external run whose files did not change for this long is no longer "running"
-
-
-# ================================================================================================ processes
-def _proc_start_time(pid: int) -> Optional[float]:
-    try:
-        import psutil  # type: ignore[import-untyped]
-        p = psutil.Process(pid)
-        if p.status() == psutil.STATUS_ZOMBIE:
-            return None
-        return float(p.create_time())
-    except ImportError:
-        pass
-    except Exception:  # noqa: BLE001 - NoSuchProcess / AccessDenied
-        return None
-    try:
-        with open(f"/proc/{pid}/stat", "r") as fh:
-            parts = fh.read().rsplit(")", 1)[1].split()
-        if parts[0] == "Z":
-            return None
-        return float(parts[19])                      # starttime (clock ticks since boot): only compared for equality
-    except (OSError, IndexError, ValueError):
-        pass
-    try:
-        os.kill(pid, 0)
-        return -1.0                                  # alive, start time unknown
-    except (OSError, ValueError):
-        return None
-
-
-def pid_alive(pid: Optional[int], start: Optional[float]) -> bool:
-    if not pid:
-        return False
-    st = _proc_start_time(int(pid))
-    if st is None:
-        return False
-    if start is None or st == -1.0 or start == -1.0:
-        return True
-    return abs(st - float(start)) < 1.0
-
-
-def _host() -> str:
-    try:
-        return socket.gethostname()
-    except OSError:
-        return ""
-
-
-def _signal(pid: int, sig: int, group: bool = False) -> None:
-    try:
-        if group and hasattr(os, "killpg"):
-            os.killpg(pid, sig)
-        else:
-            os.kill(pid, sig)
-    except (OSError, ProcessLookupError):
-        pass
 
 
 # ================================================================================================ metrics readers
@@ -350,7 +292,7 @@ def _sig(paths: Sequence[Path]) -> tuple:
 class TrainingManager:
     def __init__(self, settings: Any):
         self.settings = settings
-        self._procs: dict[str, subprocess.Popen] = {}
+        self.target = LocalTarget(settings)
         self._lock = threading.Lock()
         self._runs: dict[str, Path] = {}             # id -> run dir (discovery cache)
         self._scan_at = 0.0
@@ -361,7 +303,7 @@ class TrainingManager:
         self.max_active = max(1, int(os.environ.get("RKA_TRAIN_MAX_RUNS", "1")))
         thr = int(os.environ.get("RKA_TRAIN_THREADS", "0"))
         self.threads = thr if thr > 0 else max(1, os.cpu_count() or 1)
-        self.host = _host()
+        self.host = host_name()
 
     # ---------------------------------------------------------------------------------------------- folders
     @property
@@ -491,11 +433,7 @@ class TrainingManager:
     def _alive(self, run: Path, job: dict[str, Any]) -> bool:
         if job.get("host") and job.get("host") != self.host:
             return False
-        proc = self._procs.get(str(run))
-        if proc is not None and proc.poll() is not None:
-            self._procs.pop(str(run), None)          # reaped (no zombie)
-            return False
-        return pid_alive(job.get("pid"), job.get("pid_start"))
+        return self.target.poll(job).running
 
     def _last_change(self, run: Path) -> Optional[float]:
         ts = []
@@ -703,31 +641,16 @@ class TrainingManager:
         if len(active) >= self.max_active:
             raise RuntimeError(f"Zaten çalışan bir eğitim var ({active[0].name}). Önce onu durdurun.")
 
-    def _launch(self, run: Path, job: dict[str, Any], resume: Optional[str] = None) -> subprocess.Popen:
-        env = dict(os.environ)
-        paths = [str(REPO_ROOT), str(SURROGATE_DIR), str(REPO_ROOT / "python")]
-        env["PYTHONPATH"] = os.pathsep.join(paths + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
-        env["PYTHONUNBUFFERED"] = "1"
-        threads = int(job.get("threads") or self.threads)
-        env["RKA_TRAIN_THREADS"] = str(threads)
-        if job.get("device") == "cpu":
-            for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
-                env[k] = str(threads)
-        cmd = [sys.executable, "-m", "backend.app.train_worker", str(run)] + (["--resume", resume] if resume else [])
-        with open(run / "train.log", "ab") as logf:
-            if resume:
-                logf.write(f"\n===== devam: {time.strftime('%Y-%m-%d %H:%M:%S')} ({Path(resume).name}) =====\n".encode())
-                logf.flush()
-            try:
-                proc = subprocess.Popen(cmd, cwd=str(run), env=env, stdout=logf, stderr=subprocess.STDOUT,
-                                        stdin=subprocess.DEVNULL, start_new_session=True)
-            except OSError as exc:
-                write_json_atomic(run / "status.json", {"status": "failed", "t": time.time(), "error": str(exc)})
-                raise
-        self._procs[str(run)] = proc
-        job.update(pid=proc.pid, pid_start=_proc_start_time(proc.pid), command=cmd, host=self.host)
+    def _launch(self, run: Path, job: dict[str, Any], resume: Optional[str] = None) -> Handle:
+        try:
+            handle = self.target.submit(JobSpec("train", run.name, run, threads=int(job.get("threads") or self.threads),
+                                                device=job.get("device") or "cpu", resume=resume))
+        except OSError as exc:
+            write_json_atomic(run / "status.json", {"status": "failed", "t": time.time(), "error": str(exc)})
+            raise
+        job.update({k: handle[k] for k in ("pid", "pid_start", "command", "host")})
         write_json_atomic(run / "ui_job.json", job)
-        return proc
+        return handle
 
     def start(self, *, name: str, preset: str, variant: Optional[str], device: str, shards: Sequence[str],
               config: dict[str, Any], baseline: Optional[dict[str, Any]], staging: Optional[dict[str, Any]],
@@ -755,9 +678,9 @@ class TrainingManager:
                "host": self.host, "pid": None, "pid_start": None, "baseline": baseline, "time_budget_s": time_budget_s,
                "copied_from": copied_from, "resumes": []}
         write_json_atomic(run / "ui_job.json", job)
-        proc = self._launch(run, job)
+        handle = self._launch(run, job)
         rid = self._register(run)
-        log.info("eğitim başladı: %s (pid %d, %s, %s)", name, proc.pid, preset, device)
+        log.info("eğitim başladı: %s (pid %d, %s, %s)", name, handle["pid"], preset, device)
         return self.summary(rid, run.resolve(), root)
 
     def resume(self, rid: str, max_steps: Optional[int] = None) -> dict[str, Any]:
@@ -816,44 +739,33 @@ class TrainingManager:
             (run / "stop_request").write_text(f"{time.time()}\n")
         except OSError as exc:
             log.warning("durdurma isteği yazılamadı: %s", exc)
-        pid, start = int(job["pid"]), job.get("pid_start")
+        handle = {"pid": int(job["pid"]), "pid_start": job.get("pid_start")}
         # in the training loop the worker stops at the next step (checkpoint saved); data preparation and the final
         # evaluation have no loop that reads the request -> SIGTERM at once
         if status != "training":
-            _signal(pid, signal.SIGTERM)
-        threading.Thread(target=self._escalate, args=(run, pid, start), name="train-stop", daemon=True).start()
+            self.target.stop(handle)
+        threading.Thread(target=self._escalate, args=(run, handle), name="train-stop", daemon=True).start()
         return self.summary(rid, run)
 
-    def _escalate(self, run: Path, pid: int, start: Optional[float]) -> None:
+    def _escalate(self, run: Path, handle: Handle) -> None:
         def wait(seconds: float) -> bool:
             t_end = time.time() + seconds
             while time.time() < t_end:
-                proc = self._procs.get(str(run))
-                if proc is not None and proc.poll() is not None:
-                    return True
-                if not pid_alive(pid, start):
+                if not self.target.poll(handle).running:
                     return True
                 time.sleep(0.25)
             return False
         if wait(self.stop_grace_s):
             return
         log.warning("eğitim %s durmadı: SIGTERM", run.name)
-        _signal(pid, signal.SIGTERM)
+        self.target.stop(handle)
         if wait(min(30.0, self.stop_grace_s)):
             return
         log.warning("eğitim %s durmadı: SIGKILL", run.name)
-        _signal(pid, signal.SIGKILL, group=True)
+        self.target.stop(handle, force=True)
         wait(5.0)
 
     def shutdown(self, kill: bool = False) -> None:
         """Backend stops: the training processes keep running (own session) unless ``kill``."""
-        if not kill:
-            return
-        for path, proc in list(self._procs.items()):
-            if proc.poll() is None:
-                _signal(proc.pid, signal.SIGKILL, group=True)
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-            self._procs.pop(path, None)
+        if kill:
+            self.target.kill_children()

@@ -66,6 +66,7 @@ export const en: Strings = {
     backend: 'Server',
     solverReal: 'Solver online',
     solverMock: 'Mock solver',
+    solverNone: 'No solver',
     offline: 'Server unreachable',
     online: 'Connected',
     cpu: 'CPU',

@@ -84,6 +84,8 @@ def stage(job: dict[str, Any], status: Status) -> None:
 
 def resolve_device(cfg: dict[str, Any], job: dict[str, Any], status: Status) -> str:
     import torch
+
+    from .autotune import torch_bf16
     want = job.get("device", "cpu")
     tc = cfg["train"]
     dc = cfg["data"]
@@ -93,8 +95,8 @@ def resolve_device(cfg: dict[str, Any], job: dict[str, Any], status: Status) -> 
     if want == "gpu":
         tc["accelerator"] = "gpu"
         if tc.get("precision") in (None, "auto"):
-            tc["precision"] = "bf16-mixed" if torch.cuda.is_bf16_supported() else "16-mixed"
-        elif tc["precision"] == "bf16-mixed" and not torch.cuda.is_bf16_supported():
+            tc["precision"] = "bf16-mixed" if torch_bf16(torch) else "16-mixed"
+        elif tc["precision"] == "bf16-mixed" and not torch_bf16(torch):
             print("[worker] bu GPU bf16 desteklemiyor: 16-mixed", flush=True)
             tc["precision"] = "16-mixed"
     else:

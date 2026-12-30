@@ -1,0 +1,15 @@
+# NVIDIA cards:   docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+# Linux needs nvidia-container-toolkit; Docker Desktop on Windows only the NVIDIA driver of Windows (580 or newer).
+services:
+  rka:
+    image: rka:cuda
+    build:
+      args:
+        TORCH_VARIANT: cu132
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

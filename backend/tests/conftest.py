@@ -23,6 +23,7 @@ TERMINAL = ("completed", "failed", "cancelled")
 def make_settings(tmp_path: Path, **kw: Any) -> Settings:
     base = dict(data_dir=tmp_path / "data", solver_path=None, max_jobs=1, threads=1, kill_timeout_s=2.0,
                 frontend_dist=None, gen_timeout_s=120.0)
+    base["mock_solver"] = kw.get("solver_path") is None
     base.update(kw)
     return Settings(**base)
 
@@ -47,9 +48,9 @@ def _fast_mock(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) 
     monkeypatch.setenv("RKA_MOCK_SPEED", "50")
     monkeypatch.delenv("RKA_MOCK_FAIL", raising=False)
     if "real_solver" not in request.keywords:
-        # Settings.from_env() must never auto-discover build/**/rka_solve in the mock-based suite
-        # (an invalid path makes find_solver() return None -> mock). Tests that build Settings
-        # explicitly use make_settings(solver_path=None) as well.
+        # Settings.from_env() must never auto-discover build/**/rka_solve in the mock-based suite.
+        # Tests that build Settings explicitly use make_settings(solver_path=None) -> mock as well.
+        monkeypatch.setenv("RKA_MOCK_SOLVER", "1")
         monkeypatch.setenv("RKA_SOLVER_PATH", "/nonexistent/rka_solve")
 
 

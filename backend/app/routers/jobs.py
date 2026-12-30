@@ -67,6 +67,8 @@ async def create_job(body: JobCreate, request: Request) -> dict[str, Any]:
     gs.require_ready(geom)
     cfg = body.config
     check_config(cfg, geom)
+    if st.manager.targets.get(body.target) is None:
+        raise HTTPException(422, f"Hedef tanımlı değil: {body.target}")
     jid = st.store.new_id("j")
     jdir = st.store.job_dir(jid)
     jdir.mkdir(parents=True)
@@ -79,6 +81,7 @@ async def create_job(body: JobCreate, request: Request) -> dict[str, Any]:
         "id": jid, "geometry_id": geom["id"], "name": name, "status": "queued", "created_at": gs.now_iso(),
         "started_at": None, "finished_at": None, "config": cfg_dict, "progress": initial_progress(),
         "mesh_info": None, "setup_info": None, "error": None, "summary": None,
+        "target": body.target,
     }
     await st.manager.submit(job)
     return job

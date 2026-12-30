@@ -71,6 +71,7 @@ export const tr = {
     backend: 'Sunucu',
     solverReal: 'Gerçek çözücü',
     solverMock: 'Mock çözücü',
+    solverNone: 'Çözücü yok',
     offline: 'Sunucuya ulaşılamıyor',
     online: 'Bağlı',
     cpu: 'CPU',

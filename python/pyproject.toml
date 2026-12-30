@@ -7,12 +7,13 @@ name = "rka_py"
 version = "0.1.0"
 description = "RKA PEC RCS solver: Python reference solutions, geometry generation and I/O"
 requires-python = ">=3.10"
-dependencies = ["numpy", "scipy", "h5py"]
+dependencies = ["numpy>=1.24,<3", "scipy>=1.10,<2", "h5py>=3.8,<4"]
 
 [project.optional-dependencies]
-geometry = ["gmsh"]
-plots = ["matplotlib"]
-test = ["pytest"]
+# exact: the 5.0.0 wheels are AGPL (4.15 is GPL v2+); same pin in backend/requirements.txt
+geometry = ["gmsh==4.15.2"]
+plots = ["matplotlib>=3.7,<4"]
+test = ["pytest>=7"]
 
 [tool.setuptools.packages.find]
 where = ["."]
