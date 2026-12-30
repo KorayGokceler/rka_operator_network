@@ -72,3 +72,46 @@ def test_gmsh_is_pinned_the_same_everywhere():
                 assert "gmsh" not in line or pin in line, f"{name}: {line}"
     assert "backend/requirements.txt" in text["rka_sunum.ipynb"] and "backend/requirements.txt" in text["rka_colab.ipynb"]
     assert "/python[geometry,plots,test]" in text["rka.def"]
+
+
+def locked(path: str) -> dict[str, list[tuple[str, int]]]:
+    """name -> (version, number of hashes) of every entry of a lock file."""
+    text = (ROOT / path).read_text(encoding="utf-8").replace("\\\n", " ")
+    out: dict[str, list[tuple[str, int]]] = {}
+    for line in text.splitlines():
+        if line.strip() and not line.startswith("#"):
+            m = re.match(r"([A-Za-z0-9._-]+)==([^\s;]+)", line)
+            assert m, f"{path}: not an exact version: {line[:80]}"
+            out.setdefault(m.group(1).lower().replace("_", "-"), []).append((m.group(2), line.count("--hash=sha256:")))
+    return out
+
+
+@pytest.mark.parametrize("path,surrogate,without", [
+    ("backend/requirements.lock", False, set()),
+    ("backend/requirements-train.lock", True, {"torch"}),
+    ("desktop/packaging/windows.lock", True, {"torch", "gmsh"})])
+def test_lock_files_cover_the_declared_ranges_with_hashes(path, surrogate, without):
+    Requirement = pytest.importorskip("packaging.requirements").Requirement
+    lock = locked(path)
+    assert all(n > 0 for entries in lock.values() for _, n in entries), "a line without a hash"
+    assert not without & set(lock)
+    declared = backend_reqs() + project("python")["dependencies"] + (project("surrogate")["dependencies"] if surrogate else [])
+    for text in declared:
+        r = Requirement(text.split("#")[0])
+        name = r.name.lower()
+        if name in without | {"pytest", "httpx"}:
+            continue
+        assert name in lock, f"{path}: {name} is missing (tools/security/lock.sh)"
+        assert all(r.specifier.contains(v) for v, _ in lock[name]), f"{path}: {name} {lock[name]} is outside {r.specifier}"
+    if not surrogate:
+        assert not {"torch", "pytorch-lightning", "tensorboard"} & set(lock)
+
+
+def test_every_install_path_uses_the_locks():
+    assert locked("desktop/crest_desktop/gmsh.lock")["gmsh"][0][0] == "4.15.2"
+    docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "--require-hashes --no-deps" in docker and "requirements-train.lock" in docker and "--extra-index-url" not in docker
+    assert re.search(r"^ARG UBUNTU=\S+@sha256:[0-9a-f]{64}$", docker, re.M)
+    assert re.search(r"^ARG NODE=\S+@sha256:[0-9a-f]{64}$", docker, re.M)
+    build = (ROOT / ".github" / "workflows" / "desktop.yml").read_text(encoding="utf-8")
+    assert "--require-hashes --no-deps -r desktop/packaging/windows.lock" in build and "--extra-index-url" not in build

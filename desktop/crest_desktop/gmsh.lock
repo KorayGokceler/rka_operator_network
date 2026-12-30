@@ -1,0 +1,8 @@
+# gmsh, downloaded by the user's computer (GPL: not part of the installer).
+# Exact versions with the SHA-256 of every file; install with: pip install --require-hashes --no-deps -r <this file>
+# Written by tools/security/lock.sh (do not edit by hand).
+gmsh==4.15.2 \
+    --hash=sha256:4076a948ce22625330d1413d4982e22b5c69fc2f0f7951f5df64c778cf54108c \
+    --hash=sha256:7b36083bb410fa27c5d0e052929d1a9844a5b09169d66017b72b41aabd49d711 \
+    --hash=sha256:9f5a97b6633e40be331cb777ab571cef96e6ff5979bb7b20aad2438724ca417b \
+    --hash=sha256:f6649b3e59f49272e7ee8ab282ecb4d1a6e0d627e86cf3e3b1a83fd07417e4f8

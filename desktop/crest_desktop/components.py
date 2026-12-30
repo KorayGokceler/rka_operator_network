@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
-GMSH = "gmsh==4.15.2"                             # the pin of backend/requirements.txt
+GMSH_LOCK = Path(__file__).with_name("gmsh.lock")   # the version of backend/requirements.txt, with the file hashes
 TORCH = "2.15.0"
 CUDA = "cu132"
 
@@ -19,10 +20,11 @@ def pip(*args: str) -> int:
 def main() -> int:
     for what in sys.argv[1:] or ["check"]:
         if what == "gmsh":
-            code = pip(GMSH)
+            code = pip("--require-hashes", "--no-deps", "-r", str(GMSH_LOCK))
         elif what == "cuda":
-            code = pip("--upgrade", f"torch=={TORCH}+{CUDA}", "--index-url", f"https://download.pytorch.org/whl/{CUDA}",
-                       "--extra-index-url", "https://pypi.org/simple")
+            # torch from its own index only, then what it needs from PyPI
+            wheel = f"torch=={TORCH}+{CUDA}"
+            code = pip("--upgrade", "--no-deps", wheel, "--index-url", f"https://download.pytorch.org/whl/{CUDA}") or pip(wheel)
         elif what == "check":
             code = subprocess.call([sys.executable, "-c", "import gmsh, torch; print('gmsh', gmsh.__version__, '| torch', torch.__version__, '| CUDA', torch.cuda.is_available())"])
         else:

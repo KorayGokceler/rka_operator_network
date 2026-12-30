@@ -11,8 +11,9 @@
 # Nothing below /opt is written at run time: the image also works read-only and under any user id (Apptainer).
 # Two writable folders: /data (jobs, models, access key: keep it) and /work (caches: may be deleted).
 
-ARG UBUNTU=24.04
-ARG NODE=22
+# Base images by digest: the same files on every build. To take a newer base, change tag and digest together.
+ARG UBUNTU=24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+ARG NODE=22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 # ---------------------------------------------------------------------------------------------------- C++ solver
 FROM ubuntu:${UBUNTU} AS solver
@@ -35,7 +36,7 @@ RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRKA_NATIVE=OFF -D
  && /out/rka_solve --version
 
 # ------------------------------------------------------------------------------------------------- web interface
-FROM node:${NODE}-slim AS frontend
+FROM node:${NODE} AS frontend
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -57,26 +58,21 @@ RUN apt-get update \
 ENV PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# PyTorch first and alone: the largest layer, and the one that differs between the variants
+# PyTorch first and alone: the largest layer, and the one that differs between the variants. torch itself comes from its
+# own index only; what it needs comes from PyPI (by version: that index publishes no hashes we can lock here).
 ARG TORCH_VARIANT=cpu
 ARG TORCH_VERSION=2.15.0
 ARG TORCH_INDEX=https://download.pytorch.org/whl
-RUN echo "gmsh==4.15.2" > /opt/constraints.txt \
- && if [ "$TORCH_VARIANT" != none ]; then \
-        echo "torch==${TORCH_VERSION}+${TORCH_VARIANT}" >> /opt/constraints.txt \
-        && pip install "torch==${TORCH_VERSION}+${TORCH_VARIANT}" \
-               --index-url "${TORCH_INDEX}/${TORCH_VARIANT}" --extra-index-url https://pypi.org/simple; \
+RUN if [ "$TORCH_VARIANT" != none ]; then \
+        pip install --no-deps "torch==${TORCH_VERSION}+${TORCH_VARIANT}" --index-url "${TORCH_INDEX}/${TORCH_VARIANT}" \
+        && pip install "torch==${TORCH_VERSION}+${TORCH_VARIANT}"; \
     fi
 
-# The dependencies the repository declares. The constraints keep the PyTorch build chosen above (another pin fails the
-# build instead of pulling several GB of CUDA) and the last GPL-licensed gmsh.
-COPY backend/requirements.txt /opt/req/backend.txt
-COPY python/pyproject.toml /opt/req/python.toml
-COPY surrogate/pyproject.toml /opt/req/surrogate.toml
-RUN python3 -c "import sys, tomllib; [print(r) for f in sys.argv[1:] for r in tomllib.load(open(f, 'rb'))['project']['dependencies']]" \
-        /opt/req/python.toml $([ "$TORCH_VARIANT" = none ] || echo /opt/req/surrogate.toml) > /opt/req/projects.txt \
- && if [ "$TORCH_VARIANT" = none ]; then sed -i -E '/^(torch|torchmetrics|pytorch-lightning|lightning)\b/d' /opt/req/backend.txt; fi \
- && pip install -c /opt/constraints.txt -r /opt/req/backend.txt -r /opt/req/projects.txt psutil nvidia-ml-py \
+# Everything else: exactly the files of the lock (SHA-256 checked). "pip check" fails the build if something is missing.
+COPY backend/requirements.lock backend/requirements-train.lock /opt/req/
+RUN lock=/opt/req/requirements-train.lock; [ "$TORCH_VARIANT" != none ] || lock=/opt/req/requirements.lock; \
+    pip install --require-hashes --no-deps -r "$lock" \
+ && pip check \
  && pip freeze > /opt/pip-freeze.txt \
  && python3 -c "import gmsh, h5py, scipy, fastapi, uvicorn"
 

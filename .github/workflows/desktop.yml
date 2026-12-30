@@ -70,10 +70,11 @@ jobs:
           Move-Item python-nuget/tools stage/runtime
           $py = "$PWD/stage/runtime/python.exe"
           & $py -m ensurepip
-          & $py -m pip install --no-warn-script-location "torch==2.15.0+cpu" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
-          Get-Content backend/requirements.txt | Where-Object { $_ -notmatch '^(gmsh|pytest|httpx)' } | Set-Content req.txt
-          & $py -c "import tomllib; print('\n'.join(r for f in ('python','surrogate') for r in tomllib.load(open(f + '/pyproject.toml','rb'))['project']['dependencies']))" | Add-Content req.txt
-          & $py -m pip install --no-warn-script-location -r req.txt -r desktop/packaging/components.txt
+          # torch from its own index only, then what it needs from PyPI; everything else exactly as locked, with hashes
+          & $py -m pip install --no-warn-script-location --no-deps "torch==2.15.0+cpu" --index-url https://download.pytorch.org/whl/cpu
+          & $py -m pip install --no-warn-script-location "torch==2.15.0+cpu"
+          & $py -m pip install --no-warn-script-location --require-hashes --no-deps -r desktop/packaging/windows.lock
+          & $py -m pip check
           & $py -m pip freeze | Tee-Object stage/packages.txt
           "{0:N0} MB" -f ((Get-ChildItem stage -Recurse | Measure-Object Length -Sum).Sum / 1MB)
       - name: The solver on Windows
