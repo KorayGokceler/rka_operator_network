@@ -30,6 +30,7 @@ from typing import Any, Optional, Sequence
 
 from . import REPO_ROOT
 from .storage import read_json, write_json_atomic
+from .targets.procs import spawn
 
 log = logging.getLogger("rka.autotune")
 
@@ -546,8 +547,8 @@ class ProbeManager:
             for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
                 env[k] = str(thr)
         with open(d / "probe.log", "ab") as logf:
-            p = subprocess.Popen([sys.executable, "-m", "backend.app.autotune_worker", str(d)], cwd=str(d), env=env,
-                                 stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            p = spawn([sys.executable, "-m", "backend.app.autotune_worker", str(d)], cwd=str(d), env=env,
+                      stdout=logf, stderr=subprocess.STDOUT)
         with self._lock:
             self._procs[pid_] = p
         self._gc()

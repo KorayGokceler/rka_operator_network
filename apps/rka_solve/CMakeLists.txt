@@ -16,6 +16,15 @@ if(OpenMP_CXX_FOUND)
   target_link_libraries(rka_solve PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
+if(WIN32)
+  # UTF-8 as the process code page: paths with letters outside the system code page (user names) work.
+  target_sources(rka_solve PRIVATE windows/rka_solve.rc)
+  target_link_libraries(rka_solve PRIVATE psapi)
+  if(MINGW)
+    target_link_options(rka_solve PRIVATE -static)      # one file: no compiler DLLs next to it
+  endif()
+endif()
+
 # MLFMA is optional: core/mlfma is developed independently (docs/contracts/mlfma_api.md).
 # -DRKA_SOLVE_USE_MLFMA=OFF builds a dense-MoM-only rka_solve even if core/mlfma exists.
 option(RKA_SOLVE_USE_MLFMA "Link rka_mlfma into rka_solve when the target exists" ON)

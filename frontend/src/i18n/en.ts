@@ -6,6 +6,7 @@ export const en: Strings = {
   nav: { geometry: 'Geometry', setup: 'Analysis', jobs: 'Results', results: 'Results', dataset: 'Dataset', data: 'Data and training', aria: 'Main navigation' },
   /** drawers and menus shared by all pages */
   shell: {
+    connection: 'This computer or a GPU server…',
     settings: 'Settings',
     closeDrawer: 'Hide settings',
     openDrawer: 'Show settings',

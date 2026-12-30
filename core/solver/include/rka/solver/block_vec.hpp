@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 #include "rka/linear_operator.hpp"
 
 namespace rka::solver {
@@ -23,14 +26,14 @@ public:
   AlignedBuf& operator=(AlignedBuf&& o) noexcept { std::swap(p_, o.p_); std::swap(n_, o.n_); return *this; }
   AlignedBuf(const AlignedBuf&) = delete;
   AlignedBuf& operator=(const AlignedBuf&) = delete;
-  ~AlignedBuf() { std::free(p_); }
+  ~AlignedBuf() { release(p_); }
   void reset(std::size_t n) {
     if (n == n_) return;
-    std::free(p_);
+    release(p_);
     p_ = nullptr;
     n_ = 0;
     if (n == 0) return;
-    p_ = static_cast<float*>(std::aligned_alloc(64, (n * sizeof(float) + 63) / 64 * 64));
+    p_ = static_cast<float*>(acquire((n * sizeof(float) + 63) / 64 * 64));
     if (!p_) throw std::bad_alloc();
     n_ = n;
     zero();
@@ -47,6 +50,13 @@ public:
   std::size_t size() const { return n_; }
   std::size_t bytes() const { return n_ * sizeof(float); }
 private:
+#ifdef _WIN32
+  static void* acquire(std::size_t bytes) { return _aligned_malloc(bytes, 64); }
+  static void release(void* p) { _aligned_free(p); }
+#else
+  static void* acquire(std::size_t bytes) { return std::aligned_alloc(64, bytes); }
+  static void release(void* p) { std::free(p); }
+#endif
   float* p_ = nullptr;
   std::size_t n_ = 0;
 };

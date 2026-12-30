@@ -191,7 +191,8 @@ class DriveDownloads:
                 pass
 
         self.answered = answered = threading.Event()
-        srv = self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        # RKA_DRIVE_PORT: a fixed port when the application runs on a server behind an SSH tunnel (desktop/)
+        srv = self.server = HTTPServer(("127.0.0.1", int(os.environ.get("RKA_DRIVE_PORT") or 0)), Handler)
         s.redirect = f"http://127.0.0.1:{srv.server_address[1]}"
         with self.lock:
             self.sign_in, self.sign_in_error = "waiting", None

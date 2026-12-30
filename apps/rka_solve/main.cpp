@@ -86,6 +86,10 @@ int main(int argc, char** argv) {
     return rka_solve::kExitInput;
   }
 
+#ifdef _WIN32
+  std::signal(SIGTERM, on_signal);
+  std::signal(SIGINT, on_signal);
+#else
   struct sigaction sa;
   std::memset(&sa, 0, sizeof sa);
   sa.sa_handler = on_signal;
@@ -93,6 +97,7 @@ int main(int argc, char** argv) {
   sigaction(SIGTERM, &sa, nullptr);
   sigaction(SIGINT, &sa, nullptr);
   signal(SIGPIPE, SIG_IGN);
+#endif
 
   rka_solve::OutputGuard out;
   std::atomic<bool> finished{false};

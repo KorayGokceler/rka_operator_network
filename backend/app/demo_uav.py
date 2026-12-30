@@ -153,8 +153,9 @@ class MeshWorker:
             env["PYTHONPATH"] = os.pathsep.join([str(REPO_ROOT), str(REPO_ROOT / "python")]
                                                 + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
             self.proc = subprocess.Popen([sys.executable, "-m", "backend.app.uav_worker"], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(REPO_ROOT), env=env)
-            if self.nice:
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(REPO_ROOT), env=env,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if self.nice and hasattr(os, "setpriority"):          # not on Windows
                 try:
                     os.setpriority(os.PRIO_PROCESS, self.proc.pid, self.nice)
                 except OSError:

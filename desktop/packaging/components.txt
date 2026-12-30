@@ -1,0 +1,3 @@
+# Python packages of the installed application, next to backend/requirements.txt and surrogate/pyproject.toml.
+# gmsh is left out of the installer on purpose (GPL): the installer downloads it from PyPI on the user's computer.
+pywebview==6.2.1

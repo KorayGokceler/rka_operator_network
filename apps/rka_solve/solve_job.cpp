@@ -2,7 +2,19 @@
 #include "solve_job.hpp"
 
 #include <cstdio>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+// old Windows headers define these words as macros
+#undef near
+#undef far
+#undef small
+#else
 #include <sys/resource.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -43,14 +55,25 @@ namespace fs = std::filesystem;
 double seconds_since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 
 std::int64_t peak_rss_bytes() {
+#ifdef _WIN32
+  PROCESS_MEMORY_COUNTERS c{};
+  if (!GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c)) return 0;
+  return static_cast<std::int64_t>(c.PeakWorkingSetSize);
+#else
   struct rusage ru;
   if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
   return static_cast<std::int64_t>(ru.ru_maxrss) * 1024;  // Linux: kilobytes
+#endif
 }
 
 // Memory the process may still use: MemAvailable from /proc/meminfo, limited by the cgroup limit.
 std::uint64_t available_memory_bytes() {
   std::uint64_t avail = ~0ull;
+#ifdef _WIN32
+  MEMORYSTATUSEX ms{};
+  ms.dwLength = sizeof ms;
+  if (GlobalMemoryStatusEx(&ms)) return ms.ullAvailPhys;
+#endif
   {
     std::ifstream in("/proc/meminfo");
     std::string key;

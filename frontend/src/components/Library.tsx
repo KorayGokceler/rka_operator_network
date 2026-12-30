@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bt, useT } from '../i18n';
 import { addFolder, cancelDrive, connectDrive, driveBusy, removeFolder, setDriveClient, useBrowse, useLibrary } from '../api/library';
+import { desktop } from '../lib/desktop';
 import { formatBytes } from '../lib/format';
 import { Icon } from './Shell';
 import { Loading, ProgressBar, Spinner } from './ui';
@@ -42,6 +43,11 @@ export function LibrarySources() {
     }
   };
   const connect = () => {
+    const app = desktop();
+    if (app) {
+      void act(async () => app.open_url((await connectDrive()).url)); // the browser of the user, not the window of the application
+      return;
+    }
     // opened before the request: browsers block windows that open later than the click
     const w = window.open('', '_blank');
     void act(async () => {

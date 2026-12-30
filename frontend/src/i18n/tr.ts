@@ -8,6 +8,7 @@ export const tr = {
   nav: { geometry: 'Geometri', setup: 'Analiz', jobs: 'Sonuçlar', results: 'Sonuçlar', dataset: 'Veri seti', data: 'Veri ve eğitim', aria: 'Ana gezinme' },
   /** drawers and menus shared by all pages */
   shell: {
+    connection: 'Bu bilgisayar ya da GPU sunucusu…',
     settings: 'Ayarlar',
     closeDrawer: 'Ayarları gizle',
     openDrawer: 'Ayarları göster',

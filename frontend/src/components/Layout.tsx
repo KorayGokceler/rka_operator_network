@@ -6,6 +6,7 @@ import { BrandLogo } from './Brand';
 import { Menu } from './Shell';
 import { useUi } from '../store/ui';
 import { useHealth, useSystem } from '../api/hooks';
+import { desktop } from '../lib/desktop';
 import { formatBytes } from '../lib/format';
 
 /** TR | EN switch; the whole interface follows at once. */
@@ -82,6 +83,11 @@ function Header() {
               ))}
             </div>
           </div>
+          {desktop() && (
+            <button type="button" className="menu-item" onClick={() => void desktop()?.show_connection()}>
+              {i18n.shell.connection}
+            </button>
+          )}
           <hr />
           <div className="menu-note">
             <span className="pill">
