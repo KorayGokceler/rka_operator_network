@@ -1,0 +1,8 @@
+# Who must review what. Put the GitHub names of the reviewers in and remove the "#"; with branch protection
+# "Require review from Code Owners" this becomes binding. See docs/muhendislik/PSQP.md.
+#
+# *                      @reviewer
+# /core/                 @solver-reviewer
+# /backend/app/          @server-reviewer
+# /surrogate/            @model-reviewer
+# /docs/muhendislik/     @quality-owner
