@@ -374,7 +374,7 @@ def prepare_reference(shard: str, design: str, freq_index: int, out_dir: str, so
         json.dump(job, fh)
     env = dict(os.environ, OMP_NUM_THREADS=str(threads))
     res = subprocess.run([solver, "--config", stem + ".job.json", "--output", stem + ".h5", "--threads", str(threads)],
-                         capture_output=True, text=True, env=env)
+                         capture_output=True, text=True, env=env, check=False)
     if res.returncode != 0:
         raise RuntimeError(f"rka_solve failed ({res.returncode}): {res.stderr[-800:]}")
     with h5py.File(stem + ".h5", "r") as f:

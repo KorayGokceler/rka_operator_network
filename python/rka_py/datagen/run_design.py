@@ -393,7 +393,7 @@ class DesignRunner:
                       [round(float(x), 6) for x in pv]]
                 if own:         # (only then: keeps the keys -- and the resumable work files -- of plain profiles)
                     kl.append([float(p.frequencies_hz[fi]), int(p.coeff_offset)])
-                key = hashlib.sha1(json.dumps(kl).encode()).hexdigest()[:10]
+                key = hashlib.sha1(json.dumps(kl).encode(), usedforsecurity=False).hexdigest()[:10]
                 name = f"f{fi}_{key}"
                 meta_path, h5 = ddir / f"{name}.json", ddir / f"{name}.h5"
                 parsed = None

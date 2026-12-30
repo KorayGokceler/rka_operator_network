@@ -141,7 +141,7 @@ def run_solver(solver_bin: str, job: dict, out: Path, threads: int = 1, timeout:
     t0 = time.perf_counter()
     env = dict(os.environ, OMP_NUM_THREADS=str(threads))
     r = subprocess.run([str(solver_bin), "--config", str(jp), "--output", str(out), "--threads", str(threads)],
-                       capture_output=True, text=True, timeout=timeout, env=env)
+                       capture_output=True, text=True, timeout=timeout, env=env, check=False)
     wall = time.perf_counter() - t0
     if r.returncode != 0:
         raise RuntimeError(f"rka_solve failed ({r.returncode}): {r.stderr[-1500:]}")

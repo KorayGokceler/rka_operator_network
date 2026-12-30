@@ -278,8 +278,8 @@ class Family:
 def family_key(m: ShardMeta) -> str:
     if m.remesh:                       # no common mesh size: the recipe of the meshes and the angle grid instead
         grid = [m.freqs.tolist(), int(m.phi.size), float(m.phi[0]), float(m.phi[-1]), float(m.theta[0])]
-        return hashlib.sha1(json.dumps([m.family, m.profile, m.remesh, grid, m.param_names]).encode()).hexdigest()[:12]
-    return hashlib.sha1(json.dumps([m.family, m.profile, m.n_rwg, m.n_tri, m.param_names]).encode()).hexdigest()[:12]
+        return hashlib.sha1(json.dumps([m.family, m.profile, m.remesh, grid, m.param_names]).encode(), usedforsecurity=False).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([m.family, m.profile, m.n_rwg, m.n_tri, m.param_names]).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def offered(m: ShardMeta) -> bool:
@@ -296,7 +296,7 @@ def _base_cache_path(cache_dir: Optional[Path], fam: Family) -> Optional[Path]:
         st = os.stat(src)
     except OSError:
         return None
-    key = hashlib.sha1(json.dumps([str(Path(src).resolve()), st.st_size, round(st.st_mtime, 3)]).encode()).hexdigest()[:20]
+    key = hashlib.sha1(json.dumps([str(Path(src).resolve()), st.st_size, round(st.st_mtime, 3)]).encode(), usedforsecurity=False).hexdigest()[:20]
     return cache_dir / f"base_v2_{fam.id}_{key}.npz"
 
 
@@ -811,7 +811,7 @@ def design_split(design_id: str, split: str, val_fraction: float = 0.0) -> str:
     sha1(id) < val_fraction becomes "val"; same in every run / process). Kept here so that listing the validation
     designs needs neither the surrogate package nor PyTorch (the tests check that both rules agree)."""
     if split == "train" and val_fraction and float(val_fraction) > 0:
-        h = int(hashlib.sha1(design_id.encode()).hexdigest()[:8], 16) / 2.0 ** 32
+        h = int(hashlib.sha1(design_id.encode(), usedforsecurity=False).hexdigest()[:8], 16) / 2.0 ** 32
         if h < float(val_fraction):
             return "val"
     return split

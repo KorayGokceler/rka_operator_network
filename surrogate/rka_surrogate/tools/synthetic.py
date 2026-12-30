@@ -26,7 +26,7 @@ def run_solver(solver: str | Path, vertices, triangles, cfg: dict, workdir: Path
     jp, out = workdir / f"{name}.json", workdir / f"{name}.h5"
     jp.write_text(json.dumps({"mesh": {"file": str(mesh)}, **cfg}))
     r = subprocess.run([str(solver), "--config", str(jp), "--output", str(out), "--threads", str(threads)],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"rka_solve failed ({r.returncode}): {r.stderr[-500:]}")
     return out

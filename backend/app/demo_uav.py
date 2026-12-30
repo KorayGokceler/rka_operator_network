@@ -697,7 +697,7 @@ class UavDemo:
     # -- real mesh and model ---------------------------------------------------------------------------
     @staticmethod
     def design_key(fid: str, vec: np.ndarray) -> str:
-        return hashlib.sha1(fid.encode() + np.asarray(vec, "<f8").tobytes()).hexdigest()[:16]
+        return hashlib.sha1(fid.encode() + np.asarray(vec, "<f8").tobytes(), usedforsecurity=False).hexdigest()[:16]
 
     def design(self, key: str) -> Design:
         with self.lock:

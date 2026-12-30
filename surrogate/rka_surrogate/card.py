@@ -53,7 +53,7 @@ def git_info() -> dict[str, Any]:
     """Commit of the code that runs now; None outside a git checkout."""
     def git(*args: str) -> Optional[str]:
         try:
-            r = subprocess.run(["git", "-C", str(Path(__file__).parent), *args], capture_output=True, text=True, timeout=10)
+            r = subprocess.run(["git", "-C", str(Path(__file__).parent), *args], capture_output=True, text=True, timeout=10, check=False)
         except (OSError, subprocess.SubprocessError):
             return None
         return r.stdout.strip() if r.returncode == 0 else None
