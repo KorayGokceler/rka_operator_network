@@ -10,7 +10,8 @@ const JobDetailPage = lazy(() => import('./pages/JobDetailPage'));
 const ResultsPage = lazy(() => import('./pages/ResultsPage'));
 const DatasetPage = lazy(() => import('./pages/DatasetPage'));
 const TrainingPage = lazy(() => import('./pages/TrainingPage'));
-const DemoPage = lazy(() => import('./pages/DemoPage'));
+const DesignPage = lazy(() => import('./pages/DesignPage'));
+const OptimizePage = lazy(() => import('./pages/OptimizePage'));
 
 export function App() {
   return (
@@ -27,7 +28,10 @@ export function App() {
           <Route path="sonuclar/:id" element={<ResultsPage />} />
           <Route path="veri" element={<DatasetPage />} />
           <Route path="egitim" element={<TrainingPage />} />
-          <Route path="demo" element={<DemoPage />} />
+          <Route path="tasarim" element={<DesignPage />} />
+          <Route path="demo" element={<Navigate to="/tasarim" replace />} />
+          <Route path="optimizasyon" element={<OptimizePage />} />
+          <Route path="optimizasyon/:id" element={<OptimizePage />} />
           <Route path="*" element={<Navigate to="/geometri" replace />} />
         </Route>
       </Routes>

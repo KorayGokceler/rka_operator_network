@@ -46,7 +46,8 @@ function Header() {
         <Link to="/isler" className={at('/isler', '/sonuclar') ? 'active' : ''} aria-current={at('/isler', '/sonuclar') ? 'page' : undefined}>
           {i18n.nav.jobs}
         </Link>
-        <NavLink to="/demo">{i18n.demo.nav}</NavLink>
+        <NavLink to="/tasarim">{i18n.demo.nav}</NavLink>
+        <NavLink to="/optimizasyon">{i18n.optimize.nav}</NavLink>
         <Menu label={i18n.nav.data} text={i18n.nav.data} align="right" closeOnClick className={at('/veri', '/egitim') ? 'active' : ''}>
           <NavLink className="menu-item" to="/veri">
             {i18n.nav.dataset}

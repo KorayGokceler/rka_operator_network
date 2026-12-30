@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { setTransport } from '../api/client';
 import type { DemoFamily } from '../api/demo';
-import DemoPage from './DemoPage';
+import DesignPage from './DesignPage';
 
 vi.mock('./demo/DemoScene', () => ({
   DemoScene: (p: { testId?: string; vertices: Float32Array | null; colors: Uint8Array | null; overlay?: unknown }) => (
@@ -91,13 +91,6 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (bod
       valUrls.push(url);
       return new Response(JSON.stringify({ family: 'fam1', model: '/m/run', val_fraction: 0.1, val_splits: ['val'], source: 'run', examples: VAL }));
     }
-    if (url === '/api/demo/benchmark') {
-      const m = { features_ms: 40, encode_ms: 300, head_ms: 600, gpu_ms: 880, solve_ms: 950 };
-      return new Response(
-        JSON.stringify({ family: 'fam1', model: '/m/run', device: 'cuda', device_name: 'NVIDIA A100-SXM4-80GB', frequency_hz: 2e9,
-          n_rwg: 66474, n_exc: 362, repeats: 3, runs: [m, m, m], median: m, per_exc_ms: 2.624 }),
-      );
-    }
     if (url === '/api/demo/predict') {
       if (opts.predictFails) return new Response(JSON.stringify({ detail: 'model patladı' }), { status: 422 });
       const current = { max: 2, min: 0, unit: 'A/m', theta_deg: 90, phi_deg: body.phi_deg, pol: body.pol };
@@ -119,26 +112,14 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (bod
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <DemoPage />
+        <DesignPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
   return bodies;
 }
 
-describe('DemoPage', () => {
-  it('runs the fair cold benchmark of the shown geometry and frequency', async () => {
-    const bodies = renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false, val_loss: 0.02 }]));
-    fireEvent.click(await screen.findByTestId('demo-bench'));
-    const res = await screen.findByTestId('demo-bench-result');
-    expect(res).toHaveTextContent('NVIDIA A100-SXM4-80GB · N = 66474 RWG · 362 uyarım');
-    expect(res).toHaveTextContent('Toplam (öznitelik → σ): 950 ms');
-    expect(res).toHaveTextContent('Yalnızca GPU: 880 ms');
-    const b = bodies.find((x) => x.url === '/api/demo/benchmark')!.body;
-    expect(b.model).toBe('/m/run');
-    expect(b.frequency_hz).toBe(2e9);
-  });
-
+describe('DesignPage', () => {
   it('without a model shows the geometry morph only and morphs on slider moves', async () => {
     const bodies = renderPage(family([]));
     const slider = await screen.findByLabelText('Ok açısı (sweep)');
@@ -173,12 +154,12 @@ describe('DemoPage', () => {
     expect(screen.getByLabelText('Ok açısı (sweep)')).not.toBeDisabled();
   });
 
-  it('opens the validation examples of the model one after another (Doğrulama örneği aç)', async () => {
+  it('opens the validation examples of the model one after another (Eğitimde olmayan bir tasarım aç)', async () => {
     const bodies = renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false }]));
     await waitFor(() => expect(screen.getByTestId('demo-viewer').dataset.colored).toBe('1'));
     expect(screen.queryByTestId('demo-val-prev')).toBeNull();
-    fireEvent.click(screen.getByText('Doğrulama örneği aç'));
-    expect(await screen.findByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2 · d000003');
+    fireEvent.click(screen.getByText('Eğitimde olmayan bir tasarım aç'));
+    expect(await screen.findByTestId('demo-val-index')).toHaveTextContent('Doğrulama tasarımı 1 / 2 · d000003');
     expect(valUrls[0]).toContain('model=%2Fm%2Frun');
     expect(screen.getByTestId('demo-compare')).toBeChecked();
     // parameters and frequency of the design (grid index of the current 2 GHz -> its own 2.01 GHz), reference on
@@ -192,14 +173,14 @@ describe('DemoPage', () => {
     );
     expect((screen.getByTestId('demo-freq') as HTMLSelectElement).value).toBe(String(2.01e9));
     fireEvent.click(screen.getByTestId('demo-val-next'));
-    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 2 / 2 · d000007');
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('Doğrulama tasarımı 2 / 2 · d000007');
     await waitFor(() => expect(bodies.some((b) => b.url === '/api/demo/morph' && (b.body.params as Record<string, number>).sweep_deg === -6)).toBe(true));
     fireEvent.click(screen.getByTestId('demo-val-next'));
-    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2');
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('Doğrulama tasarımı 1 / 2');
     fireEvent.click(screen.getByTestId('demo-val-prev'));
-    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 2 / 2');
-    fireEvent.click(screen.getByText('Doğrulama örneği aç'));
-    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('val örneği 1 / 2');
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('Doğrulama tasarımı 2 / 2');
+    fireEvent.click(screen.getByText('Eğitimde olmayan bir tasarım aç'));
+    expect(screen.getByTestId('demo-val-index')).toHaveTextContent('Doğrulama tasarımı 1 / 2');
     expect(valUrls).toHaveLength(1);
   });
 
@@ -234,10 +215,10 @@ describe('DemoPage', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter>
-          <DemoPage />
+          <DesignPage />
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByTestId('demo-no-families')).toHaveTextContent('RKA_DATASET_DIRS');
+    expect(await screen.findByTestId('demo-no-families')).toHaveTextContent('veri seti ekleyin');
   });
 });

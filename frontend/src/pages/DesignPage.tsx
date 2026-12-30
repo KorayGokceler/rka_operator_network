@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { bt, useT } from '../i18n';
+import type { OptimizeStart } from './OptimizePage';
 import type { Polarization } from '../api/types';
 import {
-  benchmarkDemo,
   useDemoBaseMesh,
   useDemoFamilies,
   useDemoMorph,
   useDemoPredict,
   useDemoValExamples,
   useDemoWarmup,
-  type DemoBenchmark,
   type DemoFamily,
   type DemoPayload,
   type DemoRcsCut,
@@ -45,10 +45,12 @@ function fits(p: DemoPayload | undefined, famId: string, nt: number): DemoPayloa
   return p && p.meta.family === famId && p.meta.n_triangles === nt ? p : null;
 }
 
-export default function DemoPage() {
+export default function DesignPage() {
   const T = useT().demo;
   const families = useDemoFamilies();
-  const [famSel, setFamSel] = useState<string | null>(null);
+  // the design another page (Optimisation) hands over
+  const handed = (useLocation().state ?? null) as OptimizeStart | null;
+  const [famSel, setFamSel] = useState<string | null>(handed?.family ?? null);
   const list = families.data?.families ?? [];
   const fam = list.find((f) => f.id === famSel) ?? list[0] ?? null;
 
@@ -71,17 +73,18 @@ export default function DemoPage() {
       </div>
     );
   const View = fam.kind === 'remesh' ? UavDemo : DemoFamilyView;
-  return <View key={fam.id} fam={fam} families={list} onFamily={setFamSel} device={families.data?.device ?? 'cpu'} />;
+  return <View key={fam.id} initial={handed?.family === fam.id ? handed : null} fam={fam} families={list} onFamily={setFamSel} device={families.data?.device ?? 'cpu'} />;
 }
 
-function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFamily: (id: string) => void; device: string }) {
+function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily; families: DemoFamily[]; onFamily: (id: string) => void; device: string }) {
   const i18n = useT();
   const T = i18n.demo;
   const { fam } = props;
   const cmap = usePrefs((s) => s.colormap);
-  const [modelSel, setModelSel] = useState<string | undefined>(undefined);
+  const navigate = useNavigate();
+  const [modelSel, setModelSel] = useState<string | undefined>(props.initial?.model ?? undefined);
   const model = modelSel === undefined ? (fam.models[0]?.path ?? null) : modelSel || null;
-  const [raw, setRaw] = useState<Record<string, number>>(() => defaults(fam.params));
+  const [raw, setRaw] = useState<Record<string, number>>(() => (props.initial ? clampParams(fam.params, props.initial.params) : defaults(fam.params)));
   const params = useStableParams(clampParams(fam.params, raw));
   const [freq, setFreq] = useState<number>(fam.frequencies_hz[Math.floor((fam.frequencies_hz.length - 1) / 2)] ?? 1e9);
   const phiLo = Math.min(...fam.phi_deg);
@@ -132,9 +135,6 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
 
   // the σ cut of an earlier shape, kept as the grey curve the current one is measured against
   const [pinned, setPinned] = useState<{ rcs: DemoRcsCut; freq: number; pol: Polarization; model: string } | null>(null);
-
-  const [bench, setBench] = useState<{ busy: boolean; res: DemoBenchmark | null; err: string | null }>({ busy: false, res: null, err: null });
-  useEffect(() => setBench({ busy: false, res: null, err: null }), [fam.id, model]);
 
   const base = useDemoBaseMesh(fam.id);
   const warm = useDemoWarmup(fam.id, model);
@@ -191,7 +191,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
     return colorizeToBytes(normalizeValues(diffValues, db ? 'db' : 'linear', 0, diffMax, range).norm, cmap);
   }, [diffValues, diffMax, db, range, cmap]);
   const pct = (x: number | undefined) => (x == null || !Number.isFinite(x) ? '–' : (100 * x).toFixed(1));
-  const allModels = [...fam.models, ...fam.other_models];
+  const allModels = fam.models;
   const modelInfo = allModels.find((m) => m.path === model) ?? null;
   const busy = morph.isFetching || cur.isFetching || (!!model && warm.isFetching);
   const curErr = errorText(cur.error) ?? errorText(warm.error);
@@ -203,7 +203,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const modelTitle = model ? `${T.modelCurrent}${modelInfo ? ` · ${modelInfo.name}` : ''}` : T.modelOff;
   const refTitle = ref?.current ? `${T.truthCurrent(ref.current.phi_deg.toFixed(0))} · ${ref.design}` : '';
 
-  // ---- PNG export: the viewers as shown + colour bar + σ(φ) cut + caption -> Drive (backend export folder) / download
+  // ---- PNG export: the viewers as shown + colour bar + σ(φ) cut + caption as a download
   const theme = useUi((s) => s.theme);
   const viewersRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
@@ -222,7 +222,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         `φ = ${phi.toFixed(0)}° (θ = ${thetaDeg.toFixed(0)}°) · ${fam.id}`,
       fam.params.map((p) => `${T.paramLabels[p.name] ?? p.name} ${formatParam(params[p.name], p.unit)}`).join(' · '),
     ],
-    stem: ['demo', layout === 'three' ? '3view' : null, modelInfo?.name, ref?.design, `${(freq / 1e9).toFixed(2)}GHz`, `phi${phi.toFixed(0)}`, pol],
+    stem: ['tasarim', layout === 'three' ? '3view' : null, modelInfo?.name, ref?.design, `${(freq / 1e9).toFixed(2)}GHz`, `phi${phi.toFixed(0)}`, pol],
   };
 
   const cut = rcsData?.meta.rcs ?? null;
@@ -234,18 +234,6 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
   const set = (name: string, v: number) => setRaw((r) => ({ ...clampParams(fam.params, r), [name]: v }));
   const changed = fam.params.some((p) => Math.abs(params[p.name] - p.default) > 1e-9);
   const polLabel = pol === 'theta' ? 'θ' : 'φ';
-  const timing = curData?.meta.timings;
-
-  const runBench = async () => {
-    if (!model) return;
-    setBench({ busy: true, res: null, err: null });
-    try {
-      const res = await benchmarkDemo({ family: fam.id, model, params: predParams, frequency_hz: freq, repeats: 3 });
-      setBench({ busy: false, res, err: null });
-    } catch (e) {
-      setBench({ busy: false, res: null, err: errorText(e) });
-    }
-  };
 
   const drawer = (
     <>
@@ -255,34 +243,21 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
             <select aria-label={T.family} data-testid="demo-family" value={fam.id} onChange={(e) => props.onFamily(e.target.value)}>
               {props.families.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {bt(f.name)} — {f.n_designs} {T.designs}, N={f.n_unknowns}
+                  {bt(f.name)}
                 </option>
               ))}
             </select>
           </Field>
           <Field label={T.model}>
             <select aria-label={T.model} data-testid="demo-model" value={model ?? ''} onChange={(e) => setModelSel(e.target.value)}>
-              <option value="">{T.noModelOption}</option>
+              {!fam.models.length && <option value="">{T.modelNone}</option>}
               {fam.models.map((m) => (
                 <option key={m.path} value={m.path}>
-                  {m.name} ({m.match ? T.match[m.match] : ''}
-                  {m.val_loss != null ? ` · val ${m.val_loss.toPrecision(2)}` : ''})
+                  {m.name}
                 </option>
               ))}
-              {fam.other_models.length > 0 && (
-                <optgroup label={T.otherModels}>
-                  {fam.other_models.map((m) => (
-                    <option key={m.path} value={m.path}>
-                      {m.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
             </select>
           </Field>
-          <div className="small faint">
-            {T.device}: {props.device.toUpperCase()}
-          </div>
         </div>
       </Section>
 
@@ -398,60 +373,32 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
           </div>
         </div>
       </Section>
-
-      {model && (
-        <Section id="time" title={T.time} value={curData ? `${ms(curData.clientMs)} ms` : undefined}>
-          <div className="fieldset">
-            {timing && (
-              <div className="small muted" data-testid="demo-latency">
-                {timing.gpu_ms != null && <div data-testid="demo-latency-gpu">{T.gpuLatency(ms(timing.gpu_ms))}</div>}
-                {timing.solve_ms != null && <div data-testid="demo-latency-solve">{T.solveLatency(ms(timing.solve_ms), timing.n_exc ?? 1)}</div>}
-                <div>
-                  {T.server} {ms(timing.total_ms)} ms{timing.encode_cached ? ` · ${T.cached}` : ''}
-                  {curData?.meta.model?.device ? ` · ${curData.meta.model.device.toUpperCase()}` : ''}
-                </div>
-                {morphData && <div>{T.morphLatency(ms(morphData.clientMs))}</div>}
-                {rcsData && <div>{T.rcsLatency(ms(rcsData.clientMs))}</div>}
-              </div>
-            )}
-            <button type="button" className="btn sm" style={{ alignSelf: 'flex-start' }} data-testid="demo-bench" disabled={bench.busy} title={T.benchHint} onClick={() => void runBench()}>
-              {bench.busy ? T.benchRunning : T.bench}
-            </button>
-            {bench.err && <div className="alert err">{bt(bench.err)}</div>}
-            {bench.res && (
-              <div className="small" data-testid="demo-bench-result">
-                <div className="muted">
-                  {T.benchDevice(bt(bench.res.device_name), bench.res.n_rwg, bench.res.n_exc)} · {T.benchMedian(bench.res.repeats)}
-                </div>
-                <div style={{ fontWeight: 600 }}>
-                  {T.benchSolve}: {ms(bench.res.median.solve_ms)} ms
-                </div>
-                <div>
-                  {T.benchFeatures}: {ms(bench.res.median.features_ms)} ms
-                </div>
-                <div>
-                  {T.benchEncode}: {ms(bench.res.median.encode_ms)} ms
-                </div>
-                <div>
-                  {T.benchHead}: {ms(bench.res.median.head_ms)} ms
-                </div>
-                {bench.res.median.gpu_ms != null && (
-                  <div>
-                    {T.benchGpu}: {ms(bench.res.median.gpu_ms)} ms
-                  </div>
-                )}
-                <div>
-                  {T.benchPerExc}: {ms(bench.res.per_exc_ms)} ms
-                </div>
-              </div>
-            )}
-          </div>
-        </Section>
-      )}
     </>
   );
 
-  const tools = <StageTools view={stageView} onView={setStageView} autoMax={autoMax} exportState={exportState} onExport={(where) => void runExport(where, png)} />;
+  const footer = model ? (
+    <>
+      <button
+        type="button"
+        className="btn block"
+        data-testid="demo-pin"
+        title={T.pinTitle}
+        disabled={!pin && (!cut || rcs.isFetching)}
+        onClick={() => setPinned(pin || !cut || !model ? null : { rcs: cut, freq, pol, model })}
+      >
+        {pin ? T.unpin : T.pin}
+      </button>
+      <button
+        type="button"
+        className="btn primary block"
+        data-testid="design-optimize"
+        onClick={() => navigate('/optimizasyon', { state: { family: fam.id, model, params } satisfies OptimizeStart })}
+      >
+        {T.optimize}
+      </button>
+    </>
+  ) : undefined;
+  const tools = <StageTools view={stageView} onView={setStageView} autoMax={autoMax} exportState={exportState} onExport={() => void runExport(png)} />;
 
   const bar = (max: number | null, title: string, titleDb: string) =>
     max ? <Colorbar colormap={cmap} lo={db ? -range : 0} hi={db ? 0 : max} title={db ? titleDb : title} /> : null;
@@ -578,20 +525,7 @@ function DemoFamilyView(props: { fam: DemoFamily; families: DemoFamily[]; onFami
       section="shape"
       drawer={drawer}
       dock={dock}
-      footer={
-        model ? (
-          <button
-            type="button"
-            className="btn block"
-            data-testid="demo-pin"
-            title={T.pinTitle}
-            disabled={!pin && (!cut || rcs.isFetching)}
-            onClick={() => setPinned(pin || !cut || !model ? null : { rcs: cut, freq, pol, model })}
-          >
-            {pin ? T.unpin : T.pin}
-          </button>
-        ) : undefined
-      }
+      footer={footer}
     >
       {!mesh || !bounds ? (
         <div className="stage-center">{morphErr ? <div className="alert err">{`${T.geomError}: ${morphErr}`}</div> : <Loading text={T.loadingModel} />}</div>

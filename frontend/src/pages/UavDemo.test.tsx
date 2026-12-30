@@ -7,7 +7,7 @@ import type { DemoFamily } from '../api/demo';
 import { parseUavMesh } from '../api/uav';
 import { absoluteParam } from '../lib/demo';
 import { translateBackend } from '../i18n/backend';
-import DemoPage from './DemoPage';
+import DesignPage from './DesignPage';
 
 vi.mock('./demo/DemoScene', () => ({
   DemoScene: (p: { testId?: string; base: { triangles: Uint32Array }; colors: Uint8Array | null; incidence: { phiDeg: number }; overlay?: unknown }) => (
@@ -132,7 +132,7 @@ function renderPage(fam: DemoFamily): Server {
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <DemoPage />
+        <DesignPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );

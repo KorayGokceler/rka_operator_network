@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { bt, getLocale, useT } from '../../i18n';
 import { ApiError } from '../../api/client';
 import { paramsKey, type DemoFamily, type DemoParamSpec, type DemoRcsCut } from '../../api/demo';
@@ -30,33 +31,33 @@ import { usePrefs, useUi } from '../../store/ui';
 import { computeBounds, type Bounds } from '../../three/meshUtils';
 import { DemoScene } from './DemoScene';
 import { RcsCutChart } from './RcsCutChart';
-import { errorText, ms, percentile, STAGE_VIEW, StageTools, useDebounced, useStageExport, useViews, withView, type StagePng } from './common';
+import { errorText, percentile, STAGE_VIEW, StageTools, useDebounced, useStageExport, useViews, withView, type StagePng } from './common';
 import { useShape, useUavJob } from './useUav';
+import type { OptimizeStart } from '../OptimizePage';
 
 const PHI_DEBOUNCE_MS = 120;
 const CHECK_DEBOUNCE_MS = 700;
 const CUT_STEPS = [5, 2, 1, 0.5, 0.2];
-const STAGES: UavStage[] = ['queue', 'mesh', 'model', 'features', 'geometry', 'currents', 'cut'];
 
 const client = `p${Math.random().toString(36).slice(2, 12)}`;
 const deg = (x: number) => `${Number(x.toFixed(1))}°`;
 const dbsm = (x: number) => `${x.toFixed(1).replace('-', '−')} dBsm`;
-const sec = (x: number) => (x < 0.95 ? `${Math.round(1000 * x)} ms` : `${x.toFixed(x < 9.95 ? 1 : 0)} s`);
 const nearest = (xs: number[], x: number) => xs.reduce((b, y) => (Math.abs(y - x) < Math.abs(b - x) ? y : b), xs[0]);
 
-export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFamily: (id: string) => void; device: string }) {
+export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily; families: DemoFamily[]; onFamily: (id: string) => void; device: string }) {
   const i18n = useT();
   const T = i18n.demo;
   const U = T.uav;
   const { fam } = props;
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const cmap = usePrefs((s) => s.colormap);
   const theme = useUi((s) => s.theme);
-  const [modelSel, setModelSel] = useState<string | undefined>(undefined);
+  const [modelSel, setModelSel] = useState<string | undefined>(props.initial?.model ?? undefined);
   const model = modelSel === undefined ? (fam.models[0]?.path ?? null) : modelSel || null;
   const modelInfo = fam.models.find((m) => m.path === model) ?? null;
-  const [startId, setStartId] = useState<string | null>(fam.default_design ?? null);
-  const [raw, setRaw] = useState<Record<string, number>>(() => defaults(fam.params));
+  const [startId, setStartId] = useState<string | null>(props.initial ? null : (fam.default_design ?? null));
+  const [raw, setRaw] = useState<Record<string, number>>(() => props.initial?.params ?? defaults(fam.params));
   const pkey = paramsKey(clampParams(fam.params, raw));
   const params = useMemo(() => clampParams(fam.params, raw), [pkey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [freq, setFreq] = useState(fam.frequencies_hz[Math.floor((fam.frequencies_hz.length - 1) / 2)] ?? 1e9);
@@ -264,18 +265,17 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
             <select aria-label={T.family} data-testid="demo-family" value={fam.id} onChange={(e) => props.onFamily(e.target.value)}>
               {props.families.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {bt(f.name)} — {f.n_designs} {T.designs}, N={f.n_unknowns}
+                  {bt(f.name)}
                 </option>
               ))}
             </select>
           </Field>
           <Field label={T.model}>
             <select aria-label={T.model} data-testid="demo-model" value={model ?? ''} onChange={(e) => setModelSel(e.target.value)}>
-              <option value="">{T.captionNone}</option>
+              {!fam.models.length && <option value="">{T.captionNone}</option>}
               {fam.models.map((m) => (
                 <option key={m.path} value={m.path}>
-                  {m.name} ({m.match ? T.match[m.match] : ''}
-                  {m.val_loss != null ? ` · val ${m.val_loss.toPrecision(2)}` : ''})
+                  {m.name}
                 </option>
               ))}
             </select>
@@ -317,9 +317,6 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
             </button>
           )}
           {randomErr && <div className="alert err">{randomErr}</div>}
-          <div className="small faint">
-            {T.device}: {props.device.toUpperCase()}
-          </div>
         </div>
       </Section>
 
@@ -413,19 +410,6 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
         </div>
       </Section>
 
-      {job && (
-        <Section id="time" title={U.time} value={sec(Object.values(job.stages).reduce((a, b) => a + b, 0))}>
-          <div className="small muted" data-testid="uav-times">
-            {STAGES.filter((s) => (job.stages[s] ?? 0) >= 0.005).map((s) => (
-              <div key={s} className="row" style={{ justifyContent: 'space-between' }}>
-                <span>{U.stageShort[s]}</span>
-                <span>{sec(job.stages[s]!)}</span>
-              </div>
-            ))}
-            {curData?.meta.timings.model_ms != null && <div style={{ marginTop: 8 }}>{U.perAngle(ms(curData.meta.timings.model_ms))}</div>}
-          </div>
-        </Section>
-      )}
     </>
   );
 
@@ -486,6 +470,11 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
       {!entry && !(running && jobHere) && (
         <button type="button" className="btn primary block" data-testid="uav-compute" disabled={!canStart} onClick={compute}>
           {model ? U.compute : U.showSolver}
+        </button>
+      )}
+      {model && (
+        <button type="button" className={`btn block ${entry && !running ? 'primary' : ''}`} data-testid="design-optimize" onClick={() => navigate('/optimizasyon', { state: { family: fam.id, model, params } satisfies OptimizeStart })}>
+          {T.optimize}
         </button>
       )}
     </>
@@ -695,7 +684,7 @@ export function UavDemo(props: { fam: DemoFamily; families: DemoFamily[]; onFami
             ))}
         </div>
       )}
-      <StageTools view={stageView} onView={setStageView} autoMax={autoMax} exportState={exportState} onExport={(where) => void runExport(where, png)} />
+      <StageTools view={stageView} onView={setStageView} autoMax={autoMax} exportState={exportState} onExport={() => void runExport(png)} />
     </Workspace>
   );
 }

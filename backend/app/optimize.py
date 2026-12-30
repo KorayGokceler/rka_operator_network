@@ -36,6 +36,7 @@ from .storage import jsonable, read_json, write_json_atomic
 log = logging.getLogger("rka.optimize")
 
 MAX_EVALUATIONS = 20_000
+DIFFERENT = 0.1                # share of a variable's range that makes two designs different
 TOP = 12                       # designs returned with a run
 CONVERGED_SPREAD = 0.004       # of the ranges
 APART_VIOLATION = 10.0         # a design whose parts do not touch: worse than any volume violation
@@ -295,6 +296,23 @@ class Run:
             write_json_atomic(self.folder / "run.json", jsonable(self.data))
 
 
+def distinct(designs: list[dict[str, Any]], variables: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+    """The best allowed designs that really differ: some variable is DIFFERENT of its range away from every better one.
+    A converged search ends in many copies of one shape; checking those with the solver would tell nothing new."""
+    ok = sorted((x for x in designs if not x["violation"] and x["value_dbsm"] is not None), key=lambda x: x["score"])
+    if not ok:
+        return []
+    width = np.array([max(v["hi"] - v["lo"], 1e-300) for v in variables])
+    P = np.array([[x["params"][v["name"]] for v in variables] for x in ok]) / width
+    top: list[int] = []
+    for i in range(len(ok)):
+        if not top or np.abs(P[top] - P[i]).max(1).min() > DIFFERENT:
+            top.append(i)
+            if len(top) >= count:
+                break
+    return [ok[i] for i in top]
+
+
 class Optimizer:
     """The runs of one data folder."""
 
@@ -474,7 +492,7 @@ class Optimizer:
             c = run.data.setdefault("curves", {})
             c[str(e["n"])] = e["curves"]
             if len(c) > 3 * TOP:
-                keep = sorted((x for x in run.data["designs"] if str(x["n"]) in c), key=lambda x: x["score"])[:TOP]
+                keep = distinct([x for x in run.data["designs"] if str(x["n"]) in c], run.data["request"]["variables"], 2 * TOP)
                 run.data["curves"] = {str(x["n"]): c[str(x["n"])] for x in keep}
 
     # -- read
@@ -488,14 +506,7 @@ class Optimizer:
             rate = d["seconds"] / d["evaluated"] if d["evaluated"] else None
             out["seconds_left"] = rate * max(0, total - d["evaluated"]) if rate and d["state"] == "running" else None
             if full:
-                ok = sorted((x for x in d["designs"] if not x["violation"] and x["value_dbsm"] is not None), key=lambda x: x["score"])
-                top: list[dict[str, Any]] = []
-                for x in ok:                                 # designs that really differ
-                    if all(any(abs(x["params"][k] - y["params"][k]) > 0.02 * (v["hi"] - v["lo"])
-                               for v in d["request"]["variables"] for k in (v["name"],)) for y in top):
-                        top.append(dict(x, curves=d.get("curves", {}).get(str(x["n"]))))
-                    if len(top) >= TOP:
-                        break
+                top = [dict(x, curves=d.get("curves", {}).get(str(x["n"]))) for x in distinct(d["designs"], d["request"]["variables"], TOP)]
                 out["top"] = top
                 out["history"] = list(d["history"])
                 out["points"] = [[x["n"], x["value_dbsm"], x["generation"]] for x in d["designs"]

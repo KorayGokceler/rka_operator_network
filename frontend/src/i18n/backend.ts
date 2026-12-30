@@ -7,6 +7,24 @@
  */
 type Rule = readonly [string, string];
 
+const OPTIMIZE: Rule[] = [
+  // backend/app/optimize.py, routers/optimize.py
+  ['Bu arama bulunamadı', 'This search was not found'],
+  ['Bu model başka bir veri setiyle eğitildi', 'This model was trained on another dataset'],
+  ['Bir arama sürüyor; önce onu durdurun', 'A search is running; stop it first'],
+  ['Başlangıç tasarımının ağı kurulamadı; başka bir başlangıç seçin', 'The starting design could not be meshed; choose another start'],
+  ['Süren arama silinemez; önce durdurun', 'A running search cannot be deleted; stop it first'],
+  ['Bu tasarım bulunamadı', 'This design was not found'],
+  ['Bu sınırlar içinde uygun tasarım bulunamadı; sınırları genişletin', 'No allowed design was found within these bounds; widen them'],
+  ['Ekran kartının belleği yetmedi', 'The graphics card ran out of memory'],
+  ['Arama beklenmedik biçimde durdu: {}', 'The search stopped unexpectedly: {}'],
+  ['Bu kurulumda çözücü yok; doğrulama yapılamaz', 'This installation has no solver, so designs cannot be checked'],
+  ['Bu aramanın veri seti artık yok', 'The dataset of this search is no longer there'],
+  ['Doğrulama yalnız tek yükseliş açılı veri setlerinde var', 'Checking works only for datasets with one elevation angle'],
+  ['açı aralığı {}° ile {}° arasında olmalı', 'the angle range must lie between {}° and {}°'],
+  ['frekans modelin eğitildiği aralığın dışında: {} GHz', 'the frequency is outside the training range of the model: {} GHz'],
+];
+
 const PROGRESS: Rule[] = [
   // geometry processing (python/rka_py/geometry/cad.py, backend/app/geom_worker.py, geom_jobs.py)
   ['Sırada bekliyor', 'Waiting in the queue'],
@@ -604,7 +622,7 @@ const RANGE: Rule[] = [
   ['solver.max_iter {} aralığında olmalı', 'solver.max_iter must be in {}'],
 ];
 
-export const BACKEND_RULES: readonly Rule[] = [...PROGRESS, ...GEOMETRY, ...JOBS, ...DATA, ...TRAINING, ...CONFIG, ...RANGE, ...GENERIC];
+export const BACKEND_RULES: readonly Rule[] = [...OPTIMIZE, ...PROGRESS, ...GEOMETRY, ...JOBS, ...DATA, ...TRAINING, ...CONFIG, ...RANGE, ...GENERIC];
 
 const HOLE = /\{(;|\d*)\}/g;
 const exact = new Map<string, string>();

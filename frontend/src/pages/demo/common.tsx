@@ -2,7 +2,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { bt, getLocale, getT, useT } from '../../i18n';
 import { ApiError } from '../../api/client';
-import { savePng } from '../../api/exports';
 import { loadPlotly, PLOT_COLORS } from '../../charts/PlotlyChart';
 import { ColormapField } from '../../components/ColormapField';
 import { Menu } from '../../components/Shell';
@@ -76,7 +75,7 @@ export function StageTools(props: {
   onView: (v: StageView) => void;
   autoMax: number | null;
   exportState: ExportState;
-  onExport: (where: 'drive' | 'download') => void;
+  onExport: () => void;
 }) {
   const i18n = useT();
   const T = i18n.demo;
@@ -106,11 +105,8 @@ export function StageTools(props: {
         <ColormapField />
       </Menu>
       <Menu label={i18n.shell.more} icon="more" closeOnClick>
-        <button type="button" className="menu-item" data-testid="demo-export-download" disabled={exportState.busy} onClick={() => props.onExport('download')}>
+        <button type="button" className="menu-item" data-testid="demo-export-download" disabled={exportState.busy} onClick={props.onExport}>
           {T.exportDownload}
-        </button>
-        <button type="button" className="menu-item" data-testid="demo-export-drive" disabled={exportState.busy} title={T.exportDriveTitle} onClick={() => props.onExport('drive')}>
-          {T.exportDrive}
         </button>
       </Menu>
     </div>
@@ -170,21 +166,16 @@ async function stagePng(p: StagePng): Promise<{ blob: Blob; stem: string }> {
   return { blob, stem: fileStem([...p.stem, stamp]) };
 }
 
-/** PNG of the stage to the export folder of the server (Drive) or as a download. */
-export function useStageExport(): [ExportState, (where: 'drive' | 'download', png: StagePng) => Promise<void>] {
+/** PNG of the stage as a download. */
+export function useStageExport(): [ExportState, (png: StagePng) => Promise<void>] {
   const [state, setState] = useState<ExportState>({ busy: false, msg: null, err: false });
-  const run = async (where: 'drive' | 'download', png: StagePng) => {
+  const run = async (png: StagePng) => {
     const T = getT().demo;
     setState({ busy: true, msg: T.exporting, err: false });
     try {
       const { blob, stem } = await stagePng(png);
-      if (where === 'download') {
-        downloadBlob(blob, `${stem}.png`);
-        setState({ busy: false, msg: null, err: false });
-      } else {
-        const r = await savePng(blob, stem);
-        setState({ busy: false, msg: T.exported(r.path), err: false });
-      }
+      downloadBlob(blob, `${stem}.png`);
+      setState({ busy: false, msg: null, err: false });
     } catch (e) {
       setState({ busy: false, msg: `${T.exportError}: ${errorText(e)}`, err: true });
     }
