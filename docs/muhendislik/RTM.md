@@ -261,6 +261,10 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_train_query.py` | 8 |
 | `surrogate/tests/test_warmstart_bench.py` | 7 |
 | `tests/integration/test_rka_solve.py` | 8 |
+| `tools/release/tests/test_checks.py` | 3 |
+| `tools/release/tests/test_make_str.py` | 3 |
+| `tools/release/tests/test_make_svd.py` | 2 |
+| `tools/release/tests/test_openapi.py` | 2 |
 | `tools/rka/tests/test_entry.py` | 7 |
 | `tools/rka/tests/test_host.py` | 16 |
 | `tools/rka/tests/test_run.py` | 16 |

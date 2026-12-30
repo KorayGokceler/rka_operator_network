@@ -1,6 +1,9 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-14 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](../KULLANIM_KILAVUZU.md) ve [muhendislik/](../muhendislik/README.md) belgelerine bakın.
+
 # Hybrid "model + MLFMA to tolerance": how much Krylov work does a surrogate warm start save?
 
-Branch `surrogate/hybrid-warmstart`. Tool: `surrogate/rka_surrogate/tools/warmstart_bench.py` (+ `tools/zdump.cpp`,
+Branch `surrogate/hybrid-warmstart`. Tool: `surrogate/rka_surrogate/tools/warmstart_bench.py` (+ `surrogate/rka_surrogate/tools/zdump.cpp`,
 test `surrogate/tests/test_warmstart_bench.py`).
 
 ## Summary

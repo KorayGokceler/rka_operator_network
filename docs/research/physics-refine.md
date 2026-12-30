@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-14 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](../KULLANIM_KILAVUZU.md) ve [muhendislik/](../muhendislik/README.md) belgelerine bakın.
+
 # Physics refinement dial: model guess + a fixed, small number of MLFMA/GMRES iterations
 
 Question: between "model only" (free, ~35 % current error) and "full MLFMA" (tol 1e-3, ~0.3 % current error), how

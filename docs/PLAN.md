@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-01 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md) ve [muhendislik/](muhendislik/README.md) belgelerine bakın.
+
 # RKA (RCS) Tam Dalga Çözücü — Proje Planı
 
 PEC hedefler için 3B tam dalga RCS çözücüsü: **RWG tabanlı MoM (EFIE/MFIE/CFIE)** +
@@ -44,7 +47,7 @@ Konvansiyonlar (zaman, açı, polarizasyon, RCS tanımı): `docs/CONVENTIONS.md`
 | 3 | Ölçek | 1M bilinmeyen, bellek/hız optimizasyonu, SAI ön koşullayıcı |
 | 4 | İleri | MPI/GPU, frekans taraması, ISAR, operatör ağı için veri seti üretimi |
 
-## Durum (Faz 1 tamamlandı)
+## Durum (Faz 1 sonu, 1 Aralık 2026 kaydı; sonrasında eklenenler CHANGELOG.md dosyasında)
 
 **1M bilinmeyen kabul testi geçti** — PEC küre, N = 1.004.670, CFIE, MLFMA (9 seviye), 4 çekirdek:
 toplam 141 s, tepe bellek 7.2 GB (hedef ≤ 12 GB), GMRES+SAI 23 iterasyon, monostatik RCS hatası

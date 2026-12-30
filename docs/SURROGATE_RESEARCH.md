@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-17 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md) ve [muhendislik/](muhendislik/README.md) belgelerine bakın.
+
 # Surrogate araştırması: bu problem için hangi sinir operatörü?
 
 Bu belge üç şey içeriyor. Literatür taraması, bizim probleme uygulanan karşılaştırmalı analiz, ve **TRUBA/Colab'da

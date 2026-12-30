@@ -103,7 +103,7 @@ Every preconditioner reports `memory_bytes()` (and `setup_seconds()`).
 
 ## Tests and benchmark
 
-`ctest` target `rka_solver_tests` (31 tests): dense diagonally dominant and complex-symmetric
+`ctest` target `rka_solver_tests` (33 tests): dense diagonally dominant and complex-symmetric
 systems, 2D/3D Helmholtz-like sparse matrices (vs. `SparseLU`), restart behaviour, initial
 guess, cancellation (callback and stop flag), monotone GMRES history, FGMRES with a variable
 (inner-solve) preconditioner, exactness of the preconditioners on structured matrices

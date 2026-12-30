@@ -1,6 +1,10 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-24 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md) ve [muhendislik/](muhendislik/README.md) belgelerine bakın.
+
 # Gradyan tabanlı RKA + aerodinamik şekil optimizasyonu: plan
 
-Durum: öneri. Buradaki hiçbir adım henüz uygulanmadı. Ölçülmüş sayılar "ölçüldü", diğerleri "öngörü" diye işaretli.
+Durum: öneri. Bu plandaki gradyan ve aerodinamik zinciri uygulanmadı. Ayrı olarak, genetik algoritmayla RCS araması
+üründe vardır (`backend/app/genetic.py`, `backend/app/optimize.py`). Ölçülmüş sayılar "ölçüldü", diğerleri "öngörü" diye işaretli.
 
 ## 1. Hedef
 
@@ -27,7 +31,7 @@ kısıtlı bir optimizasyon; sonunda **gerçek çözücülerle doğrulama**.
 | ağ -> akım -> uzak alan -> sigma | `abupt.py`, `farfield.py` | torch; çıkarım yolu `no_grad`, türevli bir yol eklenmeli |
 | gerçek çözücü (CFIE, MLFMA) | `core/`, `apps/` | türev yok; sonlu fark, ileride adjoint |
 | aerodinamik | yok | yok |
-| optimizasyon | yok | yok |
+| optimizasyon | genetik algoritma (`backend/app/optimize.py`); gradyan tabanlı yok | gradyan yok |
 
 Ağ bağlantısının tasarımlar arasında sabit olması büyük avantaj: köşe noktaları p'nin düzgün bir fonksiyonu.
 
