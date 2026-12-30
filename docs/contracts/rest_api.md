@@ -233,3 +233,66 @@ Job object:
   (incidence from θi = 0 per CONVENTIONS.md; bistatic angle measured as observation θ)
 - `GET /api/reference/mie/sweep?radius_m=1&f_start=1e7&f_stop=1e9&n=400` →
   `{"frequency_hz":[..],"ka":[..],"sigma_dbsm":[..]}` (monostatic vs frequency)
+
+## Further routes
+
+Short index of the routes not described above. Parameters and input fields of every route:
+[openapi.json](openapi.json) (written by `tools/release/make_openapi.py`; a test compares it with the application).
+
+| Route | Purpose |
+|---|---|
+| `GET /api/system/usage` | processor, memory and GPU load with a short history |
+| `GET /api/targets` | machines a solve or a training can run on |
+| `GET /api/datasets` | data set files and trained models found in the dataset folders |
+| `GET /api/datasets/catalog` | every design of every data set file (one table) |
+| `GET /api/datasets/designs` | designs of one file |
+| `POST /api/datasets/import` | designs of a file as finished jobs, optionally with the model prediction |
+| `GET /api/library` | data sources: folders and the state of the Google Drive connection |
+| `GET /api/library/browse` | folders and data set files of this computer, for choosing a source |
+| `POST /api/library/folders` | add a folder |
+| `POST /api/library/folders/remove` | take a folder off the list (files stay) |
+| `POST /api/library/drive/client` | store the Google OAuth client file of this installation |
+| `POST /api/library/drive/connect` | address of Google's page for choosing files |
+| `POST /api/library/drive/cancel` | stop a sign-in or a download |
+| `GET /api/training/options` | presets, devices and data set folders offered by the training page |
+| `GET /api/training/config` | full configuration of a preset |
+| `POST /api/training/model-size` | size of a model configuration |
+| `POST /api/training/staging` | which files would be copied to fast local storage |
+| `POST /api/training/autotune` | settings for the hardware and the data set |
+| `GET /api/training/autotune/{probe_id}` | state of a speed measurement |
+| `DELETE /api/training/autotune/{probe_id}` | cancel it |
+| `GET /api/training/runs` | list of trainings |
+| `POST /api/training/runs` | start a training (`config`, if given, must be a complete configuration) |
+| `GET /api/training/runs/{rid}` | state and evaluation of one training |
+| `GET /api/training/runs/{rid}/metrics` | logged values |
+| `GET /api/training/runs/{rid}/log` | log lines |
+| `GET /api/training/runs/{rid}/config` | configuration used |
+| `POST /api/training/runs/{rid}/stop` | stop, keeping the model reached |
+| `POST /api/training/runs/{rid}/resume` | continue from the last checkpoint |
+| `GET /api/demo/families` | design families that have a data set or a model (design and optimisation pages) |
+| `GET /api/demo/families/{fid}/mesh.bin` | base mesh of a family |
+| `GET /api/demo/families/{fid}/val` | validation designs of a model |
+| `POST /api/demo/morph` | vertex positions for parameter values |
+| `POST /api/demo/predict` | predicted surface current and RCS cut |
+| `POST /api/demo/benchmark` | timing of one prediction over all excitations |
+| `POST /api/demo/warmup` | load a model ahead of the first request |
+| `GET /api/demo/uav/families/{fid}/designs` | data set designs of a family meshed per design |
+| `GET /api/demo/uav/families/{fid}/designs/{did}` | solver results of one of them |
+| `GET /api/demo/uav/families/{fid}/random` | a random buildable design |
+| `GET /api/demo/uav/families/{fid}/finished` | results already computed |
+| `POST /api/demo/uav/warm` | load a model ahead of the first request |
+| `POST /api/demo/uav/shape` | preview shape for parameter values |
+| `POST /api/demo/uav/check` | whether a parameter combination can be built |
+| `POST /api/demo/uav/compute` | mesh a design and predict its current (a job) |
+| `GET /api/demo/uav/jobs/{jid}` | state of that job |
+| `POST /api/demo/uav/jobs/{jid}/cancel` | cancel it |
+| `GET /api/demo/uav/meshes/{key}.bin` | mesh of a computed design |
+| `POST /api/demo/uav/current` | current of a computed design for another angle or polarisation |
+| `GET /api/optimize/runs` | list of design searches |
+| `POST /api/optimize/runs` | start a search |
+| `GET /api/optimize/runs/{rid}` | state and candidates of a search |
+| `DELETE /api/optimize/runs/{rid}` | delete it |
+| `POST /api/optimize/runs/{rid}/stop` | stop it, keeping what was found |
+| `POST /api/optimize/runs/{rid}/verify` | solve chosen candidates with the solver |
+| `GET /api/exports` | folder PNG exports go to |
+| `POST /api/exports/png` | save a PNG image there |
