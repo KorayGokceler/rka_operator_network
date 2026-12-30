@@ -49,6 +49,8 @@ sonra konur.
 
 - Tek sürüm numarası; testleri grup grup çalıştıran `tools/run_tests.py` ve sürekli tümleştirme tanımı.
 - Kullanım kılavuzu, veri seti hazırlama kılavuzu, gereksinimler ve izlenebilirlik, test planı ve raporu, sürüm tanımı.
+- Yazılım tasarım tanımı, arayüz dizini ve `openapi.json`, doğrulama ve geçerlilik sınırları belgesi, kalite ve
+  yapılandırma planları.
 
 ### Bilinen sorunlar
 
@@ -66,3 +68,4 @@ sonra konur.
 | BS-10 | Yaklaşık 1 milyon bilinmeyenli çözüm yalnız bir kez, bir kürede ölçüldü | |
 | BS-11 | Vekil modelin ağı tasarımdan tasarıma değişen ailelerdeki davranışı sınırlı sınandı | sonuçları çözücüyle doğrulayın |
 | BS-12 | Bağımlılık sürümleri tam kilitli değil; aynı kaynaktan iki kurulum farklı paket sürümleri alabilir | sürüm tanımındaki paket listesini saklayın |
+| BS-13 | Açık yüzeylerde (EFIE) yinelemeli çözücü yakınsamayabilir (0,5 m levha, 3 GHz örneğinde gözlendi) | küçük problemlerde çözücü olarak **Doğrudan (LU)** seçin |
