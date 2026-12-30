@@ -42,6 +42,7 @@ class Options:
     dry_run: bool = False
     timeout: float = 180.0
     python: Optional[str] = None
+    hardening: bool = True       # docker: no capabilities, no new privileges, read-only image (--no-hardening)
 
 
 # ------------------------------------------------------------------------------------------------ remembered start
@@ -129,6 +130,9 @@ def build_command(h: Host, repo: Path, image: str, gpu: bool) -> list[str]:
 
 def docker_command(h: Host, o: Options, d: hw.Docker, gpu: bool, user: Optional[str]) -> list[str]:
     cmd = ["docker", "run", "-d", "--init", "--name", o.name, "-p", f"127.0.0.1:{o.port}:8000", "--shm-size", "4g"]
+    if o.hardening:              # the application writes /data, /work and /tmp only
+        cmd += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "4096", "--read-only",
+                "--tmpfs", "/tmp"]
     if gpu:
         cmd += ["--device", "nvidia.com/gpu=all"] if d.gpu == "cdi" else ["--gpus", "all"]
     if user:
