@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
   MeshTopology topo = build_topology(m);
   RwgBasis rwg = build_rwg(m, topo);
   double t1 = now();
-  std::printf("mesh: R=%.3f lambda, Nt=%ld N=%ld  (setup %.3fs), threads=%d\n", radius, (long)m.n_triangles(), (long)rwg.size(), t1 - t0, threads);
+  std::printf("mesh: R=%.3f lambda, Nt=%ld N=%ld  (setup %.3fs), threads=%d\n", radius, static_cast<long>(m.n_triangles()), static_cast<long>(rwg.size()), t1 - t0, threads);
 
   AssemblyOptions opt;
   opt.num_threads = threads;

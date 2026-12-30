@@ -91,7 +91,7 @@ SphereResult run_sphere(double ka, Formulation f, double ppw = 10.0, double alph
 }
 
 void report(const char* name, double ka, const SphereResult& r) {
-  std::printf("[sphere] %-5s ka=%.1f N=%ld mono_err=%.3f dB  rmsE=%.3f dB  rmsH=%.3f dB  fill=%.2fs lu=%.2fs\n", name, ka, (long)r.N,
+  std::printf("[sphere] %-5s ka=%.1f N=%ld mono_err=%.3f dB  rmsE=%.3f dB  rmsH=%.3f dB  fill=%.2fs lu=%.2fs\n", name, ka, static_cast<long>(r.N),
               r.mono_err_db, r.rms_E, r.rms_H, r.fill_s, r.lu_s);
 }
 }  // namespace
@@ -155,7 +155,7 @@ TEST(Assembler, DefaultOptionsAccuracyVsReference) {
     Assembler A(s.mesh, s.rwg, k, f), R(s.mesh, s.rwg, k, f, 0.5, ref);
     const MatrixXc Za = A.assemble_dense(), Zr = R.assemble_dense();
     const double rel = (Za - Zr).norm() / Zr.norm();
-    std::printf("[assembler] %s default-vs-reference relative Frobenius error %.2e (N=%ld)\n", to_string(f).c_str(), rel, (long)A.size());
+    std::printf("[assembler] %s default-vs-reference relative Frobenius error %.2e (N=%ld)\n", to_string(f).c_str(), rel, static_cast<long>(A.size()));
     EXPECT_LT(rel, 1e-3);
   }
 }
@@ -165,7 +165,7 @@ TEST(Sphere, Convergence) {
     for (double ppw : {10.0, 15.0, 20.0, 30.0}) {
       if (ka == 3.0 && ppw > 20) continue;
       auto r = run_sphere(ka, Formulation::CFIE, ppw);
-      std::printf("[sphere] CFIE ka=%.0f ppw=%.0f N=%ld mono=%.3f rmsE=%.3f rmsH=%.3f\n", ka, ppw, (long)r.N, r.mono_err_db, r.rms_E, r.rms_H);
+      std::printf("[sphere] CFIE ka=%.0f ppw=%.0f N=%ld mono=%.3f rmsE=%.3f rmsH=%.3f\n", ka, ppw, static_cast<long>(r.N), r.mono_err_db, r.rms_E, r.rms_H);
     }
 }
 TEST(Sphere, EfieKa1) {
@@ -254,7 +254,7 @@ TEST(Plate, BroadsideMonostaticVsPO) {
   const PlaneWave ws[2] = {{0.0, 0.0, Polarization::Theta}, {0.0, 0.0, Polarization::Phi}};
   auto r = solver.monostatic(ws);
   const double po = 4 * PI * std::pow(9.0, 2) / 1.0;  // 4 pi A^2 / lambda^2
-  std::printf("[plate] N=%ld  sigma_theta=%.2f dBsm  sigma_phi=%.2f dBsm  PO=%.2f dBsm\n", (long)s.rwg.size(), dB(r[0].sigma_theta),
+  std::printf("[plate] N=%ld  sigma_theta=%.2f dBsm  sigma_phi=%.2f dBsm  PO=%.2f dBsm\n", static_cast<long>(s.rwg.size()), dB(r[0].sigma_theta),
               dB(r[1].sigma_phi), dB(po));
   EXPECT_NEAR(dB(r[0].sigma_theta), dB(po), 1.0);
   EXPECT_NEAR(dB(r[1].sigma_phi), dB(po), 1.0);
