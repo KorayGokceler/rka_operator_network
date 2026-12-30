@@ -537,6 +537,17 @@ export const en: Strings = {
       shown: 'shown',
     },
     job: 'Analysis',
+    warnings: {
+      notConverged: (n, all) => `${n} of ${all} excitations did not converge; do not rely on the values at these angles:`,
+      more: (n) => `and ${n} more`,
+      residual: (worst, tol) => `Largest residual ${worst} (tolerance ${tol}). Raise the maximum number of iterations and solve again.`,
+      meshCoarse: (n) => `The mesh is coarse for this frequency: longest edge λ/${n} (λ/8 or finer is needed). Accuracy may suffer.`,
+      openMesh: (n) => `The surface is not closed (${n} boundary edges): solved as a thin conducting sheet. Repair the mesh if the body should be closed.`,
+      mockSolver: 'This result was made by the stand-in solver: the numbers are not real.',
+      checkFailed: 'The result file could not be checked: convergence and mesh state are unknown.',
+      mark: 'not converged',
+      count: (n) => `${n} ${n === 1 ? 'warning' : 'warnings'}`,
+    },
   },
   training: {
     nav: 'Model training',

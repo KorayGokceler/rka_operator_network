@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional, TextIO
 
 from .geometry_service import now_iso
+from .results_checks import result_warnings
 from .settings import Settings
 from .storage import Store, read_json, write_json_atomic
 from .targets import (SOLVER_LOG, SOLVER_OUT, Handle, JobSpec, JobState, Target, TargetError, TargetRegistry,
@@ -269,6 +270,16 @@ class JobManager:
         subs = self._subs.get(job_id)
         if subs:
             subs.discard(q)
+
+    async def add_warnings(self, job: dict[str, Any]) -> dict[str, Any]:
+        """Warnings of a completed job that has none yet (imported from a data set, or finished by an earlier
+        version): derived from its result file once and kept."""
+        if job["status"] == "completed" and "warnings" not in job:
+            result = self.store.job_dir(job["id"]) / "result.h5"
+            if result.is_file():
+                job["warnings"] = await asyncio.to_thread(result_warnings, result)
+                self.store.save_job(job)
+        return job
 
     def delete(self, job_id: str) -> None:
         """Remove a finished job from disk and memory."""
@@ -582,6 +593,7 @@ class JobManager:
                 if not job.get("summary"):
                     job["summary"] = {"seconds": info.get("total_seconds"),
                                       "peak_memory_bytes": info.get("peak_memory_bytes")}
+                job["warnings"] = await asyncio.to_thread(result_warnings, result)
                 self._finish(job, "completed", None)
                 return
             self._finish(job, "failed", f"Sonuç dosyası geçersiz: {info}")

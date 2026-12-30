@@ -4,6 +4,7 @@ import { useT } from '../i18n';
 import { useGeometries, useJob, useJobs } from '../api/hooks';
 import { Empty, Loading, Tabs } from '../components/ui';
 import { Section, Workspace } from '../components/Shell';
+import { ResultWarnings } from '../components/ResultWarnings';
 import { JobSummary } from './results/SummaryCard';
 import { RcsTab } from './results/RcsTab';
 import { CurrentsTab } from './results/CurrentsTab';
@@ -47,6 +48,7 @@ function JobResults({ id }: { id: string }) {
     <Workspace
       title={i18n.results.title}
       scroll={scroll}
+      notice={<ResultWarnings warnings={job.warnings} className="on-stage" />}
       drawer={
         <>
           <Section id="job" title={i18n.results.job} value={job.name}>

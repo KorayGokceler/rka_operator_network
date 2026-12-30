@@ -544,6 +544,18 @@ export const tr = {
       shown: 'gösterilen',
     },
     job: 'Analiz',
+    /** what a reader of a result has to know (codes of the server) */
+    warnings: {
+      notConverged: (n: number, all: number) => `${all} uyarımın ${n} tanesi yakınsamadı; bu açılardaki değerlere güvenmeyin:`,
+      more: (n: number) => `ve ${n} tane daha`,
+      residual: (worst: string, tol: string) => `En büyük rezidü ${worst} (tolerans ${tol}). En fazla iterasyon sayısını artırıp yeniden çözün.`,
+      meshCoarse: (n: string) => `Ağ bu frekans için kaba: en uzun kenar λ/${n} (λ/8 veya daha ince olmalı). Doğruluk düşebilir.`,
+      openMesh: (n: number) => `Yüzey kapalı değil (${n} sınır kenarı): ince, iletken levha olarak çözüldü. Cisim kapalı olmalıysa ağı onarın.`,
+      mockSolver: 'Bu sonuç deneme çözücüsüyle üretildi: sayılar gerçek değildir.',
+      checkFailed: 'Sonuç dosyası denetlenemedi: yakınsama ve ağ durumu bilinmiyor.',
+      mark: 'yakınsamadı',
+      count: (n: number) => `${n} uyarı`,
+    },
   },
   training: {
     nav: 'Model eğitimi',

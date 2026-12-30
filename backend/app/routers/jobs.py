@@ -88,14 +88,17 @@ async def create_job(body: JobCreate, request: Request) -> dict[str, Any]:
 
 
 @router.get("")
-def list_jobs(request: Request) -> list[dict[str, Any]]:
+async def list_jobs(request: Request) -> list[dict[str, Any]]:
     st = get_state(request)
+    for job in list(st.store.jobs.values()):
+        await st.manager.add_warnings(job)
     return sorted(st.store.jobs.values(), key=lambda j: j["created_at"], reverse=True)
 
 
 @router.get("/{jid}")
-def get_job(jid: str, request: Request) -> dict[str, Any]:
-    return _get(get_state(request), jid)
+async def get_job(jid: str, request: Request) -> dict[str, Any]:
+    st = get_state(request)
+    return await st.manager.add_warnings(_get(st, jid))
 
 
 @router.delete("/{jid}")

@@ -1075,6 +1075,17 @@ input[type='radio'] {
   font-size: 13px;
   color: var(--warn);
 }
+.result-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.result-warnings.on-stage {
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--border);
+  max-height: 30%;
+  overflow: auto;
+}
 .alert.err {
   color: var(--err);
 }
