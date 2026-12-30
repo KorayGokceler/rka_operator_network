@@ -155,7 +155,8 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
         title={
           <span className="row" style={{ gap: 8 }}>
             <span className="mono">{r.name}</span>
-            <RunStatusBadge s={r.status} />
+            {/* a model that was only added has no run state: "unknown" would read like an error */}
+            {!(r.source === 'external' && r.status === 'unknown') && <RunStatusBadge s={r.status} />}
             {r.source === 'external' && <span className="badge cancelled">{t.external}</span>}
           </span>
         }

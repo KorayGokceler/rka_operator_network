@@ -92,7 +92,12 @@ function Studio({ families, id, handed }: { families: DemoFamily[]; id: string |
     setModelSel(null);
     setForm(initialForm(f));
   };
-  const active = runs.data?.find((r) => r.state === 'running') ?? null;
+  // the open run is polled faster than the list: once it has ended it no longer counts as running
+  const active = runs.data?.find((r) => r.state === 'running' && !(run.data?.id === r.id && run.data.state !== 'running')) ?? null;
+  const runState = run.data?.state;
+  useEffect(() => {
+    if (runState && runState !== 'running') void qc.invalidateQueries({ queryKey: ['optimize', 'runs'] });
+  }, [runState, qc]);
   const problem = !model ? 'model' : formProblem(form, fam);
   const nOn = fam.params.filter((p) => form.variables[p.name]?.on).length;
 
@@ -442,8 +447,8 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
       <div className="opt-stats">
         <Stat label={T.startValue} value={db(base?.value_dbsm)} unit="dBsm" />
         <Stat label={chosen && run.best && chosen.n !== run.best.n ? T.designN(chosen.n) : T.bestValue} value={db(chosen?.value_dbsm)} unit="dBsm" testId="opt-best" />
-        <Stat label={T.change} value={gain == null ? '–' : signed(gain)} unit="dB" note={T.byModel} />
-        <Stat label={T.change} value={vb != null && vc != null ? signed(vc - vb) : '–'} unit="dB" note={vb != null && vc != null ? T.bySolver : T.notChecked} testId="opt-solver-gain" />
+        <Stat label={T.changeModel} value={gain == null ? '–' : signed(gain)} unit="dB" note={T.byModel} />
+        <Stat label={T.changeSolver} value={vb != null && vc != null ? signed(vc - vb) : '–'} unit="dB" note={vb != null && vc != null ? T.bySolver : T.notChecked} testId="opt-solver-gain" />
       </div>
       <ModelNote accuracy={fam?.models.find((m) => m.path === run.request.model)?.accuracy} />
       {disagree.length > 0 && (

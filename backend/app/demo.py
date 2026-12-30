@@ -176,6 +176,14 @@ class ShardMeta:
     remesh: Optional[dict[str, Any]] = None
 
 
+def _family_name(m: ShardMeta) -> str:
+    """Name shown for a family: what the body is and its band, never the internal profile id."""
+    from rka_py.geometry.families import kind_of_params
+    kind = {"aircraft": "Uçak", "ship": "Gemi", "uav": "İHA"}.get(kind_of_params(m.param_names) or "", "Parametrik gövde")
+    lo, hi = float(np.min(m.freqs)) / 1e9, float(np.max(m.freqs)) / 1e9
+    return f"{kind}, {lo:g} GHz" if lo == hi else f"{kind}, {lo:g}–{hi:g} GHz"
+
+
 def _remesh_info(a: Any, names: list[str]) -> Optional[dict[str, Any]]:
     """{base_geometry, scale, mesh_edge_m} of a shard whose designs have their own meshes (uav), else None."""
     from rka_py.geometry.families import kind_of_params
@@ -920,11 +928,13 @@ class DemoService:
                                         "params": [float(r.get("params", {}).get(n, 0.0)) for n in m.param_names],
                                         "freqs": [float(x) for x in (r.get("frequencies_hz") or [])]})
                 m0 = metas[0]
-                name = m0.profile or Path(m0.path).stem
-                if len(metas) > 1:
-                    name += f" ({len(metas)} dosya)"
-                out[k] = Family(id=k, name=name, family=m0.family, profile=m0.profile, files=paths, meta=m0,
+                out[k] = Family(id=k, name=_family_name(m0), family=m0.family, profile=m0.profile, files=paths, meta=m0,
                                 designs=designs)
+            # two sets of the same kind and band are told apart by the name of their profile
+            names = [f.name for f in out.values()]
+            for f in out.values():
+                if names.count(f.name) > 1 and f.kind == "morph":
+                    f.name = f"{_family_name(f.meta)} · {f.profile or Path(f.meta.path).stem}"
             self.families = out
         return list(out.values())
 

@@ -201,7 +201,7 @@ describe('DesignPage', () => {
     fireEvent.click(within(why).getByText('φ = 90° yap'));
     await waitFor(() => expect(screen.getByTestId('demo-diff-viewer').dataset.colored).toBe('1'));
     expect(screen.getByTestId('demo-diff-stats')).toHaveTextContent('Göreli hata (yüzey L2): %12.3');
-    expect(screen.getByTestId('demo-diff-stats')).toHaveTextContent('RWG katsayı hatası (L2): %8.7');
+    expect(screen.getByTestId('demo-diff-stats')).toHaveTextContent('Akım katsayısı hatası (L2): %8.7');
     fireEvent.click(screen.getByText('Kendi'));
     expect(screen.getByTestId('demo-diff-viewer').dataset.colored).toBe('1');
     fireEvent.click(screen.getByTestId('demo-diff-close'));

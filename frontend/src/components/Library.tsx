@@ -151,6 +151,12 @@ export function LibrarySources() {
   );
 }
 
+/** Shortcuts of the folder picker: home folders first, system and mounted locations last (else as given). */
+export function sortPlaces(places: string[]): string[] {
+  const rank = (p: string) => (/^(\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/.test(p) ? 0 : /^\/(mnt|media|run|var|opt|srv|tmp)(\/|$)/.test(p) ? 2 : 1);
+  return [...places].sort((a, b) => rank(a) - rank(b));
+}
+
 function FolderPicker(props: { onPick: (path: string) => void; onCancel: () => void }) {
   const i18n = useT();
   const T = i18n.library;
@@ -182,7 +188,7 @@ function FolderPicker(props: { onPick: (path: string) => void; onCancel: () => v
               </button>
             )}
             {b.data.places.length > 1 &&
-              b.data.places.filter((p) => p !== b.data!.path).map((p) => (
+              sortPlaces(b.data.places.filter((p) => p !== b.data!.path)).map((p) => (
                 <button key={p} type="button" className="menu-item muted" onClick={() => setPath(p)}>
                   {p}
                 </button>

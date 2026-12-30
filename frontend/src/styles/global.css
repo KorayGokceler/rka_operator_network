@@ -1086,6 +1086,20 @@ input[type='radio'] {
   max-height: 30%;
   overflow: auto;
 }
+.file-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .model-note {
   display: flex;
   flex-direction: column;

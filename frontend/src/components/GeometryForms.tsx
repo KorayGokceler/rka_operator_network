@@ -5,7 +5,7 @@ import type { Geometry, MeshSpec } from '../api/types';
 import { usePrefs } from '../store/ui';
 import { isCadFile, UPLOAD_ACCEPT } from '../lib/cad';
 import { formatBytes } from '../lib/format';
-import { Field, FreqInput, Loading, NumInput, ProgressBar, Toggle } from './ui';
+import { Field, FileInput, FreqInput, Loading, NumInput, ProgressBar, Toggle } from './ui';
 
 export function CreateGeometryForm({ onCreated }: { onCreated: (g: Geometry) => void }) {
   const i18n = useT();
@@ -145,14 +145,8 @@ export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
         );
       }}
     >
-      <Field label={i18n.geometry.file}>
-        <input
-          type="file"
-          accept={UPLOAD_ACCEPT}
-          aria-label={i18n.geometry.file}
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          style={{ fontSize: 12, color: 'var(--text-dim)' }}
-        />
+      <Field group label={i18n.geometry.file}>
+        <FileInput label={i18n.geometry.file} accept={UPLOAD_ACCEPT} file={file} onFile={setFile} />
       </Field>
       <div className="grid-2">
         {isCad && (

@@ -255,3 +255,20 @@ export function ProgressBar({ fraction, large, ok, label }: { fraction: number; 
     </div>
   );
 }
+
+/** File chooser with translated words (the native control speaks the browser's language). */
+export function FileInput({ label, accept, file, onFile }: { label: string; accept?: string; file: File | null; onFile: (f: File | null) => void }) {
+  const T = useT().common;
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <span className="file-input">
+      <input ref={input} className="visually-hidden" type="file" accept={accept} aria-label={label} aria-hidden="true" tabIndex={-1} onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
+      <button type="button" className="btn sm" onClick={() => input.current?.click()}>
+        {T.chooseFile}
+      </button>
+      <span className="small muted" data-testid="file-name">
+        {file?.name ?? T.noFile}
+      </span>
+    </span>
+  );
+}

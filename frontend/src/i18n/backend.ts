@@ -382,6 +382,12 @@ const DATA: Rule[] = [
   ['Tahmin yapılamadı: {}', 'Prediction failed: {}'],
   // designs with their own mesh (backend/app/demo_uav.py)
   ['İHA, {} GHz', 'UAV, {} GHz'],
+  ['Uçak, {} GHz · {}', 'Aircraft, {} GHz · {}'],
+  ['Gemi, {} GHz · {}', 'Ship, {} GHz · {}'],
+  ['Parametrik gövde, {} GHz · {}', 'Parametric body, {} GHz · {}'],
+  ['Uçak, {} GHz', 'Aircraft, {} GHz'],
+  ['Gemi, {} GHz', 'Ship, {} GHz'],
+  ['Parametrik gövde, {} GHz', 'Parametric body, {} GHz'],
   ['Bu ölçüler birlikte olmuyor: {;}', 'These dimensions do not fit together: {;}'],
   ['Pervane kuyruk borusuna değiyor', 'The propeller hits the tail boom'],
   ['Kuyruk gövdeye çok yakın', 'The tail is too close to the fuselage'],
