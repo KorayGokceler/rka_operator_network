@@ -400,6 +400,7 @@ class SshTarget(Target):
                 raise
         if words[0] != "ok":
             raise TargetError("İş hedefte başlatılamadı")
+        logging.getLogger("rka.audit").info("sent_to_target", extra={"audit": {"object": spec.id, "target": self.id}})
         return {"id": spec.id, "name": name, "remote": " ".join(words[1:]), "dir": str(spec.dir)}
 
     def attach(self, handle: Handle) -> bool:

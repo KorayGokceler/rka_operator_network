@@ -110,14 +110,20 @@ def _host(addr: Any) -> Optional[str]:
 class TunnelAuthMiddleware:
     def __init__(self, app: ASGIApp, token: str, require_always: bool = False, trust_local_proxy: bool = False,
                  allow_no_token: bool = False, allowed_hosts: Iterable[str] = (),
-                 allowed_origins: Iterable[str] = ()) -> None:
+                 allowed_origins: Iterable[str] = (), audit: Any = None) -> None:
         self.app = app
+        self.audit = audit                       # backend/app/audit.py
         self.allowed_hosts = {h.strip().lower().rstrip(".") for h in allowed_hosts if h.strip()}
         self.allowed_origins = {o.strip().lower().rstrip("/") for o in allowed_origins}
         self.token = token
         self.require_always = require_always
         self.trust_local_proxy = trust_local_proxy
         self.allow_no_token = allow_no_token
+
+    def _let_in(self, scope: Scope, how: str) -> None:
+        scope["rka.auth"] = how
+        if self.audit and how != "local":
+            self.audit.key_used(_host(scope.get("client")) or "", how)
 
     def _ok(self, value: str) -> bool:
         return bool(value) and hmac.compare_digest(value.encode(), self.token.encode())
@@ -185,10 +191,12 @@ class TunnelAuthMiddleware:
                                           "kullanın (başka adlar: RKA_ALLOWED_HOSTS).")
             if changes and not self._origin_ok(scope, headers):
                 return await self._refuse(scope, send, 403, foreign_origin)
+            self._let_in(scope, "local")
             return await self.app(scope, receive, send)
         auth = headers.get("authorization", "")
         bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         if self._ok(bearer):                                          # a page cannot add this header to another site
+            self._let_in(scope, "key")
             return await self.app(scope, receive, send)
         cookie = SimpleCookie()
         try:
@@ -203,6 +211,7 @@ class TunnelAuthMiddleware:
                                       "Erişim anahtarı gerekli (Authorization: Bearer … ya da ?token=…).")
         if changes and not self._origin_ok(scope, headers):
             return await self._refuse(scope, send, 403, foreign_origin)
+        self._let_in(scope, "cookie" if self._ok(from_cookie) else "link" if self._ok(query) else "local")
         page = (scope["type"] == "http" and scope.get("method") == "GET" and self._ok(query)
                 and "text/html" in headers.get("accept", ""))         # a browser opening ?token=..., not a program
         if not page and (exempt or self._ok(from_cookie) or scope["type"] != "http"):
@@ -234,8 +243,10 @@ class TunnelAuthMiddleware:
             (b"location", location), (b"set-cookie", cookie), (b"content-length", b"0"), (b"cache-control", b"no-store")]})
         await send({"type": "http.response.body", "body": b""})
 
-    @staticmethod
-    async def _refuse(scope: Scope, send, status: int, detail: str) -> None:
+    async def _refuse(self, scope: Scope, send, status: int, detail: str) -> None:
+        if self.audit:
+            self.audit.refused(_host(scope.get("client")) or "", path=scope.get("path", ""),
+                               method=scope.get("method", "WEBSOCKET"), result=status)
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return

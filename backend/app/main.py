@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .api_docs import docs_page
+from .audit import AuditActions, open_audit
 from .catalog import get_catalog
 from .demo_uav import close_uav
 from .geom_jobs import GeometryManager
@@ -66,6 +67,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     hide_key_in_logs()
     get_library(settings)                        # adds the folders of the user's data library to the settings
     store = Store(settings.data_dir)
+    audit = open_audit(settings.data_dir, secret=settings.tunnel_token)
     manager = JobManager(settings, store)
     geoms = GeometryManager(settings, store)
 
@@ -78,6 +80,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             get_catalog(settings).ensure()       # scan the (Drive) dataset folders in the background right away
         if settings.solver_kind == "none":
             log.warning("çözücü bulunamadı: arayüz açılır, çözüm işleri başlatılamaz (RKA_SOLVER_PATH / RKA_MOCK_SOLVER)")
+        audit.write("server_start", version=settings.version, solver=settings.solver_kind,
+                    key="set" if settings.tunnel_token else "none")
         log.info("Crest Studio backend hazır — çözücü: %s (%s)", settings.solver_kind, settings.solver_path or "-")
         try:
             yield
@@ -97,6 +101,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # innermost: request body limits (the upload and the image export have their own)
     app.add_middleware(BodyLimit, limits={"/api/geometries/upload": settings.max_upload_bytes + MIB,
                                           "/api/exports/": exports_router.MAX_BYTES})
+    app.add_middleware(AuditActions, audit=audit)          # sees the status that the limit above gives too
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])
     # JSON (meshes, currents, RCS sweeps) compresses 3-5x; it matters behind the Colab / tunnel proxies.
@@ -107,7 +112,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # outermost: checked before anything else runs (static files and WebSockets included)
     app.add_middleware(TunnelAuthMiddleware, token=settings.tunnel_token, require_always=settings.require_token,
                        trust_local_proxy=settings.trust_local_proxy, allow_no_token=settings.allow_no_token,
-                       allowed_hosts=settings.allowed_hosts, allowed_origins=settings.cors_origins)
+                       allowed_hosts=settings.allowed_hosts, allowed_origins=settings.cors_origins, audit=audit)
     # around everything, so that refusals carry the headers too
     app.add_middleware(SecurityHeaders, frame_ancestors=settings.frame_ancestors, desktop=settings.desktop)
 
