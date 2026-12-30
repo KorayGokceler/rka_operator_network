@@ -11,8 +11,8 @@ Reported over all such excitations of a split: mean, median, 90th percentile, an
 sqrt(sum ||dI||^2 / sum ||I||^2); per frequency the mean. An ensemble is evaluated on its mean coefficients;
 model.arch=abupt: all N RWGs decoded as queries from seeded anchors, optionally averaged over `anchor_draws` draws.
 
-    python -m rka_surrogate.current_metrics --runs sweeps/minibench/anchor_T256_long/s0 --shards "data/*.h5"
-    python -m rka_surrogate.current_metrics --sweep-dir sweeps/minibench --shards "data/*.h5" --update-results
+    python -m rka_surrogate.current_metrics --runs sweeps/arch_v1/anchor/s0 --shards "data/*.h5"
+    python -m rka_surrogate.current_metrics --sweep-dir sweeps/arch_v1 --shards "data/*.h5" --update-results
     (then `python -m rka_surrogate.sweep ... --summary-only` rebuilds results.md with the current columns)
 """
 from __future__ import annotations

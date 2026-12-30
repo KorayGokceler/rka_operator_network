@@ -1,6 +1,6 @@
 # N ~ 1,000,000 RWG unknowns (lambda/10 meshing of a ~3.9x larger electrical size than the large profile), 24 GB bf16 GPU.
 # Token selection switches to voxel sampling (N*T > 3e8): preprocessing ~25-30 s/design on one CPU core (cached npz).
-# Predicted (trace cost model fitted at N = 33k..250k, linear in N and T; docs/research/gpu-efficiency.md, +-2x):
+# Predicted (trace cost model fitted at N = 33k..250k, linear in N and T; docs/arsiv/gpu-efficiency.md, +-2x):
 # B=1 x E=16 per step ~0.72 s (L4) / 0.37 s (A10) / 0.23 s (4090) -> ~5k / 10k / 16k steps/h; peak memory <= 4.5 GB
 # (analytic, conservative). Inference ~12 ms/excitation (L4) for a 362-excitation sweep.
 #   python -m rka_surrogate.tools.gpu_profile --N 1000000 --T 65536 --anchors 2048 --E 16 --precision bf16 --mode both
@@ -52,7 +52,7 @@ model:
   po_residual: true              # J~ = J~_PO + network correction
   phase_extraction: true         # I_n = exp(-j k khat.c_n) I~_n
   rule_points: 6                 # triangle rule of the far-field integral (6 == rka_solve; 3 is faster at huge N)
-  backbone: anchor               # trunk mixer: galerkin | transolver | anchor   (docs/SURROGATE_RESEARCH.md)
+  backbone: anchor               # trunk mixer: galerkin | transolver | anchor   (docs/arsiv/SURROGATE_RESEARCH.md)
   local_mp: true                 # local message passing after every global block
   n_slices: 32                   # transolver: physical-state slices per head
   adaptive_temp: true            # transolver: Transolver++ per-token slice temperature
@@ -61,7 +61,7 @@ model:
   head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
   head_mix_slices: 16
   head_mix_heads: 4
-  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/SURROGATE_RESEARCH.md)
+  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/arsiv/SURROGATE_RESEARCH.md)
   enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
   decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
                                  #   PO + per-excitation correction at every RWG; sets data.fine_features automatically)
@@ -71,7 +71,7 @@ model:
   dec_heads: 4
   dec_head_dim: 64               # xattn: hidden width of the per-excitation MLP at every RWG
   dec_chunk: 4096                # xattn: RWGs per cross-attention chunk (memory)
-  fused_head: true               # GPU efficiency (docs/research/gpu-efficiency.md): exact algebra, less memory traffic
+  fused_head: true               # GPU efficiency (docs/arsiv/gpu-efficiency.md): exact algebra, less memory traffic
   fused_mp: true
   compile: false                 # true: torch.compile hot parts (~1-3 min compile; try once, keep if faster)
 

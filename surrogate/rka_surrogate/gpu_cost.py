@@ -1,4 +1,4 @@
-"""Trace-based GPU time / memory model of one training step or one inference pass (docs/research/gpu-efficiency.md).
+"""Trace-based GPU time / memory model of one training step or one inference pass (docs/arsiv/gpu-efficiency.md).
 
 The model is run ONCE on the CPU (real shapes, real code path incl. checkpoint recomputation, autocast dtypes) under a
 TorchDispatchMode that records every aten op: matmul FLOPs (torch.utils.flop_counter formulas), bytes moved (inputs +
@@ -185,7 +185,7 @@ def predict_seconds(trace: Trace, gpu: str, tf32: bool = False, eff: dict | None
 # --------------------------------------------------------------------------------------------------- synthetic data
 def synthetic_batch(N: int, T: int, E: int, B: int = 1, Kc: int = 2, freq_hz: float = 15e9, radius: float = 0.2,
                     anchors: int | None = None, fine_features: bool = False, token_method: str = "auto", seed: int = 0):
-    """Batch of B copies of a UV sphere with ~N RWG unknowns (scaling.py's synthetic design), T tokens, E monostatic
+    """Batch of B copies of a UV sphere with ~N RWG unknowns (a synthetic design), T tokens, E monostatic
     excitations (theta 90, phi sweep, both pols), Kc coefficient-labelled excitations with random labels."""
     from .data import RWG_KEYS, build_design_cache, collate
     from .rwg import build_rwg_topology

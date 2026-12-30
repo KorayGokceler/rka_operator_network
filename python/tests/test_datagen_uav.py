@@ -71,18 +71,11 @@ def test_queue_claims(tmp_path):
     assert q.done("d0") and q.claim("d0") is None and not (tmp_path / "claims" / "d0").exists()
 
 
-def test_committed_manifest_and_truba_commands(tmp_path):
-    f = REPO / "cluster/truba/manifests/uav1_v1.json"
-    m = read_manifest(f)
-    p = get_profile("uav1")
-    assert m["profile"] == json.loads(json.dumps(p.to_dict())) and len(m["designs"]) == 1024
-    assert sum(1 for ln in f.read_text().splitlines() if '"id": "d' in ln) == 1024          # the scripts count with grep
-    for k, d in enumerate(m["designs"][:64]):                          # test and val: one full sweep each, frequencies in turn
-        assert d["split"] == ("test" if k < 32 else "val")
-        assert [len(d["labels"][str(f)]) for f in range(3)] == [p.n_exc if f == k % 32 % 3 else 40 for f in range(3)]
-    assert all(len(v) == 40 for d in m["designs"][64:] for v in d["labels"].values())
+def test_truba_commands_of_a_design_queue(tmp_path):
+    f = tmp_path / "uav1_v1.json"                                      # the scripts count the designs with grep
+    f.write_text('{"designs": [\n' + ",\n".join('{"id": "d%06d"}' % i for i in range(1024)) + "\n]}\n")
     env = {k: v for k, v in os.environ.items() if k not in ("PARTITION", "CORE_LIMIT", "GEN_PARTITIONS")}
-    env.update(PROFILE="uav1", CORE_LIMIT="224", MAX_DESIGNS="256", DATA_ROOT=str(tmp_path))
+    env.update(PROFILE="uav1", CORE_LIMIT="224", MAX_DESIGNS="256", DATA_ROOT=str(tmp_path), MANIFEST_SRC=str(f))
 
     def sbatch(mode, **kw):
         r = subprocess.run(["bash", str(REPO / "cluster/truba/submit_datagen.sh"), mode, "--dry-run"], capture_output=True, text=True,

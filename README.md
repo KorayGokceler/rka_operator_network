@@ -37,9 +37,8 @@ backend/run.sh   # http://localhost:8000
 python3 tools/run_tests.py
 ```
 
-Geliştirme ve araştırma çalışmaları için Colab not defteri:
-[notebooks/rka_colab.ipynb](notebooks/rka_colab.ipynb)
-([Colab'da aç](https://colab.research.google.com/github/koraygokceler/rka_operator_network/blob/claude/relaxed-dirac-jdbuzu/notebooks/rka_colab.ipynb)).
+Arayüzü Colab'da açmak için: [notebooks/rka_sunum.ipynb](notebooks/rka_sunum.ipynb) (depo gizlidir; GitHub okuma anahtarı ister).
+Bırakılmış denemeler ve eski araştırma notları: [docs/arsiv/README.md](docs/arsiv/README.md).
 
 Büyük problem ölçümü: 1 004 670 bilinmeyenli PEC küre, 4 çekirdek, 141 s ve 7,2 GB; tek bir koşu, Aralık 2026 başı
 ([core/mlfma/README.md](core/mlfma/README.md)).

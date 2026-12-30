@@ -1,6 +1,6 @@
 """Loading trained models, ensemble / MC-dropout prediction with uncertainty (used by evaluate, acquire, export_guess).
 
-model.arch = "abupt" (AbuptOperator, docs/SURROGATE_RESEARCH.md 4f) at inference, as in the paper (AB-UPT §3.2,
+model.arch = "abupt" (AbuptOperator, docs/arsiv/SURROGATE_RESEARCH.md 4f) at inference, as in the paper (AB-UPT §3.2,
 App. A.4, C.5.3): a fixed, seeded uniform anchor subset (and seeded geometry points / supernodes), ALL N RWGs decoded
 as queries in chunks (the model's "full" mode), optionally averaged over several anchor draws (`anchor_draws`): the
 complex far field / coefficients are averaged and σ is recomputed from the averaged far field.

@@ -76,10 +76,6 @@ def result_warnings(path: str | Path) -> list[dict[str, Any]]:
         return [{"code": "check_failed"}]
 
 
-def not_converged_indices(warnings: list[dict[str, Any]] | None) -> set[int]:
-    return {int(i) for w in warnings or [] if w.get("code") == "not_converged" for i in w.get("indices", [])}
-
-
 def texts(w: dict[str, Any], lang: str) -> str:
     """One sentence for exported files ("tr" | "en"); the pages word the codes themselves."""
     tr = lang == "tr"

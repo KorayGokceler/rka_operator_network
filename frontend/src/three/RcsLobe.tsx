@@ -14,7 +14,7 @@ export interface LobeGrid {
   db: number[][];
 }
 
-export function lobeRadius(db: number, floor: number, max: number, scale: number): { n: number; r: number } {
+function lobeRadius(db: number, floor: number, max: number, scale: number): { n: number; r: number } {
   const span = max - floor || 1;
   const n = Math.max(0, Math.min(1, (db - floor) / span));
   return { n, r: n * scale };

@@ -32,7 +32,7 @@ import { type GeomInfo, modelCurrents, modelSigma, residualHistory, iterationsFo
 
 /* ------------------------------------------------------------------ catalog */
 
-export const SHAPES: ShapeDef[] = [
+const SHAPES: ShapeDef[] = [
   { shape: 'sphere', label: 'Küre', params: [{ name: 'radius', label: 'Yarıçap', unit: 'm', default: 1.0, min: 0 }] },
   {
     shape: 'plate',
@@ -123,7 +123,7 @@ interface State {
   seq: number;
 }
 
-export const DEFAULT_CONFIG: JobConfig = {
+const DEFAULT_CONFIG: JobConfig = {
   frequency_hz: 3e8,
   formulation: { type: 'auto', alpha: 0.5 },
   method: 'auto',
@@ -237,8 +237,8 @@ function addPendingGeometry(
 
 const MOCK_HEAL_ATTEMPTS = 6;
 /** simulated duration of a CAD import / re-mesh (the real one takes tens of seconds) */
-export const MOCK_CAD_SECONDS = 4;
-export const MOCK_REMESH_SECONDS = 2;
+const MOCK_CAD_SECONDS = 4;
+const MOCK_REMESH_SECONDS = 2;
 
 function mockProgress(p: PendingGeometry, f: number): GeometryProgress {
   const fraction = Math.round(f * 1000) / 1000;

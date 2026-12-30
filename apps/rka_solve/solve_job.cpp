@@ -263,7 +263,7 @@ void emit_excitation_done(Ctx& c, std::size_t e, int iterations, double residual
 // ------------------------------------------------------------------------------------------------
 // Operator outputs (outputs.save_rhs, outputs.apply_operator): the right-hand sides of all excitations and the
 // products y = A x of user vectors (e.g. a reduced basis for a Galerkin / least-squares projection of model
-// predictions, docs/research/hybrid-subspace.md). Works with the dense matrix and with the MLFMA operator.
+// predictions, docs/arsiv/hybrid-subspace.md). Works with the dense matrix and with the MLFMA operator.
 void operator_outputs(Ctx& c, const LinearOperator& A, const mom::Assembler& asmb, io::ResultWriter& writer) {
   const index_t N = A.size();
   if (c.cfg.save_rhs) {

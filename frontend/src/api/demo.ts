@@ -299,31 +299,23 @@ export function parseDemoPayload(buf: ArrayBuffer, clientMs = 0): DemoPayload {
 
 /* ------------------------------------------------------------------ requests */
 
-export const getDemoFamilies = (refresh = false) =>
+const getDemoFamilies = (refresh = false) =>
   requestJson<DemoFamilies>('/demo/families', undefined, refresh ? { refresh: true } : undefined);
 
-export async function getDemoBaseMesh(familyId: string): Promise<MeshData> {
+async function getDemoBaseMesh(familyId: string): Promise<MeshData> {
   const buf = await requestArrayBuffer(`/demo/families/${encodeURIComponent(familyId)}/mesh.bin`);
   if (!buf) throw new ApiError(500, getT().errors.baseMesh);
   return parseMeshBin(buf);
 }
 
-export const getDemoValExamples = (familyId: string, model: string | null) =>
+const getDemoValExamples = (familyId: string, model: string | null) =>
   requestJson<DemoValExamples>(`/demo/families/${encodeURIComponent(familyId)}/val`, undefined, model ? { model } : undefined);
 
-export const warmupDemo = (family: string, model: string | null) =>
+const warmupDemo = (family: string, model: string | null) =>
   requestJson<{ family: string; model: { device: string; load_seconds: number } | null }>('/demo/warmup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ family, model }),
-  });
-
-/** Cold, all-excitation timing of one (geometry, frequency): the fair counterpart of one solver run. */
-export const benchmarkDemo = (body: { family: string; model: string; params: Record<string, number>; frequency_hz: number; repeats?: number }) =>
-  requestJson<DemoBenchmark>('/demo/benchmark', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
   });
 
 async function postBinary(path: string, body: unknown, signal?: AbortSignal): Promise<DemoPayload> {
@@ -343,10 +335,10 @@ async function postBinary(path: string, body: unknown, signal?: AbortSignal): Pr
   throw new ApiError(499, getT().errors.superseded);
 }
 
-export const postDemoMorph = (family: string, params: Record<string, number>, signal?: AbortSignal) =>
+const postDemoMorph = (family: string, params: Record<string, number>, signal?: AbortSignal) =>
   postBinary('/demo/morph', { family, params }, signal);
 
-export const postDemoPredict = (req: DemoPredictRequest, signal?: AbortSignal) => postBinary('/demo/predict', req, signal);
+const postDemoPredict = (req: DemoPredictRequest, signal?: AbortSignal) => postBinary('/demo/predict', req, signal);
 
 /* --------------------------------------------------------------------- hooks */
 

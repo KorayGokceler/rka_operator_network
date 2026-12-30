@@ -1,7 +1,7 @@
 """Learned token -> RWG decoder (model.decoder = "xattn"; GNOT / AB-UPT style encoder-processor-decoder).
 
 The fixed decoder of the default model is a sparse inverse-distance interpolation of the token currents
-(I~_n = nu_n . sum_j w_nj J~_j).  Its accuracy floor is the token "oracle" (tools/token_study.py): the best a model
+(I~_n = nu_n . sum_j w_nj J~_j).  Its accuracy floor is the token "oracle": the best a model
 with T tokens can do.  The learned decoder removes that floor:
 
   once per (design, frequency)        u_n = CrossAttn( q = Enc(features of RWG n),  k/v = trunk tokens j in N_K(n)

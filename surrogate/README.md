@@ -2,7 +2,7 @@
 
 Ağ, bir PEC cismin **RWG yüzey-akım katsayılarını** doğrudan tahmin eder; RKA (σ) bu akımlardan **uzak alan
 integraliyle** (CONVENTIONS.md; öğrenilen parametre yok, türevlenebilir) hesaplanır. Rayleigh–Ritz yok. Plan:
-`docs/NEURAL_OPERATOR_PLAN.md`. Kaynak katmanlar `rf_cavity_neural_operator@48c60b6` reposundan uyarlandı
+`docs/arsiv/NEURAL_OPERATOR_PLAN.md`. Kaynak katmanlar `rf_cavity_neural_operator@48c60b6` reposundan uyarlandı
 (`layers.py`, `train.py`, `config.py`; dosya başlıklarında belirtilmiştir).
 
 ```
@@ -31,12 +31,12 @@ sabit/fiziksel katman (öğrenilmez):
 ```
 
 **Mimari seçenekleri** (`model.backbone`: `galerkin` | `transolver` | `anchor`, `model.head_mix_layers`) ve bunları
-karşılaştıran tarama aracı (`python -m rka_surrogate.sweep`): `docs/SURROGATE_RESEARCH.md`.
+karşılaştıran tarama aracı (`python -m rka_surrogate.sweep`): `docs/arsiv/SURROGATE_RESEARCH.md`.
 
 Modül haritası: `rwg.py` (topoloji + kuadratür, C++ ile aynı sıra/kural) · `farfield.py` (parçalı, checkpoint'li uzak alan) ·
 `physics.py` (gelen alan, PO, faz çıkarımı) · `features.py` · `interp.py` (token seçimi + enterpolasyon) · `layers.py` ·
 `model.py` (`RcsOperator`) · `data.py` · `losses.py` · `metrics.py` · `train.py` · `inference.py` ·
-`evaluate.py` · `acquire.py` · `export_guess.py` · `baselines.py` (GP/MLP) · `scaling.py` · `tools/` (mesh üreteçleri, sentetik shard).
+`evaluate.py` · `acquire.py` · `export_guess.py` · `baselines.py` (GP/MLP) · `tools/` (mesh üreteçleri, sentetik shard).
 
 ### Kararlar (kodda belgeli)
 * **Faz çıkarımı:** `I_n = e^{−jk k̂ᵢ·c_n} Ĩ_n`, `c_n` = RWG kenar orta noktası (RWG, akının kenar-normal bileşenini ölçer:
@@ -72,7 +72,7 @@ boru hattı doğrulaması).
 
 Uzak alan `[B, E, N]` tensörünü hiç oluşturmaz: RWG ekseninde parçalanır (`fine_chunk`, varsayılan ~64 MB bütçe), geri
 yayılımda her parça yeniden hesaplanır (`model.grad_checkpoint`), uyarımlar `exc_chunk` gruplarıyla işlenir. Sentetik UV-küre,
-CPU 2 iş parçacığı, T=4096 token (`python -m rka_surrogate.scaling`):
+CPU 2 iş parçacığı, T=4096 token (Aralık 2026 ölçümü):
 
 | N (ince RWG) | önişleme (özellik+token+enterpolasyon, bir kez) | uyarım başına ileri (CPU) | ileri+geri (16 uyarım) | ana bellek (RSS) | GPU tahmini çıkarım / eğitim |
 |---|---|---|---|---|---|
@@ -80,7 +80,7 @@ CPU 2 iş parçacığı, T=4096 token (`python -m rka_surrogate.scaling`):
 | 199 692 | 0.7 s | 55 ms | – | 1.4 GB | 1.0 / 1.1 GB |
 | 1 000 518 | 4.6 s | 293 ms | – | 2.9 GB | 2.5 / 2.7 GB |
 
-GPU bellek tahmini (fp32, `scaling.estimate_gpu_bytes`): ince kuadratür 288 MB (N=1M, 6 nokta/üçgen) + parça tamponları
+GPU bellek tahmini (fp32): ince kuadratür 288 MB (N=1M, 6 nokta/üçgen) + parça tamponları
 ~0.3 GB + trunk/head (T=4096, D=128, 16 uyarım/parça) ~0.3 GB; uyarım sayısı belleği değiştirmez (parçalı). **T4 16 GB ve
 A100 40 GB'a N = 1M rahat sığar**; A100'de `exc_chunk`/batch artırılabilir. Hız: GPU ölçümü yok (bu makinede GPU yok); 1M için
 CPU'da uyarım başına 0.29 s ölçüldü, GPU'da 10–100× beklenir (tahmin) → 362 uyarım ≈ saniyeler–onlarca saniye, MLFMA ile uyarım
@@ -112,16 +112,12 @@ Yazıcı: `python -m rka_surrogate.export_guess --run <run> --result eski_sonuc.
 `--shard S --design ID --freq-index i --job-config job.json`. Mükemmel tahmin 0 iterasyon verir; %5 bozulmuş tahmin soğuk
 başlangıçtan az iterasyon alır (entegrasyon testi, küre N≈270/1080: yoğun GMRES 13 → 11, MLFMA GMRES 15 → 10 iterasyon).
 
-## 6. Colab'da eğitim
+## 6. Eğitim
 
-1. Shard'ları (TRUBA → Drive) `MyDrive/rka/shards/*.h5` altına kopyalayın.
-2. `notebooks/surrogate_train_colab.ipynb` dosyasını Colab'da açın (Çalışma zamanı → GPU), hücreleri sırayla çalıştırın:
-   Drive bağlama → repo + `pip install -e surrogate` → veri/maliyet özeti → eğitim formu (`token_budget`, `label_fraction`, `ensemble`,
-   `precision`…) → TensorBoard → kontrol noktaları `MyDrive/rka/runs/<exp>` (Colab kesilirse `last.ckpt`'den devam) →
-   σ(φ) tahmin/etiket grafikleri, hata histogramı, hız-kazancı tablosu → aktif öğrenme seçimi → sıcak başlangıç dosyası.
-3. Notebook `python notebooks/make_surrogate_notebook.py` ile üretilir (elle düzenlemeyin).
+Eğitim arayüzden başlatılır (**Model eğitimi** sayfası; Colab'da `notebooks/rka_sunum.ipynb`) ya da komut satırından
+`python -m rka_surrogate.train`; kümede `cluster/truba/submit_sweep.sh`.
 
-GPU yapılandırmaları (large profili; `docs/research/gpu-efficiency.md`): `configs/gpu16.yaml` (T4, fp16 + GradScaler),
+GPU yapılandırmaları (large profili; `docs/arsiv/gpu-efficiency.md`): `configs/gpu16.yaml` (T4, fp16 + GradScaler),
 `configs/gpu24.yaml` (L4/A10/4090, bf16), `configs/gpu24_1m.yaml` (N ≈ 1M). Önce ölçüm: `python -m rka_surrogate.tools.gpu_profile
 --N 66000 --T 8192 --E 32 --B 2 --precision auto --mode both --profile prof66k` (adım süresi, adım/saat, tepe bellek, uyarım başına
 çıkarım, torch.profiler tablosu). bf16/fp16 eğitimi bu sürümden önce `index_add_` hatasıyla çöküyordu; faz/uzak alan her zaman fp32.

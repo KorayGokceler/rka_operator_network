@@ -3,11 +3,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import shutil
-import subprocess
-import sys
-
-import pytest
 
 from backend.tests.conftest import ROOT
 
@@ -26,18 +21,8 @@ def test_sunum_notebook_matches_its_generator():
     assert (NB / "rka_sunum.ipynb").read_text(encoding="utf-8") == want, "run notebooks/make_sunum_notebook.py"
 
 
-@pytest.mark.parametrize("script,name", [("make_notebook.py", "rka_colab.ipynb"),
-                                         ("make_surrogate_notebook.py", "surrogate_train_colab.ipynb")])
-def test_other_notebooks_match_their_generators(tmp_path, script, name):
-    pytest.importorskip("nbformat")                          # cell ids are random: compare the texts
-    shutil.copy(NB / script, tmp_path / script)
-    subprocess.run([sys.executable, str(tmp_path / script), str(tmp_path / name)], check=True, capture_output=True,
-                   cwd=tmp_path)
-    assert cells(NB / name) == cells(tmp_path / name)
-
-
-@pytest.mark.parametrize("name", ["rka_sunum.ipynb", "rka_colab.ipynb"])
-def test_public_link_has_a_key(name):
+def test_public_link_has_a_key():
+    name = "rka_sunum.ipynb"
     code = [s for kind, s in cells(NB / name) if kind == "code"]
     for s in code:
         compile(s, name, "exec")

@@ -53,7 +53,7 @@ DEFAULT_MODEL = dict(
     exc_chunk=16, fine_chunk=None, grad_checkpoint=False,
     eval_elements="auto",            # chunk size of the decode without gradients (validation, inference): see decode_elements
     po_residual=True, phase_extraction=True, rule_points=6,
-    # token mixer of the trunk (backbones.py, docs/SURROGATE_RESEARCH.md): galerkin | transolver | anchor
+    # token mixer of the trunk (backbones.py, docs/arsiv/SURROGATE_RESEARCH.md): galerkin | transolver | anchor
     backbone="galerkin", local_mp=True, n_slices=32, adaptive_temp=True, n_anchors=256, rope=True,
     # excitation-dependent global mixing in the head (0 = purely local head): slice-attention layers per excitation
     head_mix_layers=0, head_mix_slices=16, head_mix_heads=4,
@@ -72,7 +72,7 @@ DEFAULT_MODEL = dict(
     # (interp path). Eval / inference (no q_idx): all N RWGs, decoded in chunks of query_chunk (exact: queries never
     # see each other); query_farfield: far field from the query coefficients of all RWGs (else from the interp path)
     query_chunk=8192, query_farfield=True,
-    # GPU efficiency (docs/research/gpu-efficiency.md; numerically equivalent, defaults off):
+    # GPU efficiency (docs/arsiv/gpu-efficiency.md; numerically equivalent, defaults off):
     # fused_head: FiLM + concat + first Linear of the excitation head as one (T,D) x (D, E*H) matmul per design
     #   (W diag(1+g) h + W b + W_lf lf), never materialising the (B,E,T,D) FiLM output and its concat copy
     # compile: torch.compile (dynamic shapes) of the far-field chunk kernel, the head MLP and the trunk blocks

@@ -31,7 +31,7 @@ export interface OptimizeForm {
   limitDb: number | null;
 }
 
-export const TRUST_LIMIT = 1.25;
+const TRUST_LIMIT = 1.25;
 
 export function initialForm(fam: DemoFamily, base?: Record<string, number>): OptimizeForm {
   const phi = fam.phi_deg.length ? fam.phi_deg : [0, 180];
@@ -58,7 +58,7 @@ export function initialForm(fam: DemoFamily, base?: Record<string, number>): Opt
   };
 }
 
-export const eliteSize = (population: number) => Math.max(1, Math.floor(population / 3));
+const eliteSize = (population: number) => Math.max(1, Math.floor(population / 3));
 /** Designs a search evaluates at most (backend/app/genetic.py: the best third is kept, not computed again). */
 export const evaluations = (population: number, generations: number) => population + (generations - 1) * (population - eliteSize(population));
 

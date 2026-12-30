@@ -20,12 +20,12 @@ export function resolveMethod(cfg: JobConfig, nUnknowns: number): 'mom' | 'mlfma
   return nUnknowns <= 15000 ? 'mom' : 'mlfma';
 }
 
-export function resolveFormulation(cfg: JobConfig, closed: boolean): 'EFIE' | 'MFIE' | 'CFIE' {
+function resolveFormulation(cfg: JobConfig, closed: boolean): 'EFIE' | 'MFIE' | 'CFIE' {
   if (cfg.formulation.type !== 'auto') return cfg.formulation.type;
   return closed ? 'CFIE' : 'EFIE';
 }
 
-export function setupFor(cfg: JobConfig, mesh: Omit<MeshEvent, 'event'>): Omit<SetupEvent, 'event'> {
+function setupFor(cfg: JobConfig, mesh: Omit<MeshEvent, 'event'>): Omit<SetupEvent, 'event'> {
   const method = resolveMethod(cfg, mesh.n_unknowns);
   const N = mesh.n_unknowns;
   return {

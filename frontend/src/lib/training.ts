@@ -3,7 +3,7 @@ import type { CurveColumns, Flat, NestedConfig, RunStatus, SchemaEntry } from '.
 import { getT } from '../i18n';
 
 /** Mapping-valued keys edited as one value (as in backend/app/train_config.py DICT_KEYS). */
-export const DICT_KEYS = new Set(['train.trainer_kwargs']);
+const DICT_KEYS = new Set(['train.trainer_kwargs']);
 
 export function flatten(cfg: NestedConfig, prefix = ''): Flat {
   const out: Flat = {};
@@ -95,10 +95,10 @@ export function parseInput(entry: Pick<SchemaEntry, 'type' | 'nullable' | 'min' 
 /* ------------------------------------------------------------------ curves */
 
 /** Loss terms of compute_loss (rka_surrogate.losses) in display order. */
-export const LOSS_TERMS = ['sigma', 'F', 'coef', 'sector', 'rank'];
+const LOSS_TERMS = ['sigma', 'F', 'coef', 'sector', 'rank'];
 const NOT_COMPONENTS = new Set(['total', 'loss', 'grad_norm']);
 /** Validation metrics that are not loss terms (shown in their own chart). */
-export const VAL_METRICS = new Set([
+const VAL_METRICS = new Set([
   'rms_db',
   'rms_db_all',
   'sector_err_db',

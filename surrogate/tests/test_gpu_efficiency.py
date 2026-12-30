@@ -1,4 +1,4 @@
-"""GPU-efficiency options (docs/research/gpu-efficiency.md): fused head, precomputed anchors, mixed-precision safety
+"""GPU-efficiency options (docs/arsiv/gpu-efficiency.md): fused head, precomputed anchors, mixed-precision safety
 (bf16 / fp16 autocast), the trace-based cost model. Synthetic sphere designs only (no solver needed), all small."""
 from __future__ import annotations
 

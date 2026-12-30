@@ -43,7 +43,7 @@ model:
   po_residual: true              # J~ = J~_PO + network correction
   phase_extraction: true         # I_n = exp(-j k khat.c_n) I~_n
   rule_points: 6                 # triangle rule of the far-field integral (6 == rka_solve; 3 is faster at huge N)
-  backbone: galerkin             # trunk mixer: galerkin | transolver | anchor   (docs/SURROGATE_RESEARCH.md)
+  backbone: galerkin             # trunk mixer: galerkin | transolver | anchor   (docs/arsiv/SURROGATE_RESEARCH.md)
   local_mp: true                 # local message passing after every global block
   n_slices: 32                   # transolver: physical-state slices per head
   adaptive_temp: true            # transolver: Transolver++ per-token slice temperature
@@ -52,7 +52,7 @@ model:
   head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
   head_mix_slices: 16
   head_mix_heads: 4
-  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/SURROGATE_RESEARCH.md)
+  enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/arsiv/SURROGATE_RESEARCH.md)
   enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
   decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
                                  #   PO + per-excitation correction at every RWG; sets data.fine_features automatically)

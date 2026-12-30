@@ -1,5 +1,5 @@
 > **Araştırma notu, bağlayıcı değil.** 2026-12-17 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
-> [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md) ve [muhendislik/](muhendislik/README.md) belgelerine bakın.
+> [KULLANIM_KILAVUZU.md](../KULLANIM_KILAVUZU.md) ve [muhendislik/](../muhendislik/README.md) belgelerine bakın.
 
 # Surrogate araştırması: bu problem için hangi sinir operatörü?
 

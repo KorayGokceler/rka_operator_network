@@ -1,4 +1,4 @@
-"""Inference consumers of the AB-UPT query decoder (model.decoder=query, docs/SURROGATE_RESEARCH.md 4e).
+"""Inference consumers of the AB-UPT query decoder (model.decoder=query, docs/arsiv/SURROGATE_RESEARCH.md 4e).
 
 At inference every RWG is a query: the batches carry the static features of ALL RWGs (rwg_feat, like decoder=xattn)
 and never the training-query keys (q_idx, ...). The model tests that need RcsOperator(decoder="query") skip while the

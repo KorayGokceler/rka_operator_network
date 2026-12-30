@@ -3,8 +3,8 @@ name: desktop
 
 on:
   push:
-    branches: ["app/**"]
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    branches: [main]
+    paths: ["desktop/**", "VERSION", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
 permissions:

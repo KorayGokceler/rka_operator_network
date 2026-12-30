@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { BRAND, BRAND_WAVE } from '../lib/brand';
 
 /** The Crest Physics mark: a wave crest in a grey gradient. */
-export function CrestMark({ height = 18, className }: { height?: number; className?: string }) {
+function CrestMark({ height = 18, className }: { height?: number; className?: string }) {
   const id = `crest-${useId().replace(/:/g, '')}`;
   return (
     <svg className={className} width={(height * 42) / 28} height={height} viewBox="3 10.6 42 28" aria-hidden="true" focusable="false">

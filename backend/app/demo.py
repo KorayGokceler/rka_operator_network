@@ -19,7 +19,7 @@ excitation the token currents -> RWG coefficients -> exact far field. For the de
 * one forward pass gives the coefficients of the selected excitation (put first) and the far field of the whole
   monostatic azimuth cut of the shard.
 
-model.arch = "abupt" (AbuptOperator, docs/SURROGATE_RESEARCH.md 4f): the item carries seeded uniform anchors and the
+model.arch = "abupt" (AbuptOperator, docs/arsiv/SURROGATE_RESEARCH.md 4f): the item carries seeded uniform anchors and the
 geometry-branch inputs (``abupt_item_keys``: the same RWG indices for every morph of a family, the radius graph rebuilt
 on the morphed midpoints), and per (design, params, frequency) the results of ``model.encode`` (geometry + anchor
 branch) and ``model.decode_queries`` (all N RWGs as queries) are memoised across the excitation chunks and requests.

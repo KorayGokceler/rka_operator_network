@@ -99,8 +99,6 @@ frontend/
     pages/          GeometryPage, JobSetupPage, JobsPage, JobDetailPage, ResultsPage (+ results/*Tab)
     i18n/           tr.ts, en.ts (metinler), backend.ts (backend metinlerinin çevirisi), lang.ts (dil seçimi)
     store/ui.ts     tema, toast, kalıcı tercihler (seçili geometri, frekans)
-  scripts/          Playwright betikleri (screenshots.cjs, smoke.cjs, real.cjs)
-  screenshots/      mock modunda alınmış ekran görüntüleri (1440x900)
 ```
 
 ## Notlar
@@ -114,12 +112,3 @@ frontend/
   `i_angle = i_phi * n_theta + i_theta`, `excitation = i_angle * n_pol + i_pol`).
 * **Polarizasyon etiketi**: σ_pq için p = alıcı, q = verici (`θφ` = alıcı θ, verici φ).
 * **Tema**: koyu/açık, `localStorage`'da saklanır.
-
-## Ekran görüntülerini yeniden üretme
-
-```bash
-VITE_MOCK=1 npm run dev &           # port 5173
-node scripts/screenshots.cjs        # frontend/screenshots/*.png
-node scripts/smoke.cjs              # tıkla-geç duman testi (mock)
-node scripts/real.cjs               # gerçek backend ile (dev sunucusu :5174, backend :8000)
-```

@@ -123,7 +123,7 @@ head; the N part is the token → RWG interpolation, phase extraction and the fa
 | `configs/gpu24.yaml` | L4 / A10 / 4090 | bf16 (`bf16-mixed`), TF32 | 8192 / 1024 | 2 × 32 | yes | 0.20 / 0.10 / 0.065 s | 18k / 35k / 55k | ~0.6 GB (bound 1.3) |
 | `configs/gpu24_1m.yaml` | 24 GB bf16 | bf16 | 65536 / 2048 | 1 × 16 | yes | 0.72 / 0.37 / 0.23 s | 5k / 10k / 16k | ≤ 4.5 GB |
 
-T = 8192: token-oracle floor 0.31 dB at 15 GHz (2048: 1.78 dB, 4096: 0.69 dB; docs/SURROGATE_RESEARCH.md §4c) for
+T = 8192: token-oracle floor 0.31 dB at 15 GHz (2048: 1.78 dB, 4096: 0.69 dB; docs/arsiv/SURROGATE_RESEARCH.md §4c) for
 +50 % step time over T = 4096. All configs: anchor backbone, `fused_head`, `fused_mp`, `data.anchors: auto`,
 `num_workers: 2`, `pin_memory`, validation every 4 epochs (one pass = 180 items × 362 excitations ≈ 1 min on an L4).
 Because memory is far below the limit, the free memory is best spent on steps (or on E per step), not on a bigger batch:

@@ -59,7 +59,7 @@ def test_every_import_is_declared():
 def test_gmsh_is_pinned_the_same_everywhere():
     pin = "gmsh==4.15.2"
     assert pin in backend_reqs() and project("python")["optional-dependencies"]["geometry"] == [pin]
-    # the container recipe and the UI notebooks install from those files; every other notebook names the pin
+    # the container recipe and the UI notebook installs from those files; every other notebook names the pin
     text = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "cluster" / "truba").glob("*.def")}
     for p in (ROOT / "notebooks").iterdir():
         if p.suffix == ".ipynb":
@@ -70,7 +70,7 @@ def test_gmsh_is_pinned_the_same_everywhere():
         for line in t.splitlines():
             if re.search(r"pip\W+install", line):
                 assert "gmsh" not in line or pin in line, f"{name}: {line}"
-    assert "backend/requirements.txt" in text["rka_sunum.ipynb"] and "backend/requirements.txt" in text["rka_colab.ipynb"]
+    assert "backend/requirements.txt" in text["rka_sunum.ipynb"]
     assert "/python[geometry,plots,test]" in text["rka.def"]
 
 

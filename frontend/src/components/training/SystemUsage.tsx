@@ -14,7 +14,7 @@ function level(p: number | null | undefined): string {
   return p >= 90 ? 'hot' : p >= 70 ? 'warm' : '';
 }
 
-export function Meter(props: { label: string; percent: number | null | undefined; detail?: string; testId?: string }) {
+function Meter(props: { label: string; percent: number | null | undefined; detail?: string; testId?: string }) {
   const i18n = useT();
   const p = props.percent;
   return (

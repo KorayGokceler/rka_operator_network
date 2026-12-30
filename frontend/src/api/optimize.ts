@@ -113,7 +113,7 @@ export const useOptimizations = () =>
     meta: { silent: true },
   });
 
-export const checking = (r: OptimizeRun | undefined) => !!r?.verifications.some((v) => v.state === 'queued' || v.state === 'running');
+const checking = (r: OptimizeRun | undefined) => !!r?.verifications.some((v) => v.state === 'queued' || v.state === 'running');
 
 export const useOptimization = (id: string | null) =>
   useQuery({

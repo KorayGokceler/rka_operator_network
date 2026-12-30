@@ -13,7 +13,7 @@ import { directionTo, fillSoupPositions, polarizationVector, type Vec3 } from '.
  * Triangle-soup mesh of a fixed topology whose positions and colours are rewritten in place: the geometry object
  * (and with it the camera / controls state) survives every morph and every new prediction.
  */
-export function MorphMesh(props: { base: MeshData; vertices: Float32Array | null; colors: Uint8Array | null }) {
+function MorphMesh(props: { base: MeshData; vertices: Float32Array | null; colors: Uint8Array | null }) {
   const { base, vertices, colors } = props;
   const geometry = useMemo(() => buildSoupGeometry(base), [base]);
   useEffect(() => () => geometry.dispose(), [geometry]);

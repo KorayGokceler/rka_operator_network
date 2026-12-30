@@ -33,7 +33,7 @@ export const PLOT_COLORS: Record<Theme, { paper: string; text: string; dim: stri
   },
 };
 
-export function baseLayout(theme: Theme): Partial<Layout> {
+function baseLayout(theme: Theme): Partial<Layout> {
   const c = PLOT_COLORS[theme];
   const axis = {
     gridcolor: c.grid,

@@ -1,4 +1,4 @@
-"""/api/demo with model.arch=abupt (AbuptOperator, docs/SURROGATE_RESEARCH.md 4f) and the validation-example list of
+"""/api/demo with model.arch=abupt (AbuptOperator, docs/arsiv/SURROGATE_RESEARCH.md 4f) and the validation-example list of
 the demo page ("Doğrulama örneği aç").
 
 The abupt demo path: seeded anchors / geometry inputs on every item, forward in the model's full mode, and per

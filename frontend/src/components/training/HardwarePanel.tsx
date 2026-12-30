@@ -6,7 +6,7 @@ import { formatNum, formatParams, formatShortDuration, formatValue } from '../..
 import { Check, KV, Panel, ProgressBar, Spinner } from '../ui';
 
 
-export function HardwareSummary({ hw }: { hw: Hardware }) {
+function HardwareSummary({ hw }: { hw: Hardware }) {
   const t = useT().training;
   const items: [string, ReactNode][] = [];
   if (hw.gpus.length) {

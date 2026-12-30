@@ -81,7 +81,7 @@ lazily, so the file may be far larger than memory. Not exposed through the backe
 
 ### Operator outputs (`outputs.save_rhs`, `outputs.apply_operator`, `solver.type: "none"`)
 
-For reduced-basis / projection workflows (docs/research/hybrid-subspace.md): a candidate solution x (surrogate
+For reduced-basis / projection workflows (docs/arsiv/hybrid-subspace.md): a candidate solution x (surrogate
 prediction, physical optics, phase-shifted neighbour current) is scored and combined through its operator image Z x.
 `apply_operator` reads a file in the `initial_guess` layout (`excitation_index` i32 (M,) = free row labels,
 `coeff_re` / `coeff_im` (M, N)) and writes `y_m = Z x_m` (one dense or MLFMA matvec per row, the formulation of the

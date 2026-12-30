@@ -6,7 +6,6 @@ from rka_surrogate.features import rwg_adjacency, rwg_features, knn_graph
 from rka_surrogate.interp import build_interpolation, select_tokens
 from rka_surrogate.rwg import build_rwg_topology
 from rka_surrogate.tools.meshgen import icosphere, plate
-from rka_surrogate.tools.token_study import study
 
 
 def test_token_selection_and_interpolation_operator():
@@ -43,14 +42,3 @@ def test_features_and_graph():
     ts = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
     f4, g4 = rwg_features(vs, ts, build_rwg_topology(ts))
     assert g4["sharp"].all()
-
-
-def test_token_budget_study_on_sphere(sphere_result):
-    res = study(sphere_result[0], [1.0, 0.5, 0.25, 0.12])
-    print("\nTOKEN STUDY (sphere ka=3.1, N=1920): ")
-    for r in res:
-        print({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()})
-    assert res[0]["F_rel_err_interp"] < 1e-5          # all tokens: exact
-    errs = [r["coef_rel_err"] for r in res]
-    assert errs == sorted(errs)                       # fewer tokens -> larger representation error
-    assert res[2]["sigma_rms_db_interp"] < 3.0        # even T/N = 1/4 keeps sigma within a few dB (pure representation error)

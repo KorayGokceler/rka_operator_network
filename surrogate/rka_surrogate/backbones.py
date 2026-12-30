@@ -1,4 +1,4 @@
-"""Alternative token mixers for the trunk and the excitation head (docs/SURROGATE_RESEARCH.md).
+"""Alternative token mixers for the trunk and the excitation head (docs/arsiv/SURROGATE_RESEARCH.md).
 
 All mixers see the same inputs: tokens h [B, T, D], a validity mask [B, T] and quadrature (mass) weights w [B, T]
 (sum w = 1 over the valid tokens, = surface share of the token). Every global reduction over tokens is weighted with

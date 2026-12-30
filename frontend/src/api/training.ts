@@ -383,9 +383,9 @@ export interface AutotuneRequest {
 
 const enc = encodeURIComponent;
 
-export const getSystemUsage = () => apiJson<SystemUsage>('/system/usage');
-export const getTrainingOptions = () => apiJson<TrainingOptions>('/training/options');
-export const getPresetConfig = (preset: string, device: string, variant?: string | null) =>
+const getSystemUsage = () => apiJson<SystemUsage>('/system/usage');
+const getTrainingOptions = () => apiJson<TrainingOptions>('/training/options');
+const getPresetConfig = (preset: string, device: string, variant?: string | null) =>
   apiJson<PresetConfig>('/training/config', undefined, { preset, device, variant: variant || undefined });
 export const getModelSize = (model: NestedConfig) =>
   apiJson<ModelSize>('/training/model-size', apiJsonBody('POST', { model }));
@@ -393,26 +393,26 @@ export const getStagingPlan = (shards: string[]) =>
   apiJson<StagingPlan>('/training/staging', apiJsonBody('POST', { shards }));
 export const runAutotune = (req: AutotuneRequest) =>
   apiJson<AutotuneResponse>('/training/autotune', apiJsonBody('POST', req));
-export const getProbe = (id: string) => apiJson<ProbeStatus>(`/training/autotune/${enc(id)}`);
+const getProbe = (id: string) => apiJson<ProbeStatus>(`/training/autotune/${enc(id)}`);
 export const cancelProbe = (id: string) =>
   apiJson<{ ok: boolean }>(`/training/autotune/${enc(id)}`, { method: 'DELETE' });
-export const listRuns = () =>
+const listRuns = () =>
   apiJson<{ runs: RunSummary[]; model_root: string; max_active: number }>('/training/runs');
-export const startRun = (req: StartRunRequest) => apiJson<RunSummary>('/training/runs', apiJsonBody('POST', req));
-export const getRunMetrics = (id: string) => apiJson<RunMetrics>(`/training/runs/${enc(id)}/metrics`);
-export const getRunLog = (id: string, lines = 300) =>
+const startRun = (req: StartRunRequest) => apiJson<RunSummary>('/training/runs', apiJsonBody('POST', req));
+const getRunMetrics = (id: string) => apiJson<RunMetrics>(`/training/runs/${enc(id)}/metrics`);
+const getRunLog = (id: string, lines = 300) =>
   apiJson<{ id: string; lines: string[]; exists: boolean }>(`/training/runs/${enc(id)}/log`, undefined, { lines });
-export const getRunConfig = (id: string) => apiJson<RunConfig>(`/training/runs/${enc(id)}/config`);
-export const stopRun = (id: string) => apiJson<RunSummary>(`/training/runs/${enc(id)}/stop`, { method: 'POST' });
-export const resumeRun = (id: string, maxSteps?: number | null) =>
+const getRunConfig = (id: string) => apiJson<RunConfig>(`/training/runs/${enc(id)}/config`);
+const stopRun = (id: string) => apiJson<RunSummary>(`/training/runs/${enc(id)}/stop`, { method: 'POST' });
+const resumeRun = (id: string, maxSteps?: number | null) =>
   apiJson<RunSummary>(`/training/runs/${enc(id)}/resume`, apiJsonBody('POST', { max_steps: maxSteps ?? null }));
 
 /* -------------------------------------------------------------------- hooks */
 
-export const ACTIVE_STATUSES: RunStatus[] = ['starting', 'staging', 'preparing', 'training', 'evaluating', 'stopping'];
+const ACTIVE_STATUSES: RunStatus[] = ['starting', 'staging', 'preparing', 'training', 'evaluating', 'stopping'];
 export const isActive = (s: RunStatus | undefined | null) => !!s && ACTIVE_STATUSES.includes(s);
 
-export const tk = {
+const tk = {
   usage: ['training', 'usage'] as const,
   options: ['training', 'options'] as const,
   preset: (p: string, d: string, v?: string | null) => ['training', 'preset', p, d, v ?? ''] as const,

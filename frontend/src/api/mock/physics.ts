@@ -1,8 +1,8 @@
 /** Analytic-looking RCS / current / convergence models used by the mock backend. */
-import type { JobConfig, Polarization } from '../types';
+import type { Polarization } from '../types';
 import { mieBistatic } from '../../lib/mie';
-import { SPEED_OF_LIGHT, toDbsm } from '../../lib/rcs';
-import { expandAngleSpec, rHat } from '../../lib/angles';
+import { SPEED_OF_LIGHT } from '../../lib/rcs';
+import { rHat } from '../../lib/angles';
 
 export interface GeomInfo {
   shape?: string;
@@ -22,7 +22,7 @@ function sinc(x: number): number {
   return Math.abs(x) < 1e-9 ? 1 : Math.sin(x) / x;
 }
 
-export function mulberry32(seed: number): () => number {
+function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -37,7 +37,7 @@ function numeric(v: unknown, d: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : d;
 }
 
-export function geomSize(g: GeomInfo): [number, number, number] {
+function geomSize(g: GeomInfo): [number, number, number] {
   return [g.bbox_max[0] - g.bbox_min[0], g.bbox_max[1] - g.bbox_min[1], g.bbox_max[2] - g.bbox_min[2]];
 }
 
@@ -108,17 +108,6 @@ export function modelSigma(
   return Math.max(s, 1e-12) * noiseLin;
 }
 
-export function modelDbsm(
-  g: GeomInfo,
-  f: number,
-  inc: Dir,
-  obs: Dir,
-  rx: Polarization,
-  tx: Polarization,
-): number {
-  return toDbsm(modelSigma(g, f, inc, obs, rx, tx));
-}
-
 /** Physical-optics-like |J| in A/m on each triangle for a unit plane wave from (theta, phi). */
 export function modelCurrents(
   vertices: Float32Array,
@@ -184,6 +173,3 @@ export function residualHistory(e: number, nExc: number, tol: number): number[] 
   return out;
 }
 
-export function pickPhiList(config: JobConfig): number[] {
-  return expandAngleSpec(config.excitation.phi_deg);
-}

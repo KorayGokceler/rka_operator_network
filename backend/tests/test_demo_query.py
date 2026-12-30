@@ -1,5 +1,5 @@
 """/api/demo with decoders that evaluate a learned part at every RWG: xattn and the AB-UPT query decoder
-(model.decoder=query, docs/SURROGATE_RESEARCH.md 4e). The stored run config says data.fine_features=false: the demo must
+(model.decoder=query, docs/arsiv/SURROGATE_RESEARCH.md 4e). The stored run config says data.fine_features=false: the demo must
 still build rwg_feat of all RWGs (inference_data_cfg) and decode all RWGs; currents and the σ cut must be finite.
 The query case skips while RcsOperator does not accept decoder="query" (parallel model package)."""
 from __future__ import annotations

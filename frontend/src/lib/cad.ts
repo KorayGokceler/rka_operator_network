@@ -1,8 +1,8 @@
 import type { CadReport } from '../api/types';
 import { bt, getT } from '../i18n';
 
-export const CAD_EXTENSIONS = ['.step', '.stp', '.iges', '.igs'] as const;
-export const MESH_EXTENSIONS = ['.msh', '.stl', '.obj'] as const;
+const CAD_EXTENSIONS = ['.step', '.stp', '.iges', '.igs'] as const;
+const MESH_EXTENSIONS = ['.msh', '.stl', '.obj'] as const;
 
 /** True for STEP / IGES file names (case-insensitive). */
 export function isCadFile(name: string | undefined | null): boolean {

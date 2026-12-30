@@ -103,7 +103,7 @@ Yayımlanan 7 ve 10,25 GHz verisiyle karşılaştırma raporda yoktur.
 
 - Uzak alan hesabının çözücününkiyle aynı olduğu otomatik testle sınanır (`surrogate/tests/test_farfield.py`).
 - Planlama notunda kayıtlı model hatası: ortalama göreli hata %14,9, φ polarizasyonunda %20,0
-  (`docs/OPTIMIZATION_PLAN.md`, 2026-12-24). Notta veri seti, büyüklük tanımı ve model sürümü yazılı değildir; **kabul
+  (`docs/arsiv/OPTIMIZATION_PLAN.md`, 2026-12-24). Notta veri seti, büyüklük tanımı ve model sürümü yazılı değildir; **kabul
   kanıtı sayılamaz**.
 - Teslim edilecek her model için doğruluk, o modelin test tasarımlarında ölçülüp (**Model eğitimi** sayfasındaki
   doğruluk tablosu) teslim kaydına eklenmelidir.

@@ -10,7 +10,7 @@ import { desktop } from '../lib/desktop';
 import { formatBytes } from '../lib/format';
 
 /** TR | EN switch; the whole interface follows at once. */
-export function LangSwitch() {
+function LangSwitch() {
   const i18n = useT();
   const lang = useLang((s) => s.lang);
   const setLang = useLang((s) => s.setLang);

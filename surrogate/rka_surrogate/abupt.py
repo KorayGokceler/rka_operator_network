@@ -1,5 +1,5 @@
 """AbuptOperator (model.arch = abupt): Anchored-Branched Universal Physics Transformer (AB-UPT, Alkin et al., TMLR
-2025) for RWG currents, as close to the reference implementation as the problem allows (docs/SURROGATE_RESEARCH.md
+2025) for RWG currents, as close to the reference implementation as the problem allows (docs/arsiv/SURROGATE_RESEARCH.md
 section 4f).
 
     geometry branch : G random RWG midpoints, S of them supernodes -> supernode pooling (radius graph, <= K neighbours,

@@ -1,6 +1,6 @@
 # Veri üretimi: PRIME morphing ailesi → `rka_solve` → HDF5 shard'ları (TRUBA)
 
-Faz 1 (docs/NEURAL_OPERATOR_PLAN.md §3). Bu belge uçtan uca akışı anlatır: **plan → TRUBA koşusu → toplama → Google
+Faz 1 (docs/arsiv/NEURAL_OPERATOR_PLAN.md §3). Bu belge uçtan uca akışı anlatır: **plan → TRUBA koşusu → toplama → Google
 Drive'a kopyalama → Colab'da eğitim**; komutlar, bütçe, sorun giderme. Kod: `python/rka_py/geometry/morph.py`,
 `python/rka_py/datagen/`, `cluster/truba/`. Shard biçimi: [`docs/contracts/surrogate_dataset.md`](contracts/surrogate_dataset.md).
 
@@ -104,7 +104,7 @@ saklanır (pol = e % 2). Bu yüzden k, polarizasyon sayısının katıysa polari
 **Örnekleme** (`datagen/sampling.py`): `scipy.stats.qmc.Sobol` (karıştırılmış, sabit tohum). Havuz (train/val) tohum `seed`,
 **test** AYRI bir Sobol dizisi (`test_seed = seed+1000`, aralık içi), **OOD** aralığın her yönde %15 genişletilmiş kutusundan,
 orijinal kutunun **dışında** kalan noktalar (bir veya birkaç sınırın %15'e kadar ötesi). Kimlikler `d000000…` havuz, test, OOD sırasıyla.
-Taahhüt edilen manifest'ler (küçük JSON): `cluster/truba/manifests/large_v1.json` (tohum 20261) ve `pilot_v1.json` (tohum 20260).
+Depodaki manifest: `cluster/truba/manifests/large_v1.json` (tohum 20261). `pilot` profilininki `plan` ile üretilir (tohum 20260).
 `train/val` bölünmesi havuz içinde tohumlu permütasyonla tasarım bazındadır.
 
 **Tasarım başına uyarım/frekans alt kümeleri** (başarı ölçütü: tam MLFMA maliyeti T'nin *bir kesri* ile eğit, gerisini tahmin et):

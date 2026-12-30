@@ -14,7 +14,6 @@ from .profiles import Profile, get_profile
 
 PLAN_DEFAULTS = {"pilot": (210, 45, 45, 30), "large": (200, 0, 20, 20), "large2": (200, 0, 0, 0),
                  "ship1": (120, 12, 12, 6), "uav1": (960, 32, 32, 0), "uav2": (192, 32, 32, 0)}
-# large2_v1.json: see cluster/truba/manifests/make_large2.py
 
 
 def _log(msg: str) -> None:

@@ -6,7 +6,6 @@ import type {
   ConvergenceResponse,
   CreateJobRequest,
   CurrentsResponse,
-  DatasetDesign,
   DatasetImportRequest,
   DatasetImportedJob,
   DatasetList,
@@ -29,7 +28,7 @@ import type {
 } from './types';
 import { getT } from '../i18n';
 
-export const API_BASE = '/api';
+const API_BASE = '/api';
 
 export class ApiError extends Error {
   status: number;
@@ -221,7 +220,7 @@ export function parseMeshBin(buf: ArrayBuffer): MeshData {
   return { vertices, triangles };
 }
 
-export function meshFromJson(m: MeshJson): MeshData {
+function meshFromJson(m: MeshJson): MeshData {
   return { vertices: Float32Array.from(m.vertices), triangles: Uint32Array.from(m.triangles) };
 }
 
@@ -242,8 +241,6 @@ export const listDatasets = (refresh = false) =>
   json<DatasetList>('/datasets', undefined, refresh ? { refresh: 'true' } : undefined);
 export const getDatasetCatalog = (refresh = false) =>
   json<DatasetCatalog>('/datasets/catalog', undefined, refresh ? { refresh: 'true' } : undefined);
-export const getDatasetDesigns = (file: string) =>
-  json<{ file: string; designs: DatasetDesign[] }>('/datasets/designs', undefined, { file });
 export const importDataset = (req: DatasetImportRequest) =>
   json<{ jobs: DatasetImportedJob[] }>('/datasets/import', jsonBody('POST', req));
 

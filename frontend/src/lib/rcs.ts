@@ -10,12 +10,6 @@ export function fromDbsm(db: number): number {
   return Math.pow(10, db / 10);
 }
 
-export function sigmaToDbsmArray(sigma: ArrayLike<number>): number[] {
-  const out = new Array<number>(sigma.length);
-  for (let i = 0; i < sigma.length; i++) out[i] = toDbsm(sigma[i]);
-  return out;
-}
-
 export const SPEED_OF_LIGHT = 299792458;
 
 export function wavelength(frequencyHz: number): number {
@@ -39,7 +33,7 @@ export function interp1(xs: ArrayLike<number>, ys: ArrayLike<number>, x: number)
   return ys[lo] + t * (ys[hi] - ys[lo]);
 }
 
-export const POL_SYMBOL = { theta: 'θ', phi: 'φ' } as const;
+const POL_SYMBOL = { theta: 'θ', phi: 'φ' } as const;
 
 /** sigma_{pq}: p = receive, q = transmit (docs/CONVENTIONS.md). Label "θφ" = rx θ, tx φ. */
 export function polPairLabel(rx: 'theta' | 'phi', tx: 'theta' | 'phi'): string {

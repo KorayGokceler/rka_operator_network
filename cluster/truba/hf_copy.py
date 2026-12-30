@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -133,6 +134,35 @@ def upload(path: str, repo: str = REPO, *, api=None, part: int = PART, workers: 
     op = CommitOperationAdd(path_in_repo=folder + DONE, path_or_fileobj=json.dumps(info).encode())
     _again(lambda: api.create_commit(rid, [op], repo_type="dataset", commit_message="complete"), say, wait=wait)
     return folder
+
+
+def move_big(src: str, dst: str, step: int = 2**30, say=print) -> int:
+    """Move a file to a mounted Google Drive folder on a machine without room for two copies (Drive keeps the whole
+    file in a local cache until it is uploaded): after each GB is copied its space in `src` is given back.  `dst` gets its
+    name only when complete.  A move that stops half-way needs a new transfer."""
+    size, done, t0 = os.path.getsize(src), 0, time.time()
+    tmp = dst + ".part"
+    with open(src, "rb") as a, open(tmp, "wb") as b:
+        while done < size:
+            left = min(step, size - done)
+            n = left
+            while n:
+                buf = a.read(min(n, 16 * 2**20))
+                if not buf:
+                    raise OSError(f"{src} is shorter than expected")
+                b.write(buf)
+                n -= len(buf)
+            b.flush()
+            subprocess.run(["fallocate", "--punch-hole", "--offset", str(done), "--length", str(left), src], check=True)
+            done += left
+            say(f"\r{done / 1e9:.0f} / {size / 1e9:.0f} GB kopyalandı, {done / 1e6 / max(time.time() - t0, 1e-3):.0f} MB/s ",
+                end="", flush=True)
+    if os.path.getsize(tmp) != size:
+        raise OSError(f"{tmp}: wrong size")
+    os.replace(tmp, dst)
+    os.remove(src)
+    say()
+    return size
 
 
 def download(name: str, dest: str, repo: str = REPO, *, api=None, workers: int = 4, say=_say, wait: float = 15) -> str:

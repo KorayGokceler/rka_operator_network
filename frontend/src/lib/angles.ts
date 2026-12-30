@@ -105,13 +105,13 @@ export function rHat(thetaDeg: number, phiDeg: number): [number, number, number]
   return [Math.sin(t) * Math.cos(p), Math.sin(t) * Math.sin(p), Math.cos(t)];
 }
 
-export function thetaHat(thetaDeg: number, phiDeg: number): [number, number, number] {
+function thetaHat(thetaDeg: number, phiDeg: number): [number, number, number] {
   const t = (thetaDeg * Math.PI) / 180;
   const p = (phiDeg * Math.PI) / 180;
   return [Math.cos(t) * Math.cos(p), Math.cos(t) * Math.sin(p), -Math.sin(t)];
 }
 
-export function phiHat(_thetaDeg: number, phiDeg: number): [number, number, number] {
+function phiHat(_thetaDeg: number, phiDeg: number): [number, number, number] {
   const p = (phiDeg * Math.PI) / 180;
   return [-Math.sin(p), Math.cos(p), 0];
 }

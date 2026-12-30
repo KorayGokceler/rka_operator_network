@@ -2,9 +2,7 @@
 name: platform
 
 on:
-  push:
-    branches: ["platform/**"]
-  workflow_dispatch:
+  workflow_dispatch:          # by hand: the macOS and Windows machines use up the monthly minutes fastest
 
 permissions:
   contents: read

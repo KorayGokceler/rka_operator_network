@@ -26,7 +26,7 @@ interface MieCoeffs {
 
 const cache = new Map<number, MieCoeffs>();
 
-export function mieCoefficients(x: number): MieCoeffs {
+function mieCoefficients(x: number): MieCoeffs {
   const hit = cache.get(x);
   if (hit) return hit;
   const nmax = Math.max(3, Math.ceil(x + 4 * Math.cbrt(x) + 2));

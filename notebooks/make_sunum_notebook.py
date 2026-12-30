@@ -30,21 +30,19 @@ altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
 (Colab gizli değişkeni `RKA_TUNNEL_TOKEN`, yoksa her çalıştırmada yeni bir anahtar üretilir). Colab'ın kendi
 bağlantısı yalnızca sizin Google hesabınızla açıldığı için anahtar istemez.
 
-**TRUBA_DOSYA** alanına bir dosya adı yazılırsa (ör. `uav2_egitim.h5`) hücre bir TRUBA komutu yazar ve dosyayı doğrudan bu
-makinenin diskine alır; Drive aktarımı beklenmez.
+Depo gizlidir: Colab gizli değişkeni `GITHUB_TOKEN` (yalnız bu depoyu okuyan bir GitHub anahtarı) gerekir, yoksa hücre sorar.
 
-**HF_DOSYA** alanına yazılırsa dosyayı Hugging Face'teki gizli deponuzdan (`rka-veri`) indirir. Token: Colab gizli değişkeni
+**HF_DOSYA** alanına bir dosya adı yazılırsa (ör. `uav2_egitim.h5`) hücre dosyayı Hugging Face'teki gizli deponuzdan (`rka-veri`) indirir. Token: Colab gizli değişkeni
 `HF_TOKEN`, yoksa hücre sorar.
 
 Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
 """
 
 CELL = r'''#@title ▶ RKA arayüzünü başlat { display-mode: "form" }
-BRANCH = "surrogate/abupt"  #@param {type:"string"}
+BRANCH = "main"  #@param {type:"string"}
 DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
-TRUBA_DOSYA = ""  #@param {type:"string"}
 HF_DOSYA = ""  #@param {type:"string"}
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"
 
@@ -56,8 +54,8 @@ WORK = "/content/rka_work" if IN_COLAB else os.path.join(ROOT, "build", "nb_work
 NPROC = multiprocessing.cpu_count()
 os.makedirs(WORK, exist_ok=True)
 
-def sh(cmd, cwd=None, quiet=True):
-    p = subprocess.run(cmd, shell=True, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def sh(cmd, cwd=None, quiet=True, env=None):
+    p = subprocess.run(cmd, shell=True, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode != 0:
         print(p.stdout[-5000:]); raise RuntimeError(f"Komut başarısız ({p.returncode}): {cmd}")
     if not quiet and p.stdout.strip():
@@ -66,6 +64,24 @@ def sh(cmd, cwd=None, quiet=True):
 
 def step(msg):
     print(f"[{time.time() - T_START:5.0f} s] {msg}", flush=True)
+
+def github_env():
+    """Reading key of the private repository: Colab secret GITHUB_TOKEN, else asked. Not printed, not stored."""
+    import base64
+    key = os.environ.get("GITHUB_TOKEN", "")
+    if not key:
+        try:
+            from google.colab import userdata
+            key = userdata.get("GITHUB_TOKEN") or ""
+        except Exception:
+            pass
+    if not key:
+        from getpass import getpass
+        key = getpass("GitHub okuma anahtarı (github_pat_…): ")
+    basic = base64.b64encode(f"x-access-token:{key.strip()}".encode()).decode()
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}"}
 
 # 1) Drive
 if IN_COLAB and not os.path.isdir("/content/drive/MyDrive"):
@@ -83,10 +99,10 @@ step(f"Drive: {'bağlı' if DRIVE_OK else 'YOK (yerel klasörler kullanılacak)'
 # 2) kod
 if IN_COLAB:
     if not os.path.isdir(os.path.join(ROOT, ".git")):
-        sh(f"git clone -q --depth 20 -b {BRANCH} {REPO_URL} {ROOT}")
+        sh(f"git clone -q --depth 20 -b {BRANCH} {REPO_URL} {ROOT}", env=github_env())
     else:
         sh(f"git -C {ROOT} fetch -q --depth 20 origin {BRANCH} && git -C {ROOT} checkout -q -B {BRANCH} FETCH_HEAD "
-           f"&& git -C {ROOT} reset -q --hard FETCH_HEAD")
+           f"&& git -C {ROOT} reset -q --hard FETCH_HEAD", env=github_env())
 COMMIT = sh(f"git -C {ROOT} log -1 --format='%h %s'")
 step(f"kod: {BRANCH} @ {COMMIT[:80]}")
 
@@ -183,34 +199,30 @@ shutil.rmtree(DIST, ignore_errors=True)
 shutil.copytree(dist_cache, DIST, ignore=shutil.ignore_patterns("*.gz"))   # local copy: fast static files
 step("arayüz hazır")
 
-# 5b) TRUBA'dan doğrudan bu makinenin diskine dosya (Drive gerekmez); sonra Drive'a yedek
+# 5b) Hugging Face'teki gizli depodan (cluster/truba/send_hf.sh gönderir) bu makinenin diskine; sonra Drive'a yedek
 LOCAL_DATA = "/content/data"
-if IN_COLAB and (TRUBA_DOSYA.strip() or HF_DOSYA.strip()):
+if IN_COLAB and HF_DOSYA.strip():
     sys.path.insert(0, f"{ROOT}/cluster/truba")
-    if HF_DOSYA.strip():   # Hugging Face'teki gizli depodan (cluster/truba/send_hf.sh gönderir)
-        src = os.path.join(LOCAL_DATA, HF_DOSYA.strip())
-        if not os.path.exists(src):
-            token = ""
-            try:
-                from google.colab import userdata
-                token = userdata.get("HF_TOKEN") or ""
-            except Exception:
-                pass
-            if not token:
-                from getpass import getpass
-                token = getpass("Hugging Face token (hf_…): ")
-            try:
-                import huggingface_hub   # noqa: F401
-            except ImportError:
-                sh("pip install -q huggingface_hub")
-            from huggingface_hub import HfApi
-            from hf_copy import download
-            src = download(HF_DOSYA.strip(), LOCAL_DATA, api=HfApi(token=token.strip()),
-                           say=lambda t: print("\r" + t.ljust(70), end="", flush=True))
-            print()
-    else:
-        from colab_receive import receive
-        src = receive(LOCAL_DATA, TRUBA_DOSYA.strip())
+    src = os.path.join(LOCAL_DATA, HF_DOSYA.strip())
+    if not os.path.exists(src):
+        token = ""
+        try:
+            from google.colab import userdata
+            token = userdata.get("HF_TOKEN") or ""
+        except Exception:
+            pass
+        if not token:
+            from getpass import getpass
+            token = getpass("Hugging Face token (hf_…): ")
+        try:
+            import huggingface_hub   # noqa: F401
+        except ImportError:
+            sh("pip install -q huggingface_hub")
+        from huggingface_hub import HfApi
+        from hf_copy import download
+        src = download(HF_DOSYA.strip(), LOCAL_DATA, api=HfApi(token=token.strip()),
+                       say=lambda t: print("\r" + t.ljust(70), end="", flush=True))
+        print()
     dst, size = os.path.join(DRIVE_DATA, os.path.basename(src)), os.path.getsize(src)
     step(f"dosya hazır: {src} ({size / 1e9:.1f} GB)")
     if DRIVE_OK and not os.path.exists(dst) and shutil.disk_usage("/content").free > 2 * size:

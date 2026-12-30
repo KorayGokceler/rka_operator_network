@@ -103,3 +103,14 @@ def test_public_repository_and_damage(tmp_path, src):
     with pytest.raises(OSError, match="damaged"):
         _down(hub, src, tmp_path / "bad")
     assert not (tmp_path / "bad" / src.name).exists()
+
+
+def test_move_big_frees_the_source(tmp_path):
+    src, dst = tmp_path / "a.h5", tmp_path / "drive" / "a.h5"
+    dst.parent.mkdir()
+    data = os.urandom(9 * 2**20 + 77)
+    src.write_bytes(data)
+    left = []
+    n = hf_copy.move_big(str(src), str(dst), step=2**20, say=lambda *a, **k: left.append(src.stat().st_blocks * 512 if src.exists() else 0))
+    assert n == len(data) and dst.read_bytes() == data and not src.exists() and os.listdir(dst.parent) == ["a.h5"]
+    assert left[4] <= len(data) - 5 * 2**20 + 2**16                  # five steps later their space is free

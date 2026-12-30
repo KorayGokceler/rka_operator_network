@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from './client';
 import type { CreateJobRequest, DatasetImportRequest, GenerateGeometryRequest, Geometry, Job, RemeshRequest } from './types';
-import { geometryPollInterval, isProcessing } from '../lib/geometry';
+import { geometryPollInterval } from '../lib/geometry';
 
 export const qk = {
   health: ['health'] as const,
@@ -15,7 +15,6 @@ export const qk = {
   job: (id: string) => ['job', id] as const,
   datasets: ['datasets'] as const,
   datasetCatalog: ['datasets', 'catalog'] as const,
-  datasetDesigns: (file: string) => ['datasetDesigns', file] as const,
 };
 
 export const useHealth = () =>
@@ -32,14 +31,6 @@ export const useGeometries = () =>
     queryKey: qk.geometries,
     queryFn: api.listGeometries,
     refetchInterval: (q) => geometryPollInterval(q.state.data as Geometry[] | undefined),
-  });
-
-export const useGeometry = (id: string | null | undefined) =>
-  useQuery({
-    queryKey: qk.geometry(id ?? ''),
-    queryFn: () => api.getGeometry(id!),
-    enabled: !!id,
-    refetchInterval: (q) => (isProcessing(q.state.data as Geometry | undefined) ? 1000 : false),
   });
 
 /** Mesh of a geometry; `enabled` must be false while the geometry is not ready (the backend answers 409). */
@@ -191,17 +182,13 @@ export function useRefreshDatasets() {
   });
 }
 
-export const useDatasetDesigns = (file: string | null) =>
-  useQuery({ queryKey: qk.datasetDesigns(file ?? ''), queryFn: () => api.getDatasetDesigns(file!), enabled: !!file });
-
 export function useImportDataset() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: DatasetImportRequest) => api.importDataset(req),
-    onSuccess: (_d, req) => {
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.jobs });
       void qc.invalidateQueries({ queryKey: qk.geometries });
-      void qc.invalidateQueries({ queryKey: qk.datasetDesigns(req.file) });
       void qc.invalidateQueries({ queryKey: qk.datasetCatalog });
     },
   });

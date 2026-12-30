@@ -9,7 +9,7 @@ export interface RawMesh {
 /* ----------------------------------------------------------------- weld utils */
 
 /** Build an indexed mesh from a triangle soup by welding vertices on a quantised grid. */
-export function weld(soup: number[], tol = 1e-7): RawMesh {
+function weld(soup: number[], tol = 1e-7): RawMesh {
   const map = new Map<string, number>();
   const verts: number[] = [];
   const tris: number[] = [];
@@ -40,7 +40,7 @@ function dropDegenerate(m: RawMesh): RawMesh {
   return { vertices: m.vertices, triangles: Uint32Array.from(t) };
 }
 
-export function signedVolume(m: RawMesh): number {
+function signedVolume(m: RawMesh): number {
   const v = m.vertices;
   const t = m.triangles;
   let vol = 0;
@@ -57,7 +57,7 @@ export function signedVolume(m: RawMesh): number {
 }
 
 /** Make closed meshes outward-oriented. */
-export function orientOutward(m: RawMesh): RawMesh {
+function orientOutward(m: RawMesh): RawMesh {
   if (signedVolume(m) < 0) {
     const t = m.triangles;
     for (let i = 0; i < t.length; i += 3) {
@@ -131,7 +131,7 @@ export function icosphere(radius: number, subdivisions: number): RawMesh {
 }
 
 /** Subdivision level giving max edge <= target for a unit-radius icosphere scaled by r. */
-export function icosphereLevelForEdge(radius: number, edge: number): number {
+function icosphereLevelForEdge(radius: number, edge: number): number {
   // edge of icosahedron inscribed in unit sphere = 1.0515; halves each level (approximately)
   let level = 0;
   let e = 1.0515 * radius;
@@ -147,7 +147,7 @@ function pushQuad(soup: number[], a: number[], b: number[], c: number[], d: numb
 }
 
 /** Axis-aligned box [0..lx]x... centred at origin, optionally open (plate = single face). */
-export function gridPlate(lx: number, ly: number, edge: number): RawMesh {
+function gridPlate(lx: number, ly: number, edge: number): RawMesh {
   const nx = Math.max(1, Math.ceil(lx / edge));
   const ny = Math.max(1, Math.ceil(ly / edge));
   const soup: number[] = [];
@@ -163,7 +163,7 @@ export function gridPlate(lx: number, ly: number, edge: number): RawMesh {
   return weld(soup);
 }
 
-export function box(side: number, edge: number): RawMesh {
+function box(side: number, edge: number): RawMesh {
   const n = Math.max(1, Math.ceil(side / edge));
   const h = side / 2;
   const soup: number[] = [];
@@ -191,7 +191,7 @@ export function box(side: number, edge: number): RawMesh {
 }
 
 /** Surface of revolution about the z axis from a (z, rho) polyline sampled by arc length. */
-export function revolve(profile: [number, number][], edge: number): RawMesh {
+function revolve(profile: [number, number][], edge: number): RawMesh {
   // resample by arc length
   const pts: [number, number][] = [profile[0]];
   let acc = 0;

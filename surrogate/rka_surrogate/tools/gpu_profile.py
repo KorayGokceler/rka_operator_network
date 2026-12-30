@@ -1,4 +1,4 @@
-"""GPU smoke test + profile of the surrogate at the large profile (docs/research/gpu-efficiency.md).
+"""GPU smoke test + profile of the surrogate at the large profile (docs/arsiv/gpu-efficiency.md).
 
 Synthetic design (UV sphere with N RWG unknowns, T tokens; the cost does not depend on the shape) or the first items
 of real shards; measures on the actual device:
@@ -15,7 +15,7 @@ and optionally writes a torch.profiler trace (chrome://tracing / Perfetto) + the
     # same flags as configs/gpu16.yaml / gpu24.yaml: --fused --anchors 1024 --grad-checkpoint (defaults on here)
     # AB-UPT query decoder: training step on --n-query random RWGs per item, inference decodes all N RWGs
     python -m rka_surrogate.tools.gpu_profile --N 66000 --T 4096 --E 32 --decoder query --n-query 4096
-    # model.arch=abupt (AbuptOperator, docs/SURROGATE_RESEARCH.md 4f; ViT-tiny dim 192 / 3 heads / 12 blocks):
+    # model.arch=abupt (AbuptOperator, docs/arsiv/SURROGATE_RESEARCH.md 4f; ViT-tiny dim 192 / 3 heads / 12 blocks):
     # training step on --n-anchor random anchors (+ --n-query query RWGs, paper App. A.3 (iii)), inference with seeded
     # anchors and all N RWGs decoded as queries in chunks
     python -m rka_surrogate.tools.gpu_profile --arch abupt --N 66000 --E 32 --n-anchor 16384 --n-query 0
@@ -62,7 +62,7 @@ def resolve_precision(p: str, dev) -> str:
 
 def query_batch(batch: dict, n_query: int, seed: int = 0) -> dict:
     """A full synthetic training batch (rwg_feat, coef_re/im over all N RWGs) -> the train-mode batch of
-    decoder=query (docs/SURROGATE_RESEARCH.md 4e): Q = min(n_query, N_b) random RWGs per item (q_idx, q_mask, q_feat,
+    decoder=query (docs/arsiv/SURROGATE_RESEARCH.md 4e): Q = min(n_query, N_b) random RWGs per item (q_idx, q_mask, q_feat,
     q_coef_re/im); the full rwg_feat / coef_re / coef_im are not shipped, as RcsDataset does in train mode."""
     g = torch.Generator().manual_seed(seed)
     B = batch["rwg_mask"].shape[0]

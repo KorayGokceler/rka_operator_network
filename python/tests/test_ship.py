@@ -190,23 +190,3 @@ def test_end_to_end_tiny_ship_run(tmp_path):
         assert md.status == "ok" and md.mask.all() and np.isfinite(md.sigma).all() and (md.sigma > 0).all()
         params = json.loads(man.read_text())["designs"][1]["params"]
         assert np.allclose(md.vertices, ShipMorph(v, t).deform(np.array(params)))
-
-
-def test_committed_ship_manifest_matches_the_spec():
-    from pathlib import Path
-
-    from rka_py.datagen.profiles import Profile
-    from rka_py.datagen.sampling import read_manifest
-    m = read_manifest(Path(__file__).resolve().parents[2] / "cluster/truba/manifests/ship1_v1.json")
-    assert Profile.from_dict(m["profile"]).to_dict() == PROFILES["ship1"].to_dict()
-    assert m["param_names"] == list(SHIP_PARAM_NAMES)
-    cnt = {s: sum(d["split"] == s for d in m["designs"]) for s in ("train", "val", "test", "ood")}
-    assert cnt == {"train": 120, "val": 12, "test": 12, "ood": 6}
-    lo, hi = np.array(m["param_lo"]), np.array(m["param_hi"])
-    for d in m["designs"]:
-        x = np.array(d["params"])
-        assert np.all((x >= lo) & (x <= hi)) == (d["split"] != "ood")
-        if d["split"] in ("train", "val"):
-            assert 0 <= d["coeff_offset"] < 20 and len(d["frequencies_hz"]) == 9
-        else:
-            assert "frequencies_hz" not in d

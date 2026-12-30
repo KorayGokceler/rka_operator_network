@@ -113,8 +113,3 @@ export function fillSoupPositions(out: Float32Array, vertices: ArrayLike<number>
   }
 }
 
-export function maxOf(a: ArrayLike<number>): number {
-  let m = 0;
-  for (let i = 0; i < a.length; i++) if (a[i] > m) m = a[i];
-  return m;
-}

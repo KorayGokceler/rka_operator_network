@@ -272,13 +272,6 @@ def _find_geometry(store: Store, key: dict) -> Optional[str]:
     return None
 
 
-def _find_job(store: Store, key: dict) -> Optional[dict]:
-    for j in store.jobs.values():
-        if j.get("dataset") == key and (store.job_dir(j["id"]) / "result.h5").is_file():
-            return j
-    return None
-
-
 def add_geometry(store: Store, key: dict, name: str, v: np.ndarray, t: np.ndarray, params: dict) -> str:
     gid = _find_geometry(store, key)
     if gid:

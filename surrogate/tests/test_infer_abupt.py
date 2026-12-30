@@ -1,4 +1,4 @@
-"""Inference consumers of model.arch=abupt (AbuptOperator, docs/SURROGATE_RESEARCH.md 4f).
+"""Inference consumers of model.arch=abupt (AbuptOperator, docs/arsiv/SURROGATE_RESEARCH.md 4f).
 
 At inference (paper AB-UPT §3.2, App. A.4, C.5.3): a seeded uniform anchor subset per (design, frequency) (the
 eval-mode dataset's draw), all N RWGs decoded as queries in the model's "full" mode, optionally averaged over several

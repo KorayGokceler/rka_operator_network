@@ -66,7 +66,7 @@ export interface JobForm {
   saveCoefficients: boolean;
 }
 
-export const MAX_EXCITATIONS = 20000;
+const MAX_EXCITATIONS = 20000;
 
 export function defaultJobForm(geometryId: string | null, frequencyHz = 3e8): JobForm {
   return {

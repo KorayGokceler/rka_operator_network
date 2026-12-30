@@ -1,6 +1,6 @@
 """Incident field, physical-optics (PO) currents in the RWG basis and phase extraction.
 
-Phase extraction (decision, docs/NEURAL_OPERATOR_PLAN.md 2.1). The current of a plane-wave problem oscillates with the
+Phase extraction (decision, docs/arsiv/NEURAL_OPERATOR_PLAN.md 2.1). The current of a plane-wave problem oscillates with the
 incident phase exp(-j k khat_i . r). We write the RWG coefficient of edge n as
 
         I_n = exp(-j k khat_i . c_n) * I~_n ,          c_n = midpoint of the shared edge of RWG n,
