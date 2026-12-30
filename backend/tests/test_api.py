@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from backend.app.targets import procs
 from backend.app.main import create_app
 from rka_py.analytic import mie_pec_bistatic, mie_pec_monostatic
 from rka_py.io import ResultFile
@@ -349,6 +350,29 @@ def test_restart_recovery(settings, make_sphere, monkeypatch):
         # the queued job is picked up again and finishes
         qj = wait_for(c2, queued["id"])
         assert qj["status"] == "completed", qj["error"]
+
+
+def test_server_stop_while_a_job_is_being_started(settings, make_sphere, monkeypatch):
+    """The solver process appears after the shutdown looked for running ones: it must not go on without a server."""
+    from backend.app.targets.local import LocalTarget
+    monkeypatch.setenv("RKA_MOCK_SPEED", "0.05")
+    submit, handles = LocalTarget.submit, []
+
+    def slow(self, spec):
+        time.sleep(0.6)
+        handles.append(submit(self, spec))
+        return handles[-1]
+    monkeypatch.setattr(LocalTarget, "submit", slow)
+    with TestClient(create_app(settings)) as c:
+        g = make_sphere(c)
+        job = c.post("/api/jobs", json={"geometry_id": g["id"], "config": MONO_CFG}).json()
+        wait_for(c, job["id"], ("running",))
+    t_end = time.monotonic() + 10
+    while time.monotonic() < t_end and (not handles or procs.pid_alive(handles[0]["pid"], handles[0]["pid_start"])):
+        time.sleep(0.05)
+    assert handles and not procs.pid_alive(handles[0]["pid"], handles[0]["pid_start"])
+    with TestClient(create_app(settings)) as c:
+        assert c.get(f"/api/jobs/{job['id']}").json()["status"] == "failed"
 
 
 def test_reference_endpoints(client):

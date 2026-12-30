@@ -165,7 +165,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 
 | Test dosyası ya da gtest grubu | Bağlı olmayan test sayısı |
 |---|---|
-| `backend/tests/test_api.py` | 23 |
+| `backend/tests/test_api.py` | 24 |
 | `backend/tests/test_audit.py` | 2 |
 | `backend/tests/test_bf16.py` | 5 |
 | `backend/tests/test_catalog.py` | 2 |

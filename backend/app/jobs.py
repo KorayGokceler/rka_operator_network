@@ -469,6 +469,10 @@ class JobManager:
             if exc.maybe_started:
                 self._unsure.add(jid)
             raise
+        if self._closing and not self._target[jid].detached:     # started while the server stops: stop() did not see it
+            self._target[jid].stop(self._handles[jid], True)
+            self._save_handle(jid, server_stop=True)
+            return
         self._save_handle(jid)
 
     async def _run_job(self, jid: str) -> None:
