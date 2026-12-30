@@ -29,10 +29,12 @@ from typing import Optional
 
 import numpy as np
 
+from .card import file_info
 from .config import load_config
 from .data import RcsDataset
 from .inference import Ensemble, inference_data_cfg, member_dirs
 from .metrics import sigma_metrics
+from .train import find_checkpoint
 
 
 def total_costs(shards, splits) -> float:
@@ -47,6 +49,7 @@ def evaluate_predictions(ds: RcsDataset, pred: dict, thresh_dbsm: float = -80.0,
     mask = np.stack([ds.designs[d]["mask"][f] for d, f in ds.items])
     kw = dict(thresh_dbsm=thresh_dbsm, sector_deg=sector_deg, nose_theta_deg=nose[0], nose_phi_deg=nose[1])
     m = sigma_metrics(pred["sigma"], label, mask, pred["theta"], pred["phi"], pred["pol"], group=pred["freq_idx"], **kw)
+    m.update(error_spread(pred, label, mask, thresh_dbsm))
     fx = np.unique(pred["freq_idx"])
     m["per_frequency"] = {int(f): {k: v for k, v in sigma_metrics(
         pred["sigma"][pred["freq_idx"] == f], label[pred["freq_idx"] == f], mask[pred["freq_idx"] == f],
@@ -61,6 +64,20 @@ def evaluate_predictions(ds: RcsDataset, pred: dict, thresh_dbsm: float = -80.0,
             from scipy.stats import spearmanr
             m["uncertainty_error_spearman"] = float(spearmanr(pred["unc_db"][sel], cop[sel]).statistic)
     return m
+
+
+def error_spread(pred: dict, label: np.ndarray, mask: np.ndarray, thresh_dbsm: float) -> dict:
+    """Spread of the co-polar error behind rms_db: 95th percentile, largest single error, worst item (design and
+    frequency) by RMS. NaN where nothing is above the threshold."""
+    db = lambda x: 10 * np.log10(np.maximum(x, 1e-12))
+    pol = np.broadcast_to(np.asarray(pred["pol"]), mask.shape)[..., None].astype(int)
+    d_label = np.take_along_axis(db(np.asarray(label, float)), pol, -1)[..., 0]
+    err = np.abs(np.take_along_axis(db(np.asarray(pred["sigma"], float)), pol, -1)[..., 0] - d_label)
+    sel = mask & (d_label > thresh_dbsm)
+    if not sel.any():
+        return {"abs_err_db_p95": float("nan"), "abs_err_db_max": float("nan"), "rms_db_worst_item": float("nan")}
+    worst = max(float(np.sqrt(np.mean(err[i][sel[i]] ** 2))) for i in np.flatnonzero(sel.any(1)))
+    return {"abs_err_db_p95": float(np.percentile(err[sel], 95)), "abs_err_db_max": float(err[sel].max()), "rms_db_worst_item": worst}
 
 
 def cost_report(run_meta: Optional[dict], t_full: float, t_val: float, t_infer: float) -> dict:
@@ -129,7 +146,9 @@ def main(argv=None):
         if "unc_anchor_db" in pred:
             sel = pred["mask"].astype(bool)
             m["anchor_unc_db_mean"] = float(pred["unc_anchor_db"][sel].mean()) if sel.any() else float("nan")
-        m.update(run=name, label_fraction=frac, n_test_items=len(test.items), n_test_designs=len(test.designs),
+        if base is None and len(member_dirs(name)) == 1:       # which weights these numbers belong to
+            m["checkpoint_sha256"] = file_info(find_checkpoint(name))["sha256"]
+        m.update(run=name, splits=list(args.test_splits), label_fraction=frac, n_test_items=len(test.items), n_test_designs=len(test.designs),
                  **cost_report(meta, t_full, t_val, t_feat + pred["seconds"]))
         results.append(m)
     results.sort(key=lambda r: (np.nan_to_num(r.get("budget_fraction", r["label_fraction"]), nan=9.0)))

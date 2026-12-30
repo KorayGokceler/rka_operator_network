@@ -39,6 +39,14 @@ def solver_path(explicit: str | None = None) -> str:
     return str(p)
 
 
+def _solver_of(ddir: Path, sources: dict) -> dict[str, str]:
+    """Solver version written by the runs of a design, for the data sheet; nothing if there is no result left."""
+    for name, _ in sources.values():
+        with ResultFile(ddir / name) as rf:
+            return {"solver_version": rf.solver_version} if rf.solver_version else {}
+    return {}
+
+
 @dataclass
 class SolverRun:
     """One ``rka_solve`` invocation: phi list x polarization list (Cartesian product)."""
@@ -499,7 +507,7 @@ class DesignRunner:
             rwg=solved_rwg, sigma=acc.sigma, ff_re=acc.ff_re, ff_im=acc.ff_im, mask=acc.mask, t_exc=acc.t_exc,
             setup_seconds=acc.setup, solve_seconds=acc.wall, max_rel_residual=acc.resid, n_iterations=acc.nit,
             coeff_exc_index=np.asarray(cidx, dtype=np.int32), coeff_loader=loader,
-            extra_attrs={"solver_vertex_dev_m": dv, "peak_memory_bytes": int(acc.peak)},
+            extra_attrs={"solver_vertex_dev_m": dv, "peak_memory_bytes": int(acc.peak), **_solver_of(ddir, sources)},
         )
         return rec
 

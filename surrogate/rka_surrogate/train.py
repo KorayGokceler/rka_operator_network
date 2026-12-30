@@ -11,6 +11,7 @@ import inspect
 import json
 import math
 import os
+import platform
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -28,6 +29,7 @@ from .losses import DEFAULT_LOSS, coef_rel_err, compute_loss
 from . import model as model_mod
 from .metrics import sigma_metrics
 from .model import RcsOperator
+from .splits import check_splits
 
 
 def build_model(model_cfg: dict) -> torch.nn.Module:
@@ -96,11 +98,26 @@ class ProgressFile(pl.Callback):
         self._write(status="failed", error=f"{type(exception).__name__}: {exception}"[:500])
 
 
-class RunMeta(pl.Callback):
-    """run_meta.json: config, training wall time, label budget (evaluate.py uses it for the speed-up accounting)."""
+def run_provenance(seed: int, splits: Optional[list], files: list) -> dict:
+    """What a run was made from: code commit, library versions, seed, data files and design ids per split."""
+    from .card import file_info, git_info
+    out = dict(git_info(), seed=int(seed), versions={"python": platform.python_version(), "torch": torch.__version__,
+                                                     "numpy": np.__version__, "lightning": pl.__version__},
+               datasets=[file_info(f) for f in files])
+    if splits is not None:
+        ids: dict[str, list] = {}
+        for r in splits:
+            ids.setdefault(r["split"], []).append(r["id"])
+        out["splits"] = ids
+    return out
 
-    def __init__(self, path: str, cfg: dict, train_ds):
-        self.path, self.cfg, self.ds = path, cfg, train_ds
+
+class RunMeta(pl.Callback):
+    """run_meta.json: config, training wall time, label budget (evaluate.py uses it for the speed-up accounting),
+    and the provenance of the run (run_provenance)."""
+
+    def __init__(self, path: str, cfg: dict, train_ds, provenance: Optional[dict] = None):
+        self.path, self.cfg, self.ds, self.provenance = path, cfg, train_ds, provenance
 
     def on_train_start(self, trainer, pl_module):
         self.t0 = time.time()
@@ -123,6 +140,8 @@ class RunMeta(pl.Callback):
                     label_fraction=float(self.cfg["data"].get("label_fraction", 1.0)), label_seconds_spent=spent,
                     label_seconds_full=full, n_designs=len(self.ds.designs), n_items=len(self.ds),
                     n_params=int(sum(p.numel() for p in pl_module.parameters())))
+        if self.provenance:
+            meta["provenance"] = self.provenance
         with open(self.path, "w") as f:
             json.dump(meta, f, indent=1)
 
@@ -609,6 +628,7 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     loader_kw = dict(collate_fn=collate, num_workers=nw, persistent_workers=nw > 0, pin_memory=bool(dc.get("pin_memory", False)))
     if nw > 0 and dc.get("prefetch_factor"):
         loader_kw["prefetch_factor"] = int(dc["prefetch_factor"])
+    splits = check_splits(dc["shards"], dc.get("val_fraction") or 0.0)        # stops on a design in two splits
     train_ds, val_ds = build_datasets(cfg, seed)
     if dc.get("group_by_freq"):          # every batch = designs at ONE frequency (ranking loss compares them)
         tl = DataLoader(train_ds, batch_sampler=FreqGroupedBatchSampler([f for _, f in train_ds.items], dc["batch_size"], seed),
@@ -646,7 +666,8 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
         cbs.append(ModelCheckpoint(dirpath=run_dir, filename="last", save_top_k=0, save_last=True,
                                    train_time_interval=timedelta(minutes=every)))
     cbs += [LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
-           RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds), *extra_callbacks]
+           RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds,
+                   run_provenance(seed, splits, list(train_ds.files))), *extra_callbacks]
     if tc.get("metrics_jsonl", True):     # <run>/metrics.jsonl: loss curves per term for the web UI
         cbs.append(MetricsLog(os.path.join(run_dir, "metrics.jsonl"), every_n=int(tc.get("log_every_n_steps", 10))))
     if monitor and tc.get("patience", 0):
