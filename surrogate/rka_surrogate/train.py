@@ -11,6 +11,7 @@ import inspect
 import json
 import math
 import os
+import pickle
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -662,7 +663,8 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
     # (validate every 500 optimiser steps across epochs) or {limit_val_batches: 24}
     trainer_kw.update({k: v for k, v in (tc.get("trainer_kwargs") or {}).items() if k not in ("callbacks", "logger")})
     trainer = pl.Trainer(**trainer_kw)
-    trainer.fit(module, tl, vl, ckpt_path=resume)
+    # weights_only: a checkpoint is data (tensors and plain settings), never code
+    trainer.fit(module, tl, vl, ckpt_path=resume, weights_only=True)
     return ckpt.best_model_path or ckpt.last_model_path
 
 
@@ -672,12 +674,22 @@ def warm_start(module, path: str) -> str:
     ones). Optimiser, learning-rate schedule, step counter and EMA count start fresh (unlike --resume), so a run can
     be fine-tuned with other settings (e.g. train.ff_every, a lower peak lr). Same architecture required (strict)."""
     ck_path = find_checkpoint(path)
-    ck = torch.load(ck_path, map_location="cpu", weights_only=False)
+    ck = load_checkpoint(ck_path)
     sd = {k[len("model."):]: v for k, v in ck["state_dict"].items() if k.startswith("model.")}
     module.model.load_state_dict(sd)
     if getattr(module, "ema", None) is not None:
         module.ema.model.load_state_dict(sd)
     return ck_path
+
+
+def load_checkpoint(path: str) -> dict:
+    """The content of a checkpoint file. Only tensors and plain values are read (torch weights_only): a file that holds
+    other Python objects is refused and nothing in it is run."""
+    try:
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except pickle.UnpicklingError as exc:
+        raise ValueError(f"kontrol noktası reddedildi / checkpoint refused: {path} is not a plain checkpoint "
+                         "(only weights and settings are loaded)") from exc
 
 
 def find_checkpoint(path: str) -> str:

@@ -41,6 +41,7 @@ class Api:
         self._remote: Optional[Remote] = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._server_page = ""                      # host:port of the server whose page the window shows
         self._state: dict[str, Any] = {"busy": False, "text": "", "error": None}
 
     # -- called by the pages
@@ -56,8 +57,18 @@ class Api:
             return False
         return webbrowser.open(str(url))
 
+    def _from_server(self) -> bool:
+        """Is the calling page the one of a server? Connecting, keys and files are for the page of this application."""
+        try:
+            url = self._window.get_current_url() or ""
+        except Exception:  # noqa: BLE001 - no page yet
+            return False
+        return bool(self._server_page) and urlsplit(url).netloc == self._server_page
+
     def choose_key(self) -> str:
         import webview
+        if self._from_server():
+            return ""
         start = Path.home() / ".ssh"
         r = self._window.create_file_dialog(webview.FileDialog.OPEN, directory=str(start if start.is_dir() else Path.home()))
         return str(r[0]) if r else ""
@@ -66,10 +77,12 @@ class Api:
         self._window.load_url(PAGE.as_uri())
 
     def use_local(self) -> None:
-        self._run(self._open_local)
+        if not self._from_server():
+            self._run(self._open_local)
 
     def connect(self, target: str, port: Optional[int], identity: str) -> None:
-        self._run(lambda: self._open_remote(target, port, identity))
+        if not self._from_server():
+            self._run(lambda: self._open_remote(target, port, identity))
 
     def cancel(self) -> None:
         self._stop.set()
@@ -106,7 +119,11 @@ class Api:
         if self._remote:
             self._remote.close()
             self._remote = None
-        self._window.load_url(self._local_url)
+        self._show(self._local_url)
+
+    def _show(self, url: str) -> None:
+        self._server_page = urlsplit(url).netloc
+        self._window.load_url(url)
 
     def _open_remote(self, target: str, port: Optional[int], identity: str) -> None:
         r = Remote(str(target), int(port) if port else None, str(identity or ""))
@@ -119,7 +136,7 @@ class Api:
             self._remote.close()
         self._remote = r
         paths.write("connection.json", {"target": r.target, "port": r.port, "identity": r.identity})
-        self._window.load_url(url)
+        self._show(url)
 
     def _close(self) -> None:
         self._stop.set()
@@ -131,7 +148,8 @@ class Api:
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="crest-studio")
     ap.add_argument("--browser", action="store_true", help="use the web browser instead of a window")
-    ap.add_argument("--self-test", metavar="FILE", help="open the window, write the title and texts of the page to FILE, close")
+    ap.add_argument("--self-test", metavar="FILE", help="open the window, write the title and texts of the page and whether "
+                    "the page reaches the application to FILE, close")
     a = ap.parse_args(argv)
     log_file = set_up_log()
     api = Api()
@@ -158,7 +176,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     code = {"v": 0}
 
     def started() -> None:
-        api.use_local()
+        api._run(api._open_local)
         if a.self_test:
             code["v"] = _self_test(api, Path(a.self_test))
             api._window.destroy()
@@ -183,7 +201,19 @@ def _self_test(api: Api, out: Path) -> int:
         if text or api._state["error"]:
             break
     time.sleep(2)
-    out.write_text(json.dumps({"page": text, "error": api._state["error"]}, ensure_ascii=False), encoding="utf-8")
+    # the page of the server can call the application: pywebview answers with eval, which its headers must allow
+    bridge = None
+    try:
+        api._window.evaluate_js("window.__bridge=null;window.pywebview.api.state().then(s=>{window.__bridge=s.where})")
+        for _ in range(40):
+            time.sleep(0.25)
+            bridge = api._window.evaluate_js("window.__bridge")
+            if bridge:
+                break
+    except Exception:  # noqa: BLE001 - reported as "no bridge"
+        log.exception("self test: window.pywebview.api")
+    out.write_text(json.dumps({"page": text, "error": api._state["error"], "bridge": bridge}, ensure_ascii=False),
+                   encoding="utf-8")
     hold = os.environ.get("CREST_SELF_TEST_HOLD")                # time for a screenshot
     time.sleep(float(hold) if hold else 0)
-    return 0 if text else 1
+    return 0 if text and bridge else 1

@@ -74,11 +74,13 @@ class GeometryManager:
     # ------------------------------------------------------------------ public API
     def submit(self, gid: str, request: dict[str, Any], *, heavy: bool,
                on_success: Callable[[dict[str, Any], dict[str, Any]], None], timeout: float,
-               promote: tuple[tuple[str, str], ...] = ()) -> None:
+               promote: tuple[tuple[str, str], ...] = (),
+               on_failure: Optional[Callable[[], None]] = None) -> None:
         """Queue one worker run for geometry ``gid``.  The caller has already stored ``status: processing``.
 
         ``on_success(meta, result)`` merges the worker result into the meta; ``promote`` lists
-        ``(new_file, live_file)`` names (relative to the geometry dir) renamed over the live files on success."""
+        ``(new_file, live_file)`` names (relative to the geometry dir) renamed over the live files on success.
+        ``on_failure()`` runs when the worker fails (not when the run is cancelled)."""
         meta = self.store.geometries[gid]
         meta["status"] = gs.PROCESSING
         meta["error"] = None
@@ -86,7 +88,7 @@ class GeometryManager:
         self.store.save_geometry(meta)
         self._done[gid] = asyncio.Event()
         self._tasks[gid] = asyncio.create_task(
-            self._run(gid, request, heavy, on_success, timeout, promote), name=f"rka-geom-{gid}")
+            self._run(gid, request, heavy, on_success, timeout, promote, on_failure), name=f"rka-geom-{gid}")
 
     async def wait(self, gid: str, timeout: float) -> bool:
         """Wait up to ``timeout`` s for the geometry's current run to finish; True when it has."""
@@ -127,7 +129,7 @@ class GeometryManager:
 
     async def _run(self, gid: str, request: dict[str, Any], heavy: bool,
                    on_success: Callable[[dict[str, Any], dict[str, Any]], None], timeout: float,
-                   promote: tuple[tuple[str, str], ...]) -> None:
+                   promote: tuple[tuple[str, str], ...], on_failure: Optional[Callable[[], None]] = None) -> None:
         sem = self._heavy if heavy else self._light
         assert sem is not None
         gdir = self.store.geometry_dir(gid)
@@ -155,9 +157,13 @@ class GeometryManager:
                 self._fail(gid, "İşlem iptal edildi")
             raise
         except gs.WorkerError as exc:
+            if on_failure:
+                on_failure()                       # before the "failed" status: the files are settled once it shows
             self._fail(gid, str(exc))
         except Exception as exc:  # noqa: BLE001
             log.exception("geometri işlemi başarısız: %s", gid)
+            if on_failure:
+                on_failure()
             self._fail(gid, f"{type(exc).__name__}: {exc}")
         finally:
             self._procs.pop(gid, None)

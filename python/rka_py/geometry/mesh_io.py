@@ -86,14 +86,20 @@ def _read_msh(path: Path) -> tuple[np.ndarray, np.ndarray]:
         raise ValueError(f"{path.name}: missing $Nodes or $Elements")
     nodes_txt, elems_txt = sections["Nodes"], sections["Elements"]
 
+    bad = ValueError(f"{path.name}: the counts in the file do not match its content")
     if version < 3.0:  # v2.x
         head, _, rest = nodes_txt.partition(b"\n")
         n = int(head)
-        arr = np.fromstring(rest, sep=" ").reshape(n, 4)
+        arr = np.fromstring(rest, sep=" ")
+        if n < 0 or arr.size != 4 * n:
+            raise bad
+        arr = arr.reshape(n, 4)
         tags = arr[:, 0].astype(np.int64)
         xyz = arr[:, 1:4]
         head, _, rest = elems_txt.partition(b"\n")
         ne = int(head)
+        if ne < 0:
+            raise bad
         tris = []
         for line in rest.split(b"\n")[:ne]:
             p = line.split()
@@ -103,14 +109,20 @@ def _read_msh(path: Path) -> tuple[np.ndarray, np.ndarray]:
         tri_tags = np.asarray(tris, dtype=np.int64).reshape(-1, 3)
     else:  # v4.0 / v4.1
         nd = np.fromstring(nodes_txt, sep=" ")
+        if nd.size < 4 or not 0 <= nd[0] <= nd.size // 4:
+            raise bad
         n_blocks = int(nd[0])
         pos = 4
         tag_list, xyz_list = [], []
         for _ in range(n_blocks):
+            if pos + 4 > nd.size:
+                raise bad
             param, nn = int(nd[pos + 2]), int(nd[pos + 3])
             pos += 4
             if param:
                 raise ValueError("parametric nodes are not supported")
+            if not 0 <= nn <= (nd.size - pos) // 4:
+                raise bad
             if version >= 4.05:  # 4.1: tags first, then coordinates
                 tg = nd[pos : pos + nn]
                 co = nd[pos + nn : pos + 4 * nn].reshape(nn, 3)
@@ -125,30 +137,39 @@ def _read_msh(path: Path) -> tuple[np.ndarray, np.ndarray]:
         xyz = np.concatenate(xyz_list)
 
         ed = np.fromstring(elems_txt, sep=" ")
+        if ed.size < 4 or not 0 <= ed[0] <= ed.size // 4:
+            raise bad
         n_blocks = int(ed[0])
         pos = 4
         tri_list = []
         for _ in range(n_blocks):
             # 4.1: dim tag type n ; 4.0: tag dim type n  (type/n are at the same offsets)
+            if pos + 4 > ed.size:
+                raise bad
             etype, ne = int(ed[pos + 2]), int(ed[pos + 3])
             pos += 4
             # number of node entries per element by type
             npe = {1: 2, 2: 3, 3: 4, 4: 4, 5: 8, 6: 6, 7: 5, 8: 3, 9: 6, 15: 1}.get(etype)
             if npe is None:
                 raise ValueError(f"unsupported element type {etype}")
+            if not 0 <= ne <= (ed.size - pos) // (npe + 1):
+                raise bad
             rows = ed[pos : pos + ne * (npe + 1)].reshape(ne, npe + 1)
             pos += ne * (npe + 1)
             if etype == 2:
                 tri_list.append(rows[:, 1:4].astype(np.int64))
         tri_tags = np.concatenate(tri_list) if tri_list else np.zeros((0, 3), dtype=np.int64)
 
-    # map node tags -> contiguous indices
-    lut = np.full(int(tags.max()) + 1, -1, dtype=np.int64)
-    lut[tags] = np.arange(tags.size)
-    tri = lut[tri_tags]
-    if tri.size and tri.min() < 0:
+    # map node tags -> contiguous indices.  A search in the sorted tags: a table indexed by tag would take its size
+    # from a number in the file
+    if tags.size == 0 or tags.min() < 0:
+        raise ValueError(f"{path.name}: no nodes, or a negative node tag")
+    order = np.argsort(tags, kind="stable")
+    ordered = tags[order]
+    pos_of = np.searchsorted(ordered, tri_tags, side="right") - 1      # a repeated tag: its last node
+    if tri_tags.size and (pos_of.min() < 0 or np.any(ordered[pos_of] != tri_tags)):
         raise ValueError(f"{path.name}: element references an unknown node")
-    return xyz, tri
+    return xyz, order[pos_of]
 
 
 # ---------------------------------------------------------------------------------------
@@ -195,6 +216,8 @@ def _read_obj(path: Path) -> tuple[np.ndarray, np.ndarray]:
                     tris.append([idx[0], idx[k], idx[k + 1]])
     if not tris:
         raise ValueError(f"{path.name}: no faces found")
+    if min(map(min, tris)) < 0 or max(map(max, tris)) >= len(verts):
+        raise ValueError(f"{path.name}: a face refers to a vertex that is not in the file")
     return np.asarray(verts, dtype=np.float64), np.asarray(tris, dtype=np.int64)
 
 

@@ -25,6 +25,12 @@ services:
       - "${RKA_DATA:-~/rka-data}:/data"
       - work:/work
     shm_size: 4gb
+    # the application writes /data, /work and /tmp only, and needs no capability
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 4096
+    read_only: true
+    tmpfs: [/tmp]
     stop_grace_period: 30s
 volumes:
   work:

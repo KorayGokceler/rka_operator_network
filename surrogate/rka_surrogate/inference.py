@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import logging
 import os
 import time
 from typing import Optional, Sequence
@@ -22,7 +23,7 @@ from . import model as model_mod
 from .config import resolve_derived, to_plain
 from .data import RcsDataset, collate, to_device
 from .metrics import dbsm
-from .train import find_checkpoint
+from .train import find_checkpoint, load_checkpoint
 
 
 def member_dirs(run: str) -> list[str]:
@@ -255,7 +256,8 @@ def strip_query_keys(batch: dict) -> dict:
 
 def load_model(ckpt_or_run: str, device="cpu") -> tuple[torch.nn.Module, dict]:
     path = find_checkpoint(ckpt_or_run)
-    ck = torch.load(path, map_location="cpu", weights_only=False)
+    ck = load_checkpoint(path)
+    logging.getLogger("rka.audit").info("model_load", extra={"audit": {"object": str(path)}})
     cfg = resolve_derived(ck["hyper_parameters"]["cfg"])
     if needs_fine_features(cfg.get("model")):      # consumers build their datasets from cfg["data"]
         cfg.setdefault("data", {})["fine_features"] = True

@@ -264,6 +264,15 @@ def examine(h: Host, *, data: Path, port: int) -> Report:
     else:
         local = False
 
+    if h.system != "Windows":
+        try:
+            mode = data.stat().st_mode & 0o777
+        except OSError:
+            mode = 0
+        if mode & 0o077:
+            rep.add("data_mode", WARN, "Veri klasörü izinleri", f"{data}: {mode:o}, başka kullanıcılar da okuyabilir",
+                    f"Yalnız size açık olsun: chmod -R go-rwx '{data}'")
+
     key = ""
     try:
         key = (data / server.KEY_FILE).read_text(encoding="utf-8").strip()

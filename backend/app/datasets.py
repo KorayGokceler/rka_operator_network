@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 import h5py
 import numpy as np
 
+from .h5safe import check_untrusted_h5
 from .storage import Store, jsonable, write_json_atomic
 
 RWG_KEYS = ("edge_v0", "edge_v1", "tri_plus", "tri_minus", "vert_plus", "vert_minus")
@@ -94,6 +95,7 @@ IMPORT_PRELOAD_MB = float(os.environ.get("RKA_IMPORT_PRELOAD_MB", "2048"))
 
 
 def _open_h5(path: str, preload_mb: float = 0.0) -> h5py.File:
+    check_untrusted_h5(path)
     if preload_mb > 0:
         try:
             if os.path.getsize(path) <= preload_mb * 2**20:

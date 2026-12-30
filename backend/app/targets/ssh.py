@@ -28,6 +28,7 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Optional
 
+from ..h5safe import check_untrusted_h5
 from . import procs
 from .base import SOLVER_LOG, SOLVER_OUT, Handle, JobSpec, JobState, Target, TargetError, TargetUnreachable
 
@@ -400,6 +401,7 @@ class SshTarget(Target):
                 raise
         if words[0] != "ok":
             raise TargetError("İş hedefte başlatılamadı")
+        logging.getLogger("rka.audit").info("sent_to_target", extra={"audit": {"object": spec.id, "target": self.id}})
         return {"id": spec.id, "name": name, "remote": " ".join(words[1:]), "dir": str(spec.dir)}
 
     def attach(self, handle: Handle) -> bool:
@@ -454,6 +456,11 @@ class SshTarget(Target):
                 with open(part, "ab") as fh:
                     fh.write(data)
             if have == size and file_digest(part) == digest:
+                try:
+                    check_untrusted_h5(part)
+                except OSError as exc:
+                    part.unlink()
+                    raise TargetError("Hedeften gelen sonuç dosyası okunamadı ya da reddedildi") from exc
                 part.replace(dest)
                 return
             part.unlink()

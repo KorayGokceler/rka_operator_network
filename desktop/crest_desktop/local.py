@@ -66,6 +66,7 @@ def environment(port: int, key: str, device: str) -> dict[str, str]:
         "RKA_MODEL_DIRS": os.environ.get("RKA_MODEL_DIRS") or str(data / "models"),
         "RKA_TUNNEL_TOKEN": key,
         "RKA_REQUIRE_TOKEN": "1",
+        "RKA_DESKTOP": "1",                    # the window's bridge needs 'unsafe-eval' (backend/app/http_security.py)
         "RKA_PORT": str(port),
         "RKA_SURROGATE_DEVICE": device,
         "PYTHONPATH": os.pathsep.join(str(paths.ROOT / x) if x else str(paths.ROOT) for x in ("", "python", "surrogate")),
@@ -92,9 +93,12 @@ class LocalServer:
             if p not in sys.path:
                 sys.path.insert(0, p)
         import uvicorn
+        from backend.app.settings import Settings, private_umask
+        private_umask()
+        settings = Settings.from_env()      # before backend.app.main: importing it takes the key out of the environment
         from backend.app.main import create_app
         # no access log: it would write the key of ?token=...
-        self.server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port, access_log=False,
+        self.server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, access_log=False,
                                                     log_config=None, timeout_graceful_shutdown=5))
 
         def run() -> None:

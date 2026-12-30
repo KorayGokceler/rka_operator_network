@@ -47,6 +47,8 @@ def parser() -> argparse.ArgumentParser:
     u.add_argument("--name", default="rka", help="konteyner adı")
     u.add_argument("--python", help="yerel çalıştırmada kullanılacak Python")
     u.add_argument("--timeout", type=float, default=180.0, metavar="SN", help="açılış için beklenecek süre")
+    u.add_argument("--no-hardening", action="store_true",
+                   help="konteyneri kısıtlamalar olmadan başlatır (yalnız sorun ararken)")
     u.add_argument("--dry-run", action="store_true", help="hiçbir şey başlatmaz, komutu yazar")
     s = sub.add_parser("status", help="çalışıyor mu, adresi ne?")
     s.add_argument("--json", action="store_true")
@@ -69,7 +71,7 @@ def main(argv: Optional[list[str]] = None, host: Optional[Host] = None) -> int:
         if a.command == "up":
             return run.up(h, run.Options(data=a.data, work=a.work, datasets=a.datasets, port=a.port, runtime=a.runtime,
                                          gpu=a.gpu, image=a.image, build=a.build, name=a.name, dry_run=a.dry_run,
-                                         timeout=a.timeout, python=a.python))
+                                         timeout=a.timeout, python=a.python, hardening=not a.no_hardening))
         if a.command == "status":
             return run.status(h, a.json)
         return run.down(h, a.force)

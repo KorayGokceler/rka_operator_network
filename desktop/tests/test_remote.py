@@ -107,6 +107,7 @@ def test_whole_connection(tmp_path, monkeypatch):
         url = r.connect(said.append)
         assert any("gönderiliyor" in x for x in said) and any("hazırlanıyor" in x for x in said)
         port_, key = url.split(":")[2].split("/?token=")
+        assert rm.KEY.fullmatch(key)
         req = urllib.request.Request(f"http://127.0.0.1:{port_}/api/health", headers={"Authorization": f"Bearer {key}"})
         assert urllib.request.urlopen(req, timeout=5).read().decode() == str(base / "data")
         assert (base / "access-key").stat().st_mode & 0o077 == 0

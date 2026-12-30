@@ -103,6 +103,16 @@ def env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def private_umask() -> int:
+    """New files and folders are for this user only (0600 / 0700); returns the earlier mask. RKA_UMASK (octal) for
+    folders that a group shares. No effect on Windows: there the folder's own permissions decide."""
+    try:
+        mask = int(os.environ.get("RKA_UMASK") or "077", 8)
+    except ValueError:
+        mask = 0o077
+    return os.umask(mask)
+
+
 def env_token() -> str:
     return os.environ.get("RKA_TUNNEL_TOKEN", "").strip()
 
@@ -130,6 +140,9 @@ class Settings:
     require_token: bool = False               # ask for the key on loopback too (servers with several users)
     trust_local_proxy: bool = False           # loopback proxy with its own login (Colab) passes without the key
     allow_no_token: bool = False              # serve other computers without a key
+    allowed_hosts: list[str] = field(default_factory=list)   # host names that need no key besides addresses/localhost
+    frame_ancestors: str = ""                 # pages that may show the interface in a frame ("" -> none)
+    desktop: bool = False                     # started by the desktop application (its window needs 'unsafe-eval')
     version: str = "0.1.0"
 
     @property
@@ -188,6 +201,9 @@ class Settings:
         s.require_token = env_flag("RKA_REQUIRE_TOKEN")
         s.trust_local_proxy = env_flag("RKA_TRUST_LOCAL_PROXY")
         s.allow_no_token = env_flag("RKA_ALLOW_NO_TOKEN")
+        s.allowed_hosts = [h.strip() for h in env.get("RKA_ALLOWED_HOSTS", "").split(",") if h.strip()]
+        s.frame_ancestors = env.get("RKA_FRAME_ANCESTORS", "")
+        s.desktop = env_flag("RKA_DESKTOP")
         if cors:
             s.cors_origins = [o.strip() for o in cors.split(",") if o.strip()]
         return s

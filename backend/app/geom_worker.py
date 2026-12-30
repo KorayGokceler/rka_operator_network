@@ -96,6 +96,28 @@ def remesh_with_fallback(geo: Any, req: dict[str, Any]) -> tuple[np.ndarray, np.
     return v, t, report
 
 
+def limit_memory() -> Optional[int]:
+    """Caps the address space of this worker (a damaged or very large file then ends in an error here, not in a machine
+    out of memory). Default: 3/4 of the RAM, at least 4 GB; RKA_GEOM_MEM_GB sets it, 0 turns it off. Returns the limit
+    in bytes, or None where there is none (Windows has no such limit for a process)."""
+    try:
+        import resource
+        gb = os.environ.get("RKA_GEOM_MEM_GB", "").strip()
+        if gb:
+            limit = int(float(gb) * 2**30)
+        else:
+            limit = max(4 * 2**30, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * 3 // 4)
+        if limit <= 0:
+            return None
+        hard = resource.getrlimit(resource.RLIMIT_AS)[1]
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+        return limit
+    except (ImportError, AttributeError, OSError, ValueError):
+        return None
+
+
 def main() -> int:
     global _proto
     # keep the protocol channel clean: C libraries (OpenCASCADE, Gmsh) print to fd 1
@@ -103,6 +125,7 @@ def main() -> int:
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     req = json.loads(sys.stdin.read())
+    limit = limit_memory()
     try:
         from rka_py import geometry as geo
         if req["op"] == "generate":
@@ -137,7 +160,12 @@ def main() -> int:
         return 0
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc(file=sys.stderr)
-        _emit({"error": f"{type(exc).__name__}: {exc}"})
+        text = f"{type(exc).__name__}: {exc}"
+        # under the limit, running out also shows as a library that cannot be loaded ("failed to map segment")
+        if limit and (isinstance(exc, MemoryError) or any(w in text for w in ("bad_alloc", "allocate", "failed to map"))):
+            text = (f"bellek sınırı aşıldı ({limit / 2**30:.1f} GB): daha büyük bir ağ boyutu seçin ya da "
+                    f"RKA_GEOM_MEM_GB ile sınırı yükseltin ({type(exc).__name__})")
+        _emit({"error": text})
         return 1
 
 

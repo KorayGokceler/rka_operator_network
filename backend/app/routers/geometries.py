@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Optional
@@ -37,6 +38,19 @@ def list_shapes() -> list[dict[str, Any]]:
     return jsonable(gs.shapes())
 
 
+def looks_like_cad(path: Path) -> bool:
+    """The file starts like the STEP / IGES format its name claims."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8192)
+    except OSError:
+        return False
+    if path.suffix.lower() in (".step", ".stp"):
+        head = re.sub(rb"/\*.*?\*/", b"", head.removeprefix(b"\xef\xbb\xbf"), flags=re.S)
+        return head.lstrip().startswith(b"ISO-10303-21")
+    return head.split(b"\n", 1)[0][72:73] == b"S"            # IGES: section letter in column 73
+
+
 MESH_INLINE_WAIT_S = 2.0   # plain mesh uploads are returned already "ready" when processed within this time
 
 
@@ -70,8 +84,16 @@ def _cad_job(st: AppState, meta: dict[str, Any], *, edge: float, scale: float, h
         m.update(cad_report=res.get("cad_report"), edge_length_m=edge, scale=scale, _file="mesh.msh", _mesh_scale=1.0,
                  mesh_frequency_hz=freq, elements_per_wavelength=epw if freq else None)
 
+    def rejected() -> None:
+        # first import of a file that is not STEP / IGES at all: nothing to try again with, do not keep it
+        if meta.get("n_triangles"):
+            return
+        for p in originals:
+            if not looks_like_cad(p):
+                p.unlink(missing_ok=True)
+
     st.geoms.submit(meta["id"], request, heavy=True, on_success=done, timeout=st.settings.cad_timeout_s,
-                    promote=promote)
+                    promote=promote, on_failure=rejected)
 
 
 @router.post("/upload")
@@ -129,7 +151,8 @@ async def upload(request: Request, file: UploadFile = File(...), scale: float = 
 
         st.geoms.submit(gid, {"op": "inspect", "path": str(dest), "scale": scale, "cache_path": paths["cache_path"]},
                         heavy=False, on_success=done, timeout=st.settings.gen_timeout_s,
-                        promote=(("mesh_cache_new.npz", "mesh_cache.npz"),))
+                        promote=(("mesh_cache_new.npz", "mesh_cache.npz"),),
+                        on_failure=lambda: dest.unlink(missing_ok=True))
         if await st.geoms.wait(gid, MESH_INLINE_WAIT_S) and meta["status"] == gs.FAILED:
             # quick failure of a plain mesh upload: report it directly, leave nothing behind
             err = meta.get("error") or "Geometri işlenemedi"
