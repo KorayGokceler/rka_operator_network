@@ -87,27 +87,44 @@ std::int64_t need_int(Cursor& c, const char* what, const std::string& path) {
 double need_real(Cursor& c, const char* what, const std::string& path) {
   double v;
   if (!c.real(v)) fail(std::string("parse error (real ") + what + ")", path);
+  if (!std::isfinite(v)) fail(std::string("non-finite number (") + what + ")", path);
   return v;
 }
+
+constexpr std::size_t kMaxIndex = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+
+// A count of records read from the file: nothing is allocated for more records than the rest of the file can hold
+// (min_bytes each) or than a 32-bit index can number.
+std::int64_t need_count(Cursor& c, const char* what, std::size_t min_bytes, const std::string& path) {
+  const std::int64_t n = need_int(c, what, path);
+  const std::size_t left = static_cast<std::size_t>(c.end - c.p) / min_bytes;
+  if (n < 0 || static_cast<std::size_t>(n) > std::min(left, kMaxIndex))
+    fail(std::string("mesh file: ") + what + " out of range", path);
+  return n;
+}
+constexpr std::size_t kMinNodeBytes = 6;     // tag and three coordinates
+constexpr std::size_t kMinElementBytes = 3;  // tag and one node
 
 // node-tag -> index map
 struct TagMap {
   std::vector<std::int32_t> dense;
   std::unordered_map<std::int64_t, std::int32_t> sparse;
   bool use_dense = true;
+  // n_nodes is a checked count (need_count), so 4 * n_nodes cannot overflow
   void init(std::int64_t max_tag, std::int64_t n_nodes) {
+    sparse.clear();
     use_dense = max_tag >= 0 && max_tag <= 4 * n_nodes + 1024;
     if (use_dense) dense.assign(static_cast<std::size_t>(max_tag) + 1, -1);
   }
+  // tags above the declared maximum go to the sparse map: the table never grows with a tag from the file
   void set(std::int64_t tag, std::int32_t idx) {
-    if (use_dense) {
-      if (tag < 0 || static_cast<std::size_t>(tag) >= dense.size()) dense.resize(static_cast<std::size_t>(tag) + 1, -1);
-      dense[static_cast<std::size_t>(tag)] = idx;
-    } else sparse[tag] = idx;
+    if (tag < 0) throw std::runtime_error("mesh file: negative node tag");
+    if (use_dense && static_cast<std::size_t>(tag) < dense.size()) dense[static_cast<std::size_t>(tag)] = idx;
+    else sparse[tag] = idx;
   }
   std::int32_t get(std::int64_t tag) const {
-    if (use_dense) return (tag >= 0 && static_cast<std::size_t>(tag) < dense.size()) ? dense[static_cast<std::size_t>(tag)] : -1;
-    auto it = sparse.find(tag);
+    if (use_dense && tag >= 0 && static_cast<std::size_t>(tag) < dense.size()) return dense[static_cast<std::size_t>(tag)];
+    const auto it = sparse.find(tag);
     return it == sparse.end() ? -1 : it->second;
   }
 };
@@ -134,11 +151,9 @@ TriangleMesh read_gmsh(const std::string& path) {
       c.skip_line();
     } else if (sec == "$Nodes") {
       if (version < 3.0) {
-        const std::int64_t n = need_int(c, "node count", path);
+        const std::int64_t n = need_count(c, "node count", kMinNodeBytes, path);
         mesh.vertices.resize(static_cast<std::size_t>(n));
-        // we do not know max tag up front: use sparse-or-dense lazily
-        tags.use_dense = true;
-        tags.dense.clear();
+        // the largest tag is known only after all nodes are read
         std::vector<std::int64_t> tg(static_cast<std::size_t>(n));
         std::int64_t mx = 0;
         for (std::int64_t i = 0; i < n; ++i) {
@@ -151,7 +166,7 @@ TriangleMesh read_gmsh(const std::string& path) {
         for (std::int64_t i = 0; i < n; ++i) tags.set(tg[static_cast<std::size_t>(i)], static_cast<std::int32_t>(i));
       } else {
         const std::int64_t nblocks = need_int(c, "entity blocks", path);
-        const std::int64_t n = need_int(c, "node count", path);
+        const std::int64_t n = need_count(c, "node count", kMinNodeBytes, path);
         need_int(c, "min tag", path);
         const std::int64_t maxtag = need_int(c, "max tag", path);
         tags.init(maxtag, n);
@@ -162,7 +177,7 @@ TriangleMesh read_gmsh(const std::string& path) {
           need_int(c, "entity dim", path);
           need_int(c, "entity tag", path);
           const std::int64_t par = need_int(c, "parametric", path);
-          const std::int64_t nb = need_int(c, "block nodes", path);
+          const std::int64_t nb = need_count(c, "block nodes", kMinNodeBytes, path);
           if (v40) {
             for (std::int64_t i = 0; i < nb; ++i) {
               const std::int64_t tag = need_int(c, "node tag", path);
@@ -187,7 +202,7 @@ TriangleMesh read_gmsh(const std::string& path) {
     } else if (sec == "$Elements") {
       if (!have_nodes) fail("$Elements before $Nodes", path);
       if (version < 3.0) {
-        const std::int64_t n = need_int(c, "element count", path);
+        const std::int64_t n = need_count(c, "element count", kMinElementBytes, path);
         mesh.triangles.reserve(static_cast<std::size_t>(n));
         c.skip_line();
         for (std::int64_t i = 0; i < n; ++i) {
@@ -197,7 +212,10 @@ TriangleMesh read_gmsh(const std::string& path) {
           if (type == 2) {
             std::int64_t nt, a, b, d;
             if (!c.integer_inline(nt)) fail("parse error (element tags)", path);
-            for (std::int64_t k = 0; k < nt; ++k) { std::int64_t dummy; c.integer_inline(dummy); }
+            for (std::int64_t k = 0; k < nt; ++k) {
+              std::int64_t dummy;
+              if (!c.integer_inline(dummy)) fail("parse error (element tags)", path);
+            }
             if (!c.integer_inline(a) || !c.integer_inline(b) || !c.integer_inline(d)) fail("parse error (triangle nodes)", path);
             const std::int32_t ia = tags.get(a), ib = tags.get(b), ic = tags.get(d);
             if (ia < 0 || ib < 0 || ic < 0) fail("triangle references unknown node", path);
@@ -207,7 +225,7 @@ TriangleMesh read_gmsh(const std::string& path) {
         }
       } else {
         const std::int64_t nblocks = need_int(c, "entity blocks", path);
-        const std::int64_t n = need_int(c, "element count", path);
+        const std::int64_t n = need_count(c, "element count", kMinElementBytes, path);
         need_int(c, "min tag", path);
         need_int(c, "max tag", path);
         mesh.triangles.reserve(static_cast<std::size_t>(n));
@@ -215,7 +233,7 @@ TriangleMesh read_gmsh(const std::string& path) {
           need_int(c, "entity dim", path);
           need_int(c, "entity tag", path);
           const std::int64_t type = need_int(c, "element type", path);
-          const std::int64_t ne = need_int(c, "block elements", path);
+          const std::int64_t ne = need_count(c, "block elements", kMinElementBytes, path);
           c.skip_line();
           for (std::int64_t i = 0; i < ne; ++i) {
             if (type == 2) {
@@ -243,6 +261,7 @@ index_t weld_vertices(TriangleMesh& mesh, double tol) {
   Vec3 lo, hi;
   mesh.bounding_box(lo, hi);
   const double diag = (hi - lo).norm();
+  if (!std::isfinite(diag)) throw std::runtime_error("mesh coordinates out of range");
   tol = std::max(tol, diag * 1e-12);
   // keep cell indices within 21 bits per axis
   const double cell = std::max(tol, diag / 2.0e6);
@@ -310,6 +329,7 @@ TriangleMesh read_stl(const std::string& path, double weld_tol_rel) {
   if (binary) {
     std::uint32_t nt;
     std::memcpy(&nt, text.data() + 80, 4);
+    if (3ull * nt > kMaxIndex) fail("mesh file: triangle count out of range", path);
     mesh.vertices.resize(3ull * nt);
     mesh.triangles.resize(nt);
     const char* p = text.data() + 84;
@@ -317,6 +337,7 @@ TriangleMesh read_stl(const std::string& path, double weld_tol_rel) {
       for (int k = 0; k < 3; ++k) {
         float v[3];
         std::memcpy(v, p + 12 + 12 * k, 12);
+        if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) fail("non-finite vertex coordinate", path);
         mesh.vertices[3ull * i + static_cast<std::size_t>(k)] = Vec3(v[0], v[1], v[2]);
         mesh.triangles[i][static_cast<std::size_t>(k)] = static_cast<std::int32_t>(3ull * i + static_cast<std::size_t>(k));
       }
@@ -332,6 +353,7 @@ TriangleMesh read_stl(const std::string& path, double weld_tol_rel) {
       }
     }
     if (pts.size() % 3 != 0) fail("ASCII STL: vertex count not a multiple of 3", path);
+    if (pts.size() > kMaxIndex) fail("mesh file: vertex count out of range", path);
     mesh.vertices = std::move(pts);
     mesh.triangles.resize(mesh.vertices.size() / 3);
     for (std::size_t i = 0; i < mesh.triangles.size(); ++i)
@@ -356,6 +378,7 @@ TriangleMesh read_obj(const std::string& path) {
     if (ch == 'v' && c.p + 1 < c.end && (c.p[1] == ' ' || c.p[1] == '\t')) {
       ++c.p;
       const double x = need_real(c, "x", path), y = need_real(c, "y", path), z = need_real(c, "z", path);
+      if (mesh.vertices.size() >= kMaxIndex) fail("mesh file: vertex count out of range", path);
       mesh.vertices.emplace_back(x, y, z);
       c.skip_line();
     } else if (ch == 'f' && c.p + 1 < c.end && (c.p[1] == ' ' || c.p[1] == '\t')) {
@@ -395,6 +418,11 @@ TriangleMesh load_mesh(const std::string& path, double scale) {
   else if (ext == ".obj") m = read_obj(path);
   else throw std::runtime_error("unsupported mesh extension '" + ext + "' (use .msh, .stl, .obj)");
   m.scale(scale);
+  if (!m.vertices.empty()) {
+    Vec3 lo, hi;
+    m.bounding_box(lo, hi);  // areas and distances must stay finite
+    if (!std::isfinite((hi - lo).squaredNorm())) throw std::runtime_error("mesh coordinates out of range [" + path + "]");
+  }
   m.remove_degenerate_triangles();
   m.remove_unused_vertices();
   m.compute_geometry();

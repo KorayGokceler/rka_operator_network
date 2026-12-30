@@ -12,7 +12,7 @@ target_compile_features(rka_geometry PUBLIC cxx_std_20)
 set_target_properties(rka_geometry PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(RKA_BUILD_TESTS)
-  add_executable(rka_geometry_tests tests/test_geometry.cpp)
+  add_executable(rka_geometry_tests tests/test_geometry.cpp tests/test_mesh_reader_checks.cpp)
   target_link_libraries(rka_geometry_tests PRIVATE rka::geometry GTest::gtest_main)
   target_compile_definitions(rka_geometry_tests PRIVATE RKA_GEOMETRY_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
   gtest_discover_tests(rka_geometry_tests DISCOVERY_TIMEOUT 60)
