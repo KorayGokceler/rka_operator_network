@@ -255,6 +255,14 @@ def docker_state(h: Host, name: str) -> Optional[str]:
 
 
 def up(h: Host, o: Options) -> int:
+    mask = os.umask(0o077)               # the data folder and the key: for this user only
+    try:
+        return _up(h, o)
+    finally:
+        os.umask(mask)
+
+
+def _up(h: Host, o: Options) -> int:
     repo = doctor.find_repo(h)
     for p in o.datasets:
         if not p.is_dir():

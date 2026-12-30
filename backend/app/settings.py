@@ -103,6 +103,16 @@ def env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def private_umask() -> int:
+    """New files and folders are for this user only (0600 / 0700); returns the earlier mask. RKA_UMASK (octal) for
+    folders that a group shares. No effect on Windows: there the folder's own permissions decide."""
+    try:
+        mask = int(os.environ.get("RKA_UMASK") or "077", 8)
+    except ValueError:
+        mask = 0o077
+    return os.umask(mask)
+
+
 def env_token() -> str:
     return os.environ.get("RKA_TUNNEL_TOKEN", "").strip()
 

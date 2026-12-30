@@ -8,7 +8,7 @@ import os
 import sys
 from typing import Optional
 
-from .app.settings import env_flag, env_token
+from .app.settings import env_flag, env_token, private_umask
 from .app.tunnel_auth import loopback
 
 
@@ -33,6 +33,9 @@ def main(argv: Optional[list[str]] = None) -> None:
     problem = check_bind(a.host)
     if problem:
         sys.exit(problem)
+    if 0 < len(env_token()) < 16:
+        print("UYARI: erişim anahtarı kısa (16 karakterden az); uzun ve rastgele bir anahtar kullanın.", file=sys.stderr)
+    private_umask()
     if os.environ.get("RKA_RELOAD", "") == "1" and "--reload" not in extra:
         extra.append("--reload")
     uvicorn.main(["backend.app.main:app", "--host", a.host, "--port", str(a.port), *extra], prog_name="python -m backend")

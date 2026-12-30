@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
@@ -33,10 +34,10 @@ from .routers import exports as exports_router
 from .routers import library as library_router
 from .routers import optimize as optimize_router
 from .routers import targets as targets_router
-from .settings import Settings
+from .settings import Settings, private_umask
 from .state import AppState
 from .storage import Store
-from .tunnel_auth import TunnelAuthMiddleware
+from .tunnel_auth import TunnelAuthMiddleware, hide_key_in_logs
 
 log = logging.getLogger("rka")
 
@@ -62,6 +63,7 @@ def format_validation_error(exc: RequestValidationError) -> dict[str, Any]:
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    hide_key_in_logs()
     get_library(settings)                        # adds the folders of the user's data library to the settings
     store = Store(settings.data_dir)
     manager = JobManager(settings, store)
@@ -189,4 +191,7 @@ def _mount_frontend(app: FastAPI, dist: Optional[Path]) -> None:
         return send(root / "index.html", request)
 
 
+private_umask()
 app = create_app()
+# the key stays in this process: solver, meshing and training processes do not inherit it
+os.environ.pop("RKA_TUNNEL_TOKEN", None)

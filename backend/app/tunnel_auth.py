@@ -9,7 +9,8 @@ A local forwarder that adds no header (bare nginx ``proxy_pass``, ``ssh -R``) lo
 
 All other requests (HTTP, WebSocket, static files) need the key as ``Authorization: Bearer <key>``, the ``rka_token``
 cookie or a ``?token=`` query parameter; a correct query parameter also sets the cookie, so a browser opened at
-``https://.../?token=...`` keeps working.
+``https://.../?token=...`` keeps working. A page opened that way is redirected to the same address without the
+parameter, so the key does not stay in the address bar or the history; server logs show ``token=***``.
 
 Two checks protect a server that does not ask for the key:
 
@@ -41,6 +42,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 log = logging.getLogger("rka.auth")
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+_KEY_IN_URL = re.compile(r"([?&]token=)[^&\s\"']+")
 _HOST_RE = re.compile(r"(?:\[(?P<v6>[^\]@/]*)\]|(?P<name>[^:@/\[\]]*))(?::\d*)?\Z")
 COOKIE = "rka_token"
 FORWARD_HEADERS = {"forwarded", "via", "x-real-ip", "true-client-ip", "x-client-ip", "x-cluster-client-ip",
@@ -48,6 +50,24 @@ FORWARD_HEADERS = {"forwarded", "via", "x-real-ip", "true-client-ip", "x-client-
 FORWARD_PREFIXES = ("x-forwarded-", "cf-")
 Scope = dict[str, Any]
 ASGIApp = Callable[[Scope, Callable[[], Awaitable[dict]], Callable[[dict], Awaitable[None]]], Awaitable[None]]
+
+
+class _HideKey(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        def hide(x: Any) -> Any:
+            return _KEY_IN_URL.sub(r"\1***", x) if isinstance(x, str) else x
+        record.msg = hide(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(hide(a) for a in record.args)
+        return True
+
+
+def hide_key_in_logs() -> None:
+    """The request lines uvicorn logs carry the query, and with it a ``?token=``."""
+    for name in ("uvicorn.access", "uvicorn.error"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, _HideKey) for f in logger.filters):
+            logger.addFilter(_HideKey())
 
 
 def loopback(host: Optional[str]) -> Optional[bool]:
@@ -183,7 +203,9 @@ class TunnelAuthMiddleware:
                                       "Erişim anahtarı gerekli (Authorization: Bearer … ya da ?token=…).")
         if changes and not self._origin_ok(scope, headers):
             return await self._refuse(scope, send, 403, foreign_origin)
-        if exempt or self._ok(from_cookie) or scope["type"] != "http":
+        page = (scope["type"] == "http" and scope.get("method") == "GET" and self._ok(query)
+                and "text/html" in headers.get("accept", ""))         # a browser opening ?token=..., not a program
+        if not page and (exempt or self._ok(from_cookie) or scope["type"] != "http"):
             return await self.app(scope, receive, send)
         # "Secure" only behind https: a browser drops such a cookie on plain http (http://192.168.x.x:8000)
         https = (scope.get("scheme") == "https" or "cf-ray" in headers
@@ -191,11 +213,26 @@ class TunnelAuthMiddleware:
         value = (f"{COOKIE}={quote(self.token, safe='')}; Path=/; HttpOnly; {'Secure; ' if https else ''}"
                  "SameSite=Lax").encode()
 
+        if page:
+            return await self._redirect_without_key(scope, send, value)
+
         async def send_with_cookie(msg: dict) -> None:
             if msg["type"] == "http.response.start":
                 msg = dict(msg, headers=list(msg.get("headers", [])) + [(b"set-cookie", value)])
             await send(msg)
         return await self.app(scope, receive, send_with_cookie)
+
+    @staticmethod
+    async def _redirect_without_key(scope: Scope, send, cookie: bytes) -> None:
+        # relative to the requested page, so that it also works below a prefix of a proxy
+        path = scope.get("raw_path") or quote(scope.get("path", "/")).encode()
+        location = b"./" + path.split(b"?", 1)[0].rsplit(b"/", 1)[-1]
+        rest = [p for p in scope.get("query_string", b"").split(b"&") if p and unquote(p.split(b"=")[0].decode("latin-1")) != "token"]
+        if rest:
+            location += b"?" + b"&".join(rest)
+        await send({"type": "http.response.start", "status": 303, "headers": [
+            (b"location", location), (b"set-cookie", cookie), (b"content-length", b"0"), (b"cache-control", b"no-store")]})
+        await send({"type": "http.response.body", "body": b""})
 
     @staticmethod
     async def _refuse(scope: Scope, send, status: int, detail: str) -> None:
