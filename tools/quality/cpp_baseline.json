@@ -1,0 +1,115 @@
+{
+ "apps/rka_solve/main.cpp": {
+  "bugprone-empty-catch": 1,
+  "cppcoreguidelines-owning-memory": 1,
+  "readability-function-cognitive-complexity": 1
+ },
+ "apps/rka_solve/solve_job.cpp": {
+  "cppcoreguidelines-init-variables": 2,
+  "cppcoreguidelines-pro-type-member-init": 1,
+  "readability-function-cognitive-complexity": 3
+ },
+ "core/geometry/src/generators.cpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/geometry/src/io.cpp": {
+  "bugprone-implicit-widening-of-multiplication-result": 1,
+  "cppcoreguidelines-owning-memory": 1,
+  "google-explicit-constructor": 1,
+  "readability-function-cognitive-complexity": 4
+ },
+ "core/geometry/src/topology.cpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/io/include/rka/io/initial_guess.hpp": {
+  "cppcoreguidelines-special-member-functions": 1
+ },
+ "core/io/include/rka/io/job.hpp": {
+  "clang-analyzer-optin.performance.Padding": 1
+ },
+ "core/io/src/hid.hpp": {
+  "google-explicit-constructor": 1
+ },
+ "core/io/src/job.cpp": {
+  "readability-function-cognitive-complexity": 2
+ },
+ "core/io/src/result_writer.cpp": {
+  "bugprone-multi-level-implicit-pointer-conversion": 2,
+  "performance-inefficient-vector-operation": 1
+ },
+ "core/mlfma/include/rka/mlfma/mlfma.hpp": {
+  "performance-enum-size": 1
+ },
+ "core/mlfma/src/mlfma.cpp": {
+  "readability-function-cognitive-complexity": 3
+ },
+ "core/mlfma/src/octree.cpp": {
+  "clang-analyzer-deadcode.DeadStores": 1,
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/mlfma/src/sampling.cpp": {
+  "bugprone-integer-division": 1,
+  "bugprone-macro-parentheses": 2,
+  "readability-function-cognitive-complexity": 3
+ },
+ "core/mom/include/rka/mom/basis_quadrature.hpp": {
+  "cppcoreguidelines-pro-type-member-init": 1
+ },
+ "core/mom/include/rka/mom/excitation.hpp": {
+  "performance-enum-size": 1
+ },
+ "core/mom/include/rka/mom/options.hpp": {
+  "performance-enum-size": 1
+ },
+ "core/mom/include/rka/mom/solver.hpp": {
+  "cppcoreguidelines-special-member-functions": 1
+ },
+ "core/mom/src/assembler.cpp": {
+  "bugprone-branch-clone": 1,
+  "clang-analyzer-deadcode.DeadStores": 1,
+  "readability-function-cognitive-complexity": 2
+ },
+ "core/mom/src/excitation.cpp": {
+  "clang-analyzer-deadcode.DeadStores": 1,
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/quadrature/include/rka/quadrature/singular.hpp": {
+  "cppcoreguidelines-pro-type-member-init": 1,
+  "performance-enum-size": 1
+ },
+ "core/quadrature/src/singular.cpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/solver/include/rka/solver/bicgstab.hpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/solver/include/rka/solver/block_gmres.hpp": {
+  "performance-inefficient-vector-operation": 1,
+  "readability-function-cognitive-complexity": 2
+ },
+ "core/solver/include/rka/solver/block_jacobi.hpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/solver/include/rka/solver/direct.hpp": {
+  "cppcoreguidelines-special-member-functions": 1
+ },
+ "core/solver/include/rka/solver/factory.hpp": {
+  "performance-enum-size": 2
+ },
+ "core/solver/include/rka/solver/gmres.hpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/solver/include/rka/solver/ilu0.hpp": {
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/solver/include/rka/solver/inner_solve.hpp": {
+  "performance-enum-size": 1
+ },
+ "core/solver/include/rka/solver/sai.hpp": {
+  "bugprone-narrowing-conversions,cppcoreguidelines-narrowing-conversions": 3,
+  "readability-function-cognitive-complexity": 1
+ },
+ "core/solver/include/rka/solver/sparse_utils.hpp": {
+  "readability-function-cognitive-complexity": 1
+ }
+}
