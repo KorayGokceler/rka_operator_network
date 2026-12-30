@@ -701,7 +701,7 @@ export const tr = {
     train: 'eğitim',
     val: 'doğrulama',
     valNoCoef: 'doğrulama (akım terimi yok)',
-    noMetrics: 'Henüz metrik yok (veri hazırlanıyor olabilir).',
+    noMetrics: 'Gösterilecek eğitim kaydı yok.',
     comp: {
       sigma: 'RCS (dB)',
       F: 'Uzak alan',

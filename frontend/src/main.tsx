@@ -47,9 +47,7 @@ async function bootstrap() {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
-        <HashRouter
-          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-        >
+        <HashRouter>
           <App />
         </HashRouter>
       </QueryClientProvider>

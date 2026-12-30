@@ -81,8 +81,8 @@ def _batch_for(model_cfg: Optional[dict], data_cfg: dict, vertices, triangles, r
 def write_guess(path: str, exc_index: np.ndarray, coeff: np.ndarray) -> None:
     with h5py.File(path, "w") as f:
         f["excitation_index"] = np.asarray(exc_index, dtype=np.int32)
-        f.create_dataset("coeff_re", data=coeff.real.astype(np.float32), compression="gzip", compression_opts=1)
-        f.create_dataset("coeff_im", data=coeff.imag.astype(np.float32), compression="gzip", compression_opts=1)
+        f.create_dataset("coeff_re", data=coeff.real.astype(np.float32))
+        f.create_dataset("coeff_im", data=coeff.imag.astype(np.float32))
 
 
 def export_guess(model, data_cfg, vertices, triangles, rwg, freq_hz, theta, phi, pol, exc_index, out, device="cpu",

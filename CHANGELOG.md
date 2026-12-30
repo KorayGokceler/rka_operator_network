@@ -45,6 +45,22 @@ sonra konur.
 - Windows masaüstü uygulaması (kurucu), GPU sunucusuna SSH ile bağlanma.
 - Konteyner imajı ve `rka` komutu (Linux, WSL2, sunucu, küme).
 
+### Güvenlik
+
+- Model dosyaları yalnız veri olarak okunur; içinde program parçası taşıyan `.ckpt` dosyası reddedilir (torch ≥ 2.6).
+- Sunucu, tanımadığı alan adından ve başka sitelerden gelen istekleri reddeder (`RKA_ALLOWED_HOSTS` ile ad eklenir);
+  istek boyutu ve bellek sınırları; kullanım kaydı (`audit/audit.jsonl`); yeni dosyalar yalnız sahibine açıktır (`RKA_UMASK`).
+- Başka dosyaya bağlanan HDF5 dosyaları reddedilir. Konteyner salt okunur ve ek yetkisiz çalışır.
+- Python bağımlılıkları sürüm ve özet değeriyle kilitlidir (`tools/security/lock.sh`; PyTorch yalnız sürümle).
+
+### Sonuçların güvenilirliği
+
+- Sonuçlarda uyarılar: yakınsamayan uyarım, seyrek ya da açık ağ. Dosyada çözücünün commit'i, derleyicisi ve ağın özeti.
+- Eğitim aralığının dışındaki tahmin, açıkça istenmedikçe yapılmaz.
+- Optimizasyonda çözücü sonucu modelle karşılaştırılır; istenirse daha sık ağda tekrarlanır.
+- Sonuç paketi: ayarlar, tablolar, köken ve özet değerleri tek zip dosyasında.
+- Çözücü bozuk ağ ve başlangıç dosyalarını açıklamayla reddeder (çıkış kodu 2).
+
 ### Belgeler ve sürüm yönetimi
 
 - Tek sürüm numarası; testleri grup grup çalıştıran `tools/run_tests.py` ve sürekli tümleştirme tanımı.
@@ -61,11 +77,10 @@ sonra konur.
 | BS-03 | Kiralık GPU sunucusuna bağlanma ve gerçek küme denenmedi | |
 | BS-04 | SSH ile uzak çözüm (tanımlı hedef) yalnız taklit bir `ssh` programıyla denendi | |
 | BS-05 | Google Drive bağlantısı gerçek bir Google hesabıyla denenmedi; Docker konteynerinde kurulamaz | dosyaları indirip klasör ekleyin |
-| BS-06 | `.hdf5` uzantılı veri seti dosyaları listede görünmez | uzantıyı `.h5` yapın |
 | BS-07 | RWG tanımları web arayüzünden istenemez | API ya da çözücü komut satırını kullanın |
 | BS-08 | Tasarım ve Optimizasyon sayfaları yalnız ürünle gelen parametrik aileleri tanır | |
 | BS-09 | Optimizasyonda çözücüyle doğrulama yalnız tek yükseliş açılı veri setlerinde yapılır | |
 | BS-10 | Yaklaşık 1 milyon bilinmeyenli çözüm yalnız bir kez, bir kürede ölçüldü | |
 | BS-11 | Vekil modelin ağı tasarımdan tasarıma değişen ailelerdeki davranışı sınırlı sınandı | sonuçları çözücüyle doğrulayın |
-| BS-12 | Bağımlılık sürümleri tam kilitli değil; aynı kaynaktan iki kurulum farklı paket sürümleri alabilir | sürüm tanımındaki paket listesini saklayın |
+| BS-12 | PyTorch yalnız sürümle kilitlidir, özet değeriyle değil; GPU sunucusuna kurulumda sürüm aralıkları kullanılır | sürüm tanımındaki paket listesini saklayın |
 | BS-13 | Açık yüzeylerde (EFIE) yinelemeli çözücü yakınsamayabilir (0,5 m levha, 3 GHz örneğinde gözlendi) | küçük problemlerde çözücü olarak **Doğrudan (LU)** seçin |

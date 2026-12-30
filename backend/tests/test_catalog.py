@@ -34,3 +34,11 @@ def test_parallel_scan_and_persistent_cache(tmp_path: Path):
     seq = Catalog([root], [], None, workers=1)               # sequential path gives the same answer
     seq.refresh(wait=True)
     assert seq.designs == c.designs and seq.n_other == 1
+
+
+def test_both_endings_of_data_set_files_are_listed(tmp_path: Path):
+    from backend.app.datasets import list_shard_files
+
+    for n in ("a.h5", "b.hdf5", ".hidden.hdf5", "c.txt"):
+        (tmp_path / n).write_bytes(b"")
+    assert {f["name"] for f in list_shard_files([tmp_path])} == {"a.h5", "b.hdf5"}

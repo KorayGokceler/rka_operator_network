@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { useQueryClient } from '@tanstack/react-query';
 import { bt, useT } from '../i18n';
 import { qk, useDeleteJob, useGeometries, useJob } from '../api/hooks';
@@ -26,7 +27,7 @@ const TERMINAL: JobStatus[] = ['completed', 'failed', 'cancelled'];
 export default function JobDetailPage() {
   const i18n = useT();
   const { id } = useParams();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const qc = useQueryClient();
   const theme = useUi((s) => s.theme);
   const jobQ = useJob(id);

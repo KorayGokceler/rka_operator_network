@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { bt, useT } from '../i18n';
 import type { OptimizeStart } from './OptimizePage';
 import type { Polarization } from '../api/types';
@@ -82,7 +83,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
   const T = i18n.demo;
   const { fam } = props;
   const cmap = usePrefs((s) => s.colormap);
-  const navigate = useNavigate();
+  const navigate = useGo();
   const [modelSel, setModelSel] = useState<string | undefined>(props.initial?.model ?? undefined);
   const model = modelSel === undefined ? (fam.models[0]?.path ?? null) : modelSel || null;
   const [raw, setRaw] = useState<Record<string, number>>(() => (props.initial ? clampParams(fam.params, props.initial.params) : defaults(fam.params)));

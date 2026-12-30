@@ -208,7 +208,7 @@ class Catalog:
             for r in self.data_roots:
                 for dirpath, _, filenames in self._walk(r, self.max_depth):
                     for fn in sorted(filenames):
-                        if not fn.endswith(".h5") or fn.startswith("."):
+                        if not fn.endswith((".h5", ".hdf5")) or fn.startswith("."):
                             continue
                         p = Path(dirpath) / fn
                         try:

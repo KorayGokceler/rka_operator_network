@@ -123,6 +123,13 @@ def build_command(h: Host, repo: Path, image: str, gpu: bool) -> list[str]:
     cmd = ["docker", "build", "-t", image]
     if gpu:
         cmd += ["--build-arg", "TORCH_VARIANT=cu132"]
+    try:
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10,
+                              check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        head = ""
+    if len(head) == 40:
+        cmd += ["--build-arg", f"GIT_COMMIT={head}"]
     if not h.is_x86:
         cmd += ["--platform", "linux/amd64"]
     return cmd + [str(repo)]

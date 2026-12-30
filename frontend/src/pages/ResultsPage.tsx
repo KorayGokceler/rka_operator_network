@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { useT } from '../i18n';
 import { useGeometries, useJob, useJobs } from '../api/hooks';
 import { Empty, Loading, Tabs } from '../components/ui';
@@ -24,7 +25,7 @@ export default function ResultsPage() {
 
 function JobResults({ id }: { id: string }) {
   const i18n = useT();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const jobs = useJobs();
   const jobQ = useJob(id);
   const geoms = useGeometries();

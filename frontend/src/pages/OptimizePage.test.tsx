@@ -44,7 +44,7 @@ function page(families: unknown[], at = '/optimizasyon') {
   });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[at]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={[at]}>
         <Routes>
           <Route path="/optimizasyon" element={<OptimizePage />} />
           <Route path="/optimizasyon/:id" element={<OptimizePage />} />
@@ -91,7 +91,7 @@ describe('OptimizePage', () => {
     });
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={['/optimizasyon/r1']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter initialEntries={['/optimizasyon/r1']}>
           <Routes>
             <Route path="/optimizasyon/:id" element={<OptimizePage />} />
           </Routes>

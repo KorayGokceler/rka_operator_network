@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { useGo } from "../lib/useGo";
 import { bt, useT } from "../i18n";
 import {
   useDatasetCatalog,
@@ -42,7 +43,7 @@ export default function DatasetPage() {
   const ds = useDatasets();
   const refresh = useRefreshDatasets();
   const imp = useImportDataset();
-  const navigate = useNavigate();
+  const navigate = useGo();
 
   const [section, setSection] = useState<string | null>("sources");
   const [file, setFile] = useState("");

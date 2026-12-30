@@ -62,7 +62,7 @@ def list_shard_files(roots: Sequence[Path], max_depth: int = 3) -> list[dict[str
                 dirnames[:] = []
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
-                if fn.endswith(".h5") and not fn.startswith("."):
+                if fn.endswith((".h5", ".hdf5")) and not fn.startswith("."):
                     p = Path(dirpath) / fn
                     try:
                         st = p.stat()

@@ -398,7 +398,10 @@ def load_family(fam: Family, cache_dir: Optional[Path]) -> Family:
                 except OSError as exc:
                     log.warning("demo: taban ağ önbelleğe yazılamadı: %s", exc)
         fam.tri, fam.rwg, fam.v0 = tri, rwg, base
-        fam.morph = morph_for_params(list(fam.meta.param_names), base, tri)
+        try:
+            fam.morph = morph_for_params(list(fam.meta.param_names), base, tri)
+        except ValueError as exc:
+            raise DemoError(f"{fam.name}: bu veri setinin şekli değiştirilemiyor ({exc})") from exc
         fam.base_info["load_seconds"] = round(time.perf_counter() - t0, 3)
         log.info("demo: aile %s yüklendi (%d üçgen, taban: %s)", fam.name, tri.shape[0], fam.base_info.get("method"))
         return fam
@@ -455,7 +458,7 @@ def model_match(cfg: dict[str, Any], fam: Family, fam_keys_of_file: dict[str, st
             if rp in files:
                 return "exact"
             k = fam_keys_of_file.get(rp)
-            if k is None and p.endswith(".h5"):
+            if k is None and p.endswith((".h5", ".hdf5")):
                 try:
                     m = read_shard_meta(rp)
                     k = family_key(m) if m else ""

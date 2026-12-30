@@ -232,6 +232,11 @@
    },
    "ComputeRequest": {
     "properties": {
+     "allow_extrapolation": {
+      "default": false,
+      "title": "Allow Extrapolation",
+      "type": "boolean"
+     },
      "client": {
       "default": "",
       "maxLength": 64,
@@ -292,6 +297,11 @@
    },
    "CurrentRequest": {
     "properties": {
+     "allow_extrapolation": {
+      "default": false,
+      "title": "Allow Extrapolation",
+      "type": "boolean"
+     },
      "frequency_hz": {
       "exclusiveMinimum": 0.0,
       "maximum": 1000000000000.0,
@@ -804,6 +814,19 @@
       "title": "Goal",
       "type": "string"
      },
+     "limit_db": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "maximum": 60.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Limit Db"
+     },
      "max_coverage": {
       "anyOf": [
        {
@@ -980,6 +1003,11 @@
    },
    "PredictRequest": {
     "properties": {
+     "allow_extrapolation": {
+      "default": false,
+      "title": "Allow Extrapolation",
+      "type": "boolean"
+     },
      "family": {
       "title": "Family",
       "type": "string"
@@ -1458,6 +1486,11 @@
       "minItems": 1,
       "title": "Designs",
       "type": "array"
+     },
+     "refine": {
+      "default": false,
+      "title": "Refine",
+      "type": "boolean"
      },
      "target": {
       "default": "local",
@@ -3226,6 +3259,102 @@
     "summary": "Get Job",
     "tags": [
      "jobs"
+    ]
+   }
+  },
+  "/api/jobs/{jid}/bundle": {
+   "get": {
+    "description": "Results bundle (zip) of a completed job; ``mesh=false`` leaves the geometry out (results_bundle.py).",
+    "operationId": "bundle_api_jobs__jid__bundle_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "jid",
+      "required": true,
+      "schema": {
+       "title": "Jid",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "mesh",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Mesh",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Bundle",
+    "tags": [
+     "jobs"
+    ]
+   }
+  },
+  "/api/jobs/{jid}/results/checks": {
+   "get": {
+    "description": "Warnings and origin of the result (docs/contracts/result_hdf5.md); a value of the origin that the file does not\nhold is null.",
+    "operationId": "checks_api_jobs__jid__results_checks_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "jid",
+      "required": true,
+      "schema": {
+       "title": "Jid",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Checks Api Jobs  Jid  Results Checks Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Checks",
+    "tags": [
+     "results"
     ]
    }
   },

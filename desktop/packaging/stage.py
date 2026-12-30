@@ -28,6 +28,7 @@ def main() -> None:
         shutil.copytree(REPO / d, a.out / d, ignore=SKIP, dirs_exist_ok=True)
     shutil.copytree(a.dist, a.out / "frontend" / "dist", dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.gz", "*.map"))
     shutil.copytree(REPO / "desktop" / "crest_desktop", a.out / "desktop" / "crest_desktop", ignore=SKIP, dirs_exist_ok=True)
+    shutil.copy2(REPO / "THIRD_PARTY_NOTICES.md", a.out / "THIRD_PARTY_NOTICES.md")
     for src, dst in ((a.solver, a.out / "bin" / a.solver.name), (a.linux_solver, a.out / "linux" / "rka_solve")):
         dst.parent.mkdir(exist_ok=True)
         shutil.copy2(src, dst)

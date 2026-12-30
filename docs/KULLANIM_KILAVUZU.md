@@ -130,7 +130,7 @@ Sol bölümler: **Geometri**, **Frekans**, **Uyarım**, **Polarizasyon**, **Form
 | **Çözücü tipi** | doğrudan (LU) ya da yinelemeli | **Otomatik** |
 | **Tolerans** | yinelemeli çözücünün bağıl kalıntı hedefi | 0,001 |
 | **Yüzey akımlarını kaydet** | **Hiçbiri**, **İlk uyarım**, **Tüm uyarımlar** | **İlk uyarım** |
-| **RWG katsayılarını kaydet** | çözüm katsayılarını sonuç dosyasına yazar | kapalı |
+| **Akım katsayılarını kaydet** | çözüm katsayılarını sonuç dosyasına yazar | kapalı |
 
 Alt bölümde uyarım sayısı, N ve tahmini bellek görünür. Bir iş en çok 20 000 uyarım içerebilir. **Analizi başlat**
 işi kuyruğa alır; aynı anda bir iş çalışır.
@@ -232,11 +232,11 @@ Gerekenler: parametrik bir veri seti ve onunla eğitilmiş bir model; doğrulama
 3. **Geliş açısı φ: başlangıç, bitiş, adım (°)**, **Frekanslar**, **Polarizasyonlar**. Açı yönü için Bölüm 7.1'e bakın
    (ürünle gelen ailelerde burundan geliş 180°'dir).
 4. **Değişkenler**: hangi parametreler hangi sınırlar içinde değişecek.
-5. **Kısıtlar**: **İç hacmi koru**; **Modelin bildiği bölgede kal** (açık bırakmanız önerilir: eğitim tasarımlarına uzak
+5. **Kısıtlar**: **İç hacmi koru**; **Eğitim tasarımlarına yakın kal** (açık bırakmanız önerilir: eğitim tasarımlarına uzak
    şekillerde tahmin güvenilmez olur).
 6. **Arama**: **Nesil büyüklüğü**, **Nesil sayısı**. **Aramayı başlat**. En iyi değer 8 nesil boyunca iyileşmezse arama
    kendiliğinden biter; **Aramayı durdur** ile bulunanlar korunur.
-7. En iyi adayları işaretleyip **Çözücüyle doğrula**. Tabloda **Model (dBsm)** ve **Çözücü (dBsm)** yan yana yazar;
+7. En iyi adayları işaretleyip **Çözücüyle doğrula**. Tabloda **Model tahmini (dBsm)** ve **Çözücü (dBsm)** yan yana yazar;
    **CSV indir** ile alınır.
 
 Yalnızca çözücüyle doğrulanan değerler sonuçtur. Genetik algoritma en iyi tasarımın bulunduğunu kanıtlamaz. Aynı anda

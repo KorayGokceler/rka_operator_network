@@ -688,7 +688,7 @@ export const en: Strings = {
     train: 'training',
     val: 'validation',
     valNoCoef: 'validation (without the current term)',
-    noMetrics: 'No metrics yet (the data may still be in preparation).',
+    noMetrics: 'No training record to show.',
     comp: {
       sigma: 'RCS (dB)',
       F: 'Far field',

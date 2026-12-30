@@ -2,6 +2,7 @@
 # never does.
 *
 !CMakeLists.txt
+!THIRD_PARTY_NOTICES.md
 !core
 !apps
 !backend

@@ -27,7 +27,10 @@ COPY core ./core
 COPY apps ./apps
 # x86-64-v3 = AVX2 + FMA (Intel since 2013, AMD Zen since 2017): never -march=native, the image moves between machines
 ARG RKA_MARCH=x86-64-v3
+# commit written into the result files (the build context has no .git): --build-arg GIT_COMMIT=$(git rev-parse HEAD)
+ARG GIT_COMMIT=
 RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRKA_NATIVE=OFF -DRKA_BUILD_TESTS=OFF \
+        -DRKA_GIT_COMMIT="${GIT_COMMIT}" \
         -DCMAKE_CXX_FLAGS="-march=${RKA_MARCH} -mtune=generic" \
  && cmake --build /build --target rka_solve \
  && if grep -q -e "-march=native" /build/compile_commands.json; then echo "built for this CPU only"; exit 1; fi \
@@ -82,6 +85,7 @@ COPY tools/rka /opt/rka/tools/rka
 COPY python /opt/rka/python
 COPY surrogate /opt/rka/surrogate
 COPY backend /opt/rka/backend
+COPY THIRD_PARTY_NOTICES.md /opt/rka/THIRD_PARTY_NOTICES.md
 # readable for every user id whatever the modes of the checkout; the folders are mount points
 RUN pip install --no-deps /opt/rka/tools/rka \
  && rm -rf /opt/rka/tools/rka/build /opt/rka/tools/rka/*.egg-info \

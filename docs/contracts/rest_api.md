@@ -223,7 +223,13 @@ Job object:
 - `GET /api/jobs/{id}/results/convergence` →
   `{"excitations":[{"index":0,"theta_deg":..,"phi_deg":..,"polarization":"theta",
      "iterations":24,"residuals":[...]}]}`
+- `GET /api/jobs/{id}/results/checks` → `{"warnings":[...],"provenance":{"solver_version":..,"git_commit":..,...}}`:
+  warnings about the result (excitations that did not converge, coarse or open mesh, stand-in solver) and where it
+  comes from (`/meta` of docs/contracts/result_hdf5.md). A value that the file does not hold is `null`.
+- The RCS answers also carry `unconverged`: indices of the points whose excitation did not reach the tolerance.
 - `GET /api/jobs/{id}/results/download` → the HDF5 file
+- `GET /api/jobs/{id}/bundle?mesh=true` → zip of a completed job: settings, tables, origin, licences and SHA-256 sums;
+  `mesh=false` leaves the geometry out. 409 if the job is not completed.
 
 ## Analytic reference
 - `GET /api/reference/mie?radius_m=1&frequency_hz=3e8&mode=monostatic` →
@@ -273,7 +279,7 @@ Short index of the routes not described above. Parameters and input fields of ev
 | `GET /api/demo/families/{fid}/mesh.bin` | base mesh of a family |
 | `GET /api/demo/families/{fid}/val` | validation designs of a model |
 | `POST /api/demo/morph` | vertex positions for parameter values |
-| `POST /api/demo/predict` | predicted surface current and RCS cut |
+| `POST /api/demo/predict` | predicted surface current and RCS cut; 422 outside the trained range unless `allow_extrapolation` |
 | `POST /api/demo/benchmark` | timing of one prediction over all excitations |
 | `POST /api/demo/warmup` | load a model ahead of the first request |
 | `GET /api/demo/uav/families/{fid}/designs` | data set designs of a family meshed per design |
@@ -283,7 +289,7 @@ Short index of the routes not described above. Parameters and input fields of ev
 | `POST /api/demo/uav/warm` | load a model ahead of the first request |
 | `POST /api/demo/uav/shape` | preview shape for parameter values |
 | `POST /api/demo/uav/check` | whether a parameter combination can be built |
-| `POST /api/demo/uav/compute` | mesh a design and predict its current (a job) |
+| `POST /api/demo/uav/compute` | mesh a design and predict its current (a job); `allow_extrapolation` as above |
 | `GET /api/demo/uav/jobs/{jid}` | state of that job |
 | `POST /api/demo/uav/jobs/{jid}/cancel` | cancel it |
 | `GET /api/demo/uav/meshes/{key}.bin` | mesh of a computed design |
@@ -293,6 +299,6 @@ Short index of the routes not described above. Parameters and input fields of ev
 | `GET /api/optimize/runs/{rid}` | state and candidates of a search |
 | `DELETE /api/optimize/runs/{rid}` | delete it |
 | `POST /api/optimize/runs/{rid}/stop` | stop it, keeping what was found |
-| `POST /api/optimize/runs/{rid}/verify` | solve chosen candidates with the solver |
+| `POST /api/optimize/runs/{rid}/verify` | solve chosen candidates with the solver; `refine`: the first one on a mesh of half the edge length too |
 | `GET /api/exports` | folder PNG exports go to |
 | `POST /api/exports/png` | save a PNG image there |

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { bt, useT } from '../i18n';
 import { useDeleteGeometry, useEstimate, useGeometries, useJobs } from '../api/hooks';
 import type { Geometry } from '../api/types';
@@ -44,7 +45,7 @@ export default function GeometryPage() {
   const i18n = useT();
   const T = i18n.geometry;
   const params = useParams();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const geoms = useGeometries();
   const del = useDeleteGeometry();
   const prefs = usePrefs();

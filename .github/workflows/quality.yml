@@ -6,7 +6,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
-    branches: [main, "std/**"]
+    branches: [main, "std/**", "app/**"]
   workflow_dispatch:
 
 permissions:
@@ -54,6 +54,17 @@ jobs:
         env:
           RKA_SOLVER_PATH: ${{ github.workspace }}/build/asan/apps/rka_solve/rka_solve
         run: /usr/bin/python3 -m pytest -q -p no:cacheprovider tests/integration/test_bad_inputs.py tests/integration/test_provenance.py
+
+  python-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pip install --break-system-packages ruff==0.17.8
+      - name: ruff, no count may rise
+        run: python3 tools/quality/py_ratchet.py
 
   cpp-tidy:
     runs-on: ubuntu-24.04

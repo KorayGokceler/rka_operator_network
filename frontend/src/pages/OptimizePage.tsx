@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Data, Layout } from 'plotly.js';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { bt, useT } from '../i18n';
 import { useDemoBaseMesh, useDemoFamilies, useDemoMorph, type DemoFamily, type DemoParamSpec } from '../api/demo';
 import {
@@ -70,7 +71,7 @@ export default function OptimizePage() {
 function Studio({ families, id, handed }: { families: DemoFamily[]; id: string | null; handed: OptimizeStart | null }) {
   const i18n = useT();
   const T = i18n.optimize;
-  const navigate = useNavigate();
+  const navigate = useGo();
   const qc = useQueryClient();
   const labels = useLabels();
   const runs = useOptimizations();
@@ -327,7 +328,7 @@ function Studio({ families, id, handed }: { families: DemoFamily[]; id: string |
 function History({ runs, loading, act }: { runs: import('../api/optimize').OptimizeRunInfo[]; loading: boolean; act: (fn: () => Promise<unknown>) => Promise<void> }) {
   const i18n = useT();
   const T = i18n.optimize;
-  const navigate = useNavigate();
+  const navigate = useGo();
   if (loading) return <Loading />;
   if (!runs.length)
     return (
@@ -391,7 +392,7 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
   const i18n = useT();
   const T = i18n.optimize;
   const labels = useLabels();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const [sel, setSel] = useState<number | null>(null);
   const [marked, setMarked] = useState<number[]>([]);
   const [refine, setRefine] = useState(false);

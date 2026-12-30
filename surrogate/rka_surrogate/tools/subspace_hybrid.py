@@ -290,7 +290,7 @@ def write_vectors(path: str, rows: np.ndarray, index: Optional[np.ndarray] = Non
     with h5py.File(path, "w") as f:
         f["excitation_index"] = np.arange(rows.shape[0], dtype=np.int32) if index is None else np.asarray(index, np.int32)
         for part, arr in (("coeff_re", rows.real), ("coeff_im", rows.imag)):
-            f.create_dataset(part, data=arr.astype(np.float64), chunks=(1, n), compression="gzip", compression_opts=1)
+            f.create_dataset(part, data=arr.astype(np.float64), chunks=(1, n))
 
 
 def shard_design(shard: str, design: str):

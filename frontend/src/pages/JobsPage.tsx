@@ -1,4 +1,5 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { useT } from '../i18n';
 import { useDeleteJob, useGeometries, useJobs } from '../api/hooks';
 import { Empty, Loading, ProgressBar, StatusBadge } from '../components/ui';
@@ -10,7 +11,7 @@ import { useNow } from '../components/useNow';
 
 export default function JobsPage() {
   const i18n = useT();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const jobs = useJobs();
   const geoms = useGeometries();
   const del = useDeleteJob();

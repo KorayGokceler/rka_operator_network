@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useGo } from '../../lib/useGo';
 import { bt, getLocale, useT } from '../../i18n';
 import { ApiError } from '../../api/client';
 import { paramsKey, type DemoFamily, type DemoParamSpec, type DemoRcsCut } from '../../api/demo';
@@ -51,7 +51,7 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
   const U = T.uav;
   const { fam } = props;
   const qc = useQueryClient();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const cmap = usePrefs((s) => s.colormap);
   const theme = useUi((s) => s.theme);
   const [modelSel, setModelSel] = useState<string | undefined>(props.initial?.model ?? undefined);

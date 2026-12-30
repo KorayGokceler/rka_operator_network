@@ -65,7 +65,7 @@ def _resolve_shards(request: Request, items: list[str]) -> list[str]:
             raise HTTPException(403, f"Veri seti klasörlerinin dışında: {it}")
         if p.is_dir():
             under = [f["path"] for f in cat.files if ds.inside(Path(f["path"]), [p])]
-            under = under or sorted(glob.glob(str(p / "*.h5")))
+            under = under or sorted(glob.glob(str(p / "*.h5")) + glob.glob(str(p / "*.hdf5")))
             if not under:
                 raise HTTPException(422, f"Klasörde veri seti dosyası yok: {it}")
             out += [u for u in under if u not in out]
@@ -136,6 +136,9 @@ def _prepare(request: Request, preset: str, variant: Optional[str], device: str,
     cfg, errs = tcfg.validate(config if config is not None else baseline)
     if errs:
         raise _errors(errs)
+    missing = [s for s in ("model", "data", "train") if not isinstance(cfg.get(s), dict)]
+    if missing:
+        raise _errors([f"{s}: ayar bölümü eksik" for s in missing])
     facts = at.dataset_facts(_rows(request, shards))
     if facts["n_designs"] and not any(facts["splits"].get(s, 0) for s in cfg["data"].get("train_splits") or ["train"]):
         raise HTTPException(422, "Seçilen dosyalarda eğitim (train) bölümünde tasarım yok.")

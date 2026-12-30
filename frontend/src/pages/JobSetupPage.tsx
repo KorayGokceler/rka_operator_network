@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useGo } from '../lib/useGo';
 import { useT } from '../i18n';
 import { useCreateJob, useEstimate, useGeometries, useMesh } from '../api/hooks';
 import { geometryFrequency, usePrefs, useUi } from '../store/ui';
@@ -24,7 +25,7 @@ import type { Polarization } from '../api/types';
 
 export default function JobSetupPage() {
   const i18n = useT();
-  const navigate = useNavigate();
+  const navigate = useGo();
   const [search] = useSearchParams();
   const geoms = useGeometries();
   const create = useCreateJob();
