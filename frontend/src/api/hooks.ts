@@ -86,7 +86,7 @@ export function useGenerateGeometry() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: GenerateGeometryRequest) => api.generateGeometry(req),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.geometries }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.geometries }),
   });
 }
 
@@ -95,7 +95,7 @@ export function useUploadGeometry() {
   return useMutation({
     mutationFn: (a: { file: File; scale: number; name?: string; edgeLength?: number; onProgress?: api.UploadProgressCb }) =>
       api.uploadGeometry(a.file, a.scale, a.name, a.edgeLength, a.onProgress),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.geometries }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.geometries }),
   });
 }
 
@@ -107,8 +107,8 @@ export function useRemeshGeometry() {
     onSuccess: (_g, a) => {
       qc.removeQueries({ queryKey: qk.mesh(a.id) });
       qc.removeQueries({ queryKey: ['estimate', a.id] });
-      qc.invalidateQueries({ queryKey: qk.geometries });
-      qc.invalidateQueries({ queryKey: qk.geometry(a.id) });
+      void qc.invalidateQueries({ queryKey: qk.geometries });
+      void qc.invalidateQueries({ queryKey: qk.geometry(a.id) });
     },
   });
 }
@@ -117,7 +117,7 @@ export function useDeleteGeometry() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.deleteGeometry(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.geometries }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.geometries }),
   });
 }
 
@@ -125,7 +125,7 @@ export function useCreateJob() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: CreateJobRequest) => api.createJob(req),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.jobs }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.jobs }),
   });
 }
 
@@ -134,7 +134,7 @@ export function useDeleteJob() {
   return useMutation({
     mutationFn: (id: string) => api.deleteJob(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: qk.jobs });
+      void qc.invalidateQueries({ queryKey: qk.jobs });
     },
   });
 }
@@ -186,7 +186,7 @@ export function useRefreshDatasets() {
     mutationFn: () => api.getDatasetCatalog(true),
     onSuccess: (d) => {
       qc.setQueryData(qk.datasetCatalog, d);
-      qc.invalidateQueries({ queryKey: qk.datasets });
+      void qc.invalidateQueries({ queryKey: qk.datasets });
     },
   });
 }
@@ -199,10 +199,10 @@ export function useImportDataset() {
   return useMutation({
     mutationFn: (req: DatasetImportRequest) => api.importDataset(req),
     onSuccess: (_d, req) => {
-      qc.invalidateQueries({ queryKey: qk.jobs });
-      qc.invalidateQueries({ queryKey: qk.geometries });
-      qc.invalidateQueries({ queryKey: qk.datasetDesigns(req.file) });
-      qc.invalidateQueries({ queryKey: qk.datasetCatalog });
+      void qc.invalidateQueries({ queryKey: qk.jobs });
+      void qc.invalidateQueries({ queryKey: qk.geometries });
+      void qc.invalidateQueries({ queryKey: qk.datasetDesigns(req.file) });
+      void qc.invalidateQueries({ queryKey: qk.datasetCatalog });
     },
   });
 }

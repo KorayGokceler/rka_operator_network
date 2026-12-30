@@ -773,6 +773,7 @@ export const en: Strings = {
       'Only what is in the geometry is computed (antennas, engine ducts or a cockpit that are not modelled are not there).',
     ],
   },
+  a11y: { upload: 'File upload', measure: 'Speed measurement', download: 'Download', meshing: 'Geometry processing', solve: 'Solve progress', search: 'Search progress', training: 'Training progress', compute: 'Computation progress', copy: 'Copying data' },
   misc: {
     theta: 'θ',
     phi: 'φ',

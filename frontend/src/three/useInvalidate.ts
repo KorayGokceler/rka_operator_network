@@ -9,5 +9,5 @@ export function useInvalidate(deps: unknown[]): void {
     // a second frame lets freshly uploaded buffers settle
     const t = setTimeout(invalidate, 60);
     return () => clearTimeout(t);
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps -- the caller names the dependencies
 }

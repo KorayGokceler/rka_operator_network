@@ -93,7 +93,7 @@ export function LibrarySources() {
         </div>
       )}
       {picking ? (
-        <FolderPicker onCancel={() => setPicking(false)} onPick={async (p) => (await act(() => addFolder(p))) && setPicking(false)} />
+        <FolderPicker onCancel={() => setPicking(false)} onPick={(p) => void act(() => addFolder(p)).then((ok) => ok && setPicking(false))} />
       ) : (
         <div className="row wrap">
           <button type="button" className="btn sm" data-testid="library-add" onClick={() => setPicking(true)}>
@@ -138,7 +138,7 @@ export function LibrarySources() {
           <div className="lib-path" title={d.name}>
             {d.name}
           </div>
-          {(d.state === 'running' || d.state === 'queued') && <ProgressBar fraction={d.size_bytes ? d.done_bytes / d.size_bytes : 0} />}
+          {(d.state === 'running' || d.state === 'queued') && <ProgressBar label={i18n.a11y.download} fraction={d.size_bytes ? d.done_bytes / d.size_bytes : 0} />}
           <div className={d.state === 'failed' ? 'warn-text' : 'muted'}>{d.state === 'failed' ? bt(d.error ?? '') : d.state === 'running' ? gb(d) : T.states[d.state]}</div>
         </div>
       ))}

@@ -81,6 +81,7 @@ export function Menu(props: {
         id={id}
         className={`menu-panel ${props.align ?? 'right'} ${props.side ?? 'down'}`}
         hidden={!open}
+        // not a control of its own: it only closes the panel after a button inside it was used (keyboard: Escape)
         onClick={props.closeOnClick ? () => setOpen(false) : undefined}
       >
         {props.children}

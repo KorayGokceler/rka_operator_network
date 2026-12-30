@@ -170,7 +170,7 @@ export function UploadGeometryForm({ onCreated }: { onCreated: (g: Geometry) => 
       {isCad && <div className="faint small">{i18n.geometry.cadHint}</div>}
       {up.isPending && sent && (
         <div className="stack" style={{ gap: 4 }} data-testid="upload-progress">
-          <ProgressBar fraction={sent.total > 0 ? sent.loaded / sent.total : 0} />
+          <ProgressBar label={i18n.a11y.upload} fraction={sent.total > 0 ? sent.loaded / sent.total : 0} />
           <div className="faint small">
             {i18n.geometry.uploadingPct}: {formatBytes(sent.loaded)} / {formatBytes(sent.total)} (
             {Math.round((sent.total > 0 ? sent.loaded / sent.total : 0) * 100)}%)

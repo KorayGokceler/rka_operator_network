@@ -239,7 +239,7 @@ export function RcsTab(props: TabProps) {
       } as Partial<Layout>;
     }
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [series, refSeries, view, theme, xLabel, axis, i18n, markX]);
 
   const diffPlot = useMemo(() => {
@@ -260,7 +260,7 @@ export function RcsTab(props: TabProps) {
       showlegend: false,
     };
     return { data, layout };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- colors follow theme; the plot is rebuilt when theme changes
   }, [diffs, theme, xLabel, i18n]);
 
   const toggleCombo = (k: string) =>

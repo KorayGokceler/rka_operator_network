@@ -60,7 +60,7 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
   const [startId, setStartId] = useState<string | null>(props.initial ? null : (fam.default_design ?? null));
   const [raw, setRaw] = useState<Record<string, number>>(() => props.initial?.params ?? defaults(fam.params));
   const pkey = paramsKey(clampParams(fam.params, raw));
-  const params = useMemo(() => clampParams(fam.params, raw), [pkey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const params = useMemo(() => clampParams(fam.params, raw), [pkey]); // eslint-disable-line react-hooks/exhaustive-deps -- pkey spells out the parameter values
   const [freq, setFreq] = useState(fam.frequencies_hz[Math.floor((fam.frequencies_hz.length - 1) / 2)] ?? 1e9);
   const [pol, setPol] = useState<Polarization>('theta');
   const grid = fam.phi_deg;
@@ -144,17 +144,17 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
   const refreshFinished = () => void qc.invalidateQueries({ queryKey: ['demo', 'uav', 'finished', fam.id] });
   useEffect(() => {
     if (job?.ready) refreshFinished();
-  }, [job?.id, job?.ready, job?.stage === 'cut']); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [job?.id, job?.ready, job?.stage === 'cut']); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of job progress refreshes the list
   // the design is there already: another polarisation, frequency or step only needs its RCS cut
   useEffect(() => {
     if (model && asked.current !== wish && (entry || (jobHere && running)) && !(running && !jobHere)) compute();
-  }, [wish, !!entry, running]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [wish, !!entry, running]); // eslint-disable-line react-hooks/exhaustive-deps -- compute reads the values spelled out in wish
 
   const debPhi = useDebounced(phi, PHI_DEBOUNCE_MS);
   const cur = useUavCurrent(entry ? { key: entry.key, model, frequency_hz: freq, phi_deg: debPhi, pol } : null);
   useEffect(() => {
     if (cur.error instanceof ApiError && cur.error.status === 404) refreshFinished();
-  }, [cur.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cur.error]); // eslint-disable-line react-hooks/exhaustive-deps -- only a new error refreshes the list
   const mesh = useUavMesh(entry?.key ?? null);
 
   const checkKey = useDebounced(pkey, CHECK_DEBOUNCE_MS);
@@ -186,15 +186,15 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
   const scaleMax = scaleMode === 'fixed' && fixedMax ? fixedMax : autoMax;
   const paint = (v: Float32Array | undefined, max: number | null) =>
     v && max && v.length === nt ? colorizeToBytes(normalizeValues(v, db ? 'db' : 'linear', 0, max, range).norm, cmap) : null;
-  const colors = useMemo(() => paint(values, scaleMax), [values, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps
-  const refColors = useMemo(() => (showRef ? paint(curData?.refCurrent, scaleMax) : null), [showRef, curData, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const colors = useMemo(() => paint(values, scaleMax), [values, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps -- paint reads only the values listed here and nt
+  const refColors = useMemo(() => (showRef ? paint(curData?.refCurrent, scaleMax) : null), [showRef, curData, scaleMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps -- paint reads only the values listed here and nt
   const diffOn = showDiff && !!model;
   const diff = diffOn && real ? (curData?.meta.diff ?? null) : null;
   const diffMax = useMemo(() => {
     if (!diffOn || diffScale === 'same') return scaleMax;
     return curData?.diffCurrent?.length ? percentile(curData.diffCurrent, 0.98) : null;
   }, [diffOn, diffScale, curData, scaleMax]);
-  const diffColors = useMemo(() => (diffOn ? paint(curData?.diffCurrent, diffMax) : null), [diffOn, curData, diffMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const diffColors = useMemo(() => (diffOn ? paint(curData?.diffCurrent, diffMax) : null), [diffOn, curData, diffMax, db, range, nt, cmap]); // eslint-disable-line react-hooks/exhaustive-deps -- paint reads only the values listed here and nt
 
   // ---- RCS cut: from the job, as far as it has come
   const cut: DemoRcsCut | null = jobHere && entry && job?.cut && job.cut.pol === pol && job.cut.frequency_hz === freq ? job.cut : null;
@@ -430,7 +430,7 @@ export function UavDemo(props: { initial?: OptimizeStart | null; fam: DemoFamily
           {U.cancel}
         </button>
       </div>
-      <ProgressBar fraction={job.fraction} />
+      <ProgressBar label={i18n.a11y.compute} fraction={job.fraction} />
     </div>
   );
   const jobError = startError ?? (jobHere && job?.state === 'failed' ? bt(job.error ?? '') : null);

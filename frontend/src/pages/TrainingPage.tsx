@@ -14,7 +14,8 @@ import './training.css';
 type Tab = 'runs' | 'new';
 
 function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () => void }) {
-  const t = useT().training;
+  const i18n = useT();
+  const t = i18n.training;
   // a model file without a training record
   const imported = r.source === 'external' && r.status === 'unknown';
   return (
@@ -25,7 +26,7 @@ function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () =
           <span className="spacer" />
           {!imported && <RunStatusBadge s={r.status} />}
         </div>
-        {r.total_steps ? <ProgressBar fraction={Math.min(1, r.step / r.total_steps)} ok={r.status === 'finished'} /> : null}
+        {r.total_steps ? <ProgressBar label={i18n.a11y.training} fraction={Math.min(1, r.step / r.total_steps)} ok={r.status === 'finished'} /> : null}
         <div className="small faint tr-ellipsis">
           {!imported && `${formatInt(r.step)}${r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''} ${t.stepUnit}`}
           {isActive(r.status) && r.eta_s != null ? ` · ${formatShortDuration(r.eta_s)}` : ''}

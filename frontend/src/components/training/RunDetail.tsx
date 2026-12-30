@@ -115,7 +115,8 @@ function EvalTable({ ev }: { ev: EvalResult }) {
 
 /** Status, actions, live curves, evaluation, auto-tuning record, config and log of one run. */
 export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void }) {
-  const t = useT().training;
+  const i18n = useT();
+  const t = i18n.training;
   const { run } = props;
   const active = isActive(run.status);
   const metrics = useRunMetrics(run.id, active);
@@ -198,7 +199,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
           {r.error && <div className="alert err">{bt(r.error)}</div>}
           {r.status === 'staging' && ph.total_bytes != null && (
             <div className="stack" style={{ gap: 4 }}>
-              <ProgressBar fraction={ph.total_bytes ? (ph.copied_bytes ?? 0) / ph.total_bytes : 0} />
+              <ProgressBar label={i18n.a11y.copy} fraction={ph.total_bytes ? (ph.copied_bytes ?? 0) / ph.total_bytes : 0} />
               <span className="small muted">
                 {t.stagingProgress(formatBytes(ph.copied_bytes ?? 0), formatBytes(ph.total_bytes))}
                 {ph.file ? ` · ${ph.file}` : ''}
@@ -214,7 +215,7 @@ export function RunDetail(props: { run: RunSummary; onCopy: (id: string) => void
               label={t.step}
               testId="tile-step"
               value={`${formatInt(r.step)}${r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''}`}
-              sub={r.total_steps ? <ProgressBar fraction={frac} ok={r.status === 'finished'} /> : undefined}
+              sub={r.total_steps ? <ProgressBar label={i18n.a11y.training} fraction={frac} ok={r.status === 'finished'} /> : undefined}
             />
             <Tile
               label={t.speed}

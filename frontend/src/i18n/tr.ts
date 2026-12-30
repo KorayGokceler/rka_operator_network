@@ -788,6 +788,8 @@ export const tr = {
       'Yalnız geometride olan ayrıntılar hesaba girer (anten, motor içi, kokpit gibi parçalar modellenmediyse yoktur).',
     ],
   },
+  /** accessible names of progress bars */
+  a11y: { upload: 'Dosya gönderimi', measure: 'Hız ölçümü', download: 'İndirme', meshing: 'Geometri işleme', solve: 'Çözüm ilerlemesi', search: 'Arama ilerlemesi', training: 'Eğitim ilerlemesi', compute: 'Hesap ilerlemesi', copy: 'Veri kopyalama' },
   misc: {
     theta: 'θ',
     phi: 'φ',

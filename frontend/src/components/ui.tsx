@@ -239,12 +239,14 @@ export function Check(props: {
   );
 }
 
-export function ProgressBar({ fraction, large, ok }: { fraction: number; large?: boolean; ok?: boolean }) {
+/** ``label``: what is progressing (the accessible name of the bar). */
+export function ProgressBar({ fraction, large, ok, label }: { fraction: number; label: string; large?: boolean; ok?: boolean }) {
   const pct = Math.max(0, Math.min(1, fraction)) * 100;
   return (
     <div
       className={`progress ${large ? 'lg' : ''} ${ok ? 'ok' : ''}`}
       role="progressbar"
+      aria-label={label}
       aria-valuenow={Math.round(pct)}
       aria-valuemin={0}
       aria-valuemax={100}

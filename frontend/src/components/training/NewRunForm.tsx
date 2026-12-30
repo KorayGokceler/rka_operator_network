@@ -46,7 +46,8 @@ function errText(e: unknown): string {
  * hardware and can be changed under "Gelişmiş ayarlar". A time target is met by measuring the speed before the start.
  */
 export function NewRunForm(props: { options: TrainingOptions; copyFrom: string | null; onStarted: (id: string) => void }) {
-  const t = useT().training;
+  const i18n = useT();
+  const t = i18n.training;
   const { options } = props;
   const hw = options.hardware;
   const pushToast = useUi((s) => s.pushToast);
@@ -499,7 +500,7 @@ export function NewRunForm(props: { options: TrainingOptions; copyFrom: string |
             />
             {starting && (
               <div className="stack" style={{ gap: 4 }} data-testid="measuring">
-                <ProgressBar fraction={probe.data?.fraction || 0} />
+                <ProgressBar label={i18n.a11y.measure} fraction={probe.data?.fraction || 0} />
                 <div className="row small muted">
                   <span>{t.measuring}</span>
                   <span className="spacer" />

@@ -70,7 +70,7 @@ export default function JobsPage() {
                       {running && (
                         <>
                           <span className="muted"> {formatPercent(Math.round(frac * 100) / 100)}</span>
-                          <ProgressBar fraction={frac} />
+                          <ProgressBar label={i18n.a11y.solve} fraction={frac} />
                         </>
                       )}
                     </td>

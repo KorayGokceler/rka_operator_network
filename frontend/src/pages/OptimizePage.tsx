@@ -432,7 +432,7 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
       {run.error && <div className="alert err">{bt(run.error)}</div>}
       {running && (
         <div className="stack" style={{ gap: 6 }}>
-          <ProgressBar fraction={run.evaluated / Math.max(1, run.total)} />
+          <ProgressBar label={i18n.a11y.search} fraction={run.evaluated / Math.max(1, run.total)} />
           <div className="small muted">
             {T.progress(formatInt(run.evaluated), formatInt(run.total), run.generation + 1)}
             {run.seconds_left != null ? ` · ${T.left(formatDuration(run.seconds_left))}` : ''}

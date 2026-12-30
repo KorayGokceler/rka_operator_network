@@ -265,7 +265,7 @@ export default function JobDetailPage() {
               );
             })}
           </div>
-          <ProgressBar fraction={overall} large ok={status === 'completed'} />
+          <ProgressBar label={i18n.a11y.solve} fraction={overall} large ok={status === 'completed'} />
           <div className="readout muted">
             <span>{formatPercent(Math.round(overall * 100) / 100)}</span>
             <span>
