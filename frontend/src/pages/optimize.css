@@ -105,9 +105,6 @@
 .opt-range input {
   min-width: 0;
 }
-.warn-text {
-  color: var(--warn);
-}
 @media (max-width: 1150px) {
   .opt-shapes {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

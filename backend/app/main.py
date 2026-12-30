@@ -21,12 +21,14 @@ from .demo_uav import close_uav
 from .geom_jobs import GeometryManager
 from .optimize import close_optimizer
 from .jobs import JobManager
+from .library import get_library
 from .routers import datasets, geometries, jobs, reference, results, system
 from .routers import training as training_router
 from .sysmon import get_monitor
 from .routers import demo as demo_router
 from .routers import demo_uav as demo_uav_router
 from .routers import exports as exports_router
+from .routers import library as library_router
 from .routers import optimize as optimize_router
 from .routers import targets as targets_router
 from .settings import Settings
@@ -58,6 +60,7 @@ def format_validation_error(exc: RequestValidationError) -> dict[str, Any]:
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or Settings.from_env()
+    get_library(settings)                        # adds the folders of the user's data library to the settings
     store = Store(settings.data_dir)
     manager = JobManager(settings, store)
     geoms = GeometryManager(settings, store)
@@ -108,6 +111,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(training_router.router)
     app.include_router(demo_router.router)
     app.include_router(demo_uav_router.router)
+    app.include_router(library_router.router)
     app.include_router(optimize_router.router)
     app.include_router(exports_router.router)
     app.include_router(targets_router.router)

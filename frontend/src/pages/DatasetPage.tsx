@@ -9,6 +9,7 @@ import {
 } from "../api/hooks";
 import type { CatalogDesign } from "../api/types";
 import { Check, Empty, Field, Loading, Toggle } from "../components/ui";
+import { LibrarySources } from "../components/Library";
 import { Section, Workspace } from "../components/Shell";
 import { formatFrequency, formatInt } from "../lib/format";
 
@@ -31,7 +32,7 @@ function freqIndices(r: CatalogDesign, hz: number[]): number[] {
 }
 
 /**
- * Every design of every shard under the dataset folders (e.g. the whole Google Drive mounted in Colab), found
+ * Every design of every shard under the dataset folders and of the user's data library, found
  * automatically in the background: one table, "Aç" imports a design (if needed) and opens its results.
  */
 export default function DatasetPage() {
@@ -43,6 +44,7 @@ export default function DatasetPage() {
   const imp = useImportDataset();
   const navigate = useNavigate();
 
+  const [section, setSection] = useState<string | null>("sources");
   const [file, setFile] = useState("");
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState("all");
@@ -158,6 +160,24 @@ export default function DatasetPage() {
 
   const drawer = (
     <>
+      <Section id="sources" title={t.sources} value={st ? (st.scanning ? "…" : t.filesCount(st.n_files)) : undefined}>
+        <LibrarySources />
+        <div className="small muted" style={{ marginTop: 14 }} data-testid="dataset-status">
+          {st?.scanning ? t.scanning(st.progress.files) : null}
+          {!!st?.errors.length && (
+            <div className="warn-text" style={{ overflowWrap: "anywhere" }}>
+              {t.scanErrors(st.errors.length)}:{" "}
+              {st.errors
+                .slice(0, 3)
+                .map((e) => (typeof e === "string" ? e : `${(e.path ?? "").split(/[\\/]/).pop()}: ${bt(e.error) ?? ""}`))
+                .join(" · ")}
+            </div>
+          )}
+        </div>
+        <button type="button" className="btn sm" style={{ marginTop: 10 }} onClick={() => refresh.mutate()} disabled={refresh.isPending || !!st?.scanning} data-testid="dataset-refresh">
+          {t.refresh}
+        </button>
+      </Section>
       <Section id="filter" title={t.filter} value={t.designsCount(filtered.length, all.length)}>
         <div className="fieldset">
           <Field label={t.searchLabel}>
@@ -179,7 +199,7 @@ export default function DatasetPage() {
           )}
           {splits.length > 1 && (
             <Field group label={t.split}>
-              <Toggle value={split} onChange={setSplit} options={["all", ...splits].map((s) => ({ value: s, label: s === "all" ? i18n.common.all : s }))} />
+              <Toggle value={split} onChange={setSplit} options={["all", ...splits].map((s) => ({ value: s, label: s === "all" ? i18n.common.all : (t.splits[s] ?? s) }))} />
             </Field>
           )}
         </div>
@@ -203,61 +223,6 @@ export default function DatasetPage() {
           ))}
         </select>
       </Section>
-      <Section id="folders" title={t.folders} value={st ? (st.scanning ? "…" : t.filesCount(st.n_files)) : undefined}>
-          {ds.data && (
-            <div className="small muted" style={{ marginBottom: 8 }}>
-              {t.folders}: {ds.data.roots.length === 0 && t.noFolders}
-              {ds.data.roots.map((r) => (
-                <span key={r.path} className="mono" style={{ marginRight: 10 }}>
-                  {r.path}
-                  {!r.exists && (
-                    <span className="badge failed" style={{ marginLeft: 4 }}>
-                      {t.folderMissing}
-                    </span>
-                  )}
-                </span>
-              ))}
-            </div>
-          )}
-          {st && (
-            <div
-              className="small"
-              style={{ marginBottom: 10 }}
-              data-testid="dataset-status"
-            >
-              {st.scanning ? (
-                <span className="muted">
-                  {t.scanning(st.progress.files, st.progress.opened)}
-                </span>
-              ) : (
-                <span className="muted">
-                  {t.scanned(st.n_files, all.length, st.scan_seconds)}
-                </span>
-              )}
-              {st.n_other_h5 > 0 && (
-                <span className="faint"> · {t.otherH5(st.n_other_h5)}</span>
-              )}
-              {st.errors.length > 0 && (
-                <div className="faint mono" style={{ wordBreak: "break-all" }}>
-                  {t.scanErrors(st.errors.length)}:{" "}
-                  {st.errors
-                    .slice(0, 3)
-                    .map((e) =>
-                      typeof e === "string"
-                        ? e
-                        : `${(e.path ?? "").split("/").pop()}: ${bt(e.error) ?? ""}`,
-                    )
-                    .join(" · ")}
-                </div>
-              )}
-            </div>
-          )}
-
-
-        <button type="button" className="btn sm" onClick={() => refresh.mutate()} disabled={refresh.isPending || !!st?.scanning} data-testid="dataset-refresh">
-          {t.refresh}
-        </button>
-      </Section>
     </>
   );
 
@@ -265,6 +230,8 @@ export default function DatasetPage() {
     <Workspace
       title={t.title}
       drawer={drawer}
+      section={section}
+      onSection={setSection}
       scroll
       footer={
         <button
@@ -298,7 +265,7 @@ export default function DatasetPage() {
                           {""}
                         </Check>
                       </th>
-                      <th>ID</th>
+                      <th>{t.design}</th>
                       {files.length > 1 && <th>{t.files}</th>}
                       <th>{t.split}</th>
                       <th>{t.unknowns}</th>
@@ -330,7 +297,7 @@ export default function DatasetPage() {
                               {r.file_name}
                             </td>
                           )}
-                          <td>{r.split}</td>
+                          <td>{t.splits[r.split] ?? r.split}</td>
                           <td className="mono">{formatInt(r.n_unknowns)}</td>
                           <td className="mono small">
                             {r.frequencies_hz.length} (
@@ -345,7 +312,7 @@ export default function DatasetPage() {
                           </td>
                           <td className="muted cell-cut" title={Object.entries(r.params).map(([p, v]) => `${p} = ${v.toPrecision(3)}`).join("\n")}>
                             {Object.entries(r.params)
-                              .map(([p, v]) => `${i18n.demo.paramLabels[p] ?? p} ${v.toPrecision(2)}`)
+                              .map(([p, v]) => `${i18n.demo.paramLabels[p] ?? i18n.demo.uav.labels[p] ?? p} ${v.toPrecision(2)}`)
                               .join(" · ")}
                           </td>
                           <td style={{ whiteSpace: "nowrap" }}>

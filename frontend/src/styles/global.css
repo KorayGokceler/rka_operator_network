@@ -1489,3 +1489,46 @@ input[type='radio'] {
   left: 10px;
   bottom: 8px;
 }
+
+/* ------------------------------------------------------------ data library */
+.lib-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lib-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lib-list li > div,
+.lib-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.lib-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lib-pick input {
+  width: 100%;
+}
+.lib-dir {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.lib-file {
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.warn-text {
+  color: var(--warn);
+}

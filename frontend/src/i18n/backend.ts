@@ -25,6 +25,32 @@ const OPTIMIZE: Rule[] = [
   ['frekans modelin eğitildiği aralığın dışında: {} GHz', 'the frequency is outside the training range of the model: {} GHz'],
 ];
 
+const LIBRARY: Rule[] = [
+  // backend/app/library.py, drive.py
+  ['Klasörün tam yolunu girin', 'Enter the full path of the folder'],
+  ['Klasör bulunamadı: {}', 'Folder not found: {}'],
+  ['Bu klasörü okuma izni yok: {}', 'No permission to read this folder: {}'],
+  ['Diskin tamamı yerine veri setinin bulunduğu klasörü seçin', 'Choose the folder of the dataset instead of the whole disk'],
+  ['Bu klasör zaten ekli', 'This folder has already been added'],
+  ['Bu klasör listede yok ya da kurulumun parçası', 'This folder is not in the list or belongs to the installation'],
+  ['Bu dosya bir Google istemci dosyası değil', 'This file is not a Google client file'],
+  ['İstemci dosyası "Masaüstü uygulaması" türünde olmalı', 'The client file must be of the type "Desktop app"'],
+  ['Google girişi reddetti (HTTP {}); yeniden bağlanın', 'Google refused the sign-in (HTTP {}); connect again'],
+  ['Google Drive bağlantısı bu kurulumda henüz açılmadı', 'The Google Drive connection has not been set up in this installation yet'],
+  ['Google girişi iptal edildi', 'The Google sign-in was cancelled'],
+  ['Google girişi zamanında tamamlanmadı', 'The Google sign-in was not completed in time'],
+  ['Google hatası: {}', 'Google error: {}'],
+  ['Google’a ulaşılamadı: {}', 'Google could not be reached: {}'],
+  ['Dosya seçilmedi', 'No file was picked'],
+  ['Yalnızca .h5 uzantılı veri seti dosyaları indirilebilir', 'Only dataset files with the extension .h5 can be downloaded'],
+  ['Diskte yer yok: {} GB gerekli, {} GB boş', 'Not enough disk space: {} GB needed, {} GB free'],
+  ['Google indirmeyi kaldığı yerden sürdürmedi', 'Google did not continue the download where it stopped'],
+  ['Google bu dosyayı vermiyor (izin ya da günlük indirme sınırı)', 'Google does not hand out this file (permission or daily download limit)'],
+  ['İndirilen dosya Drive’dakiyle aynı değil; yeniden indirin', 'The downloaded file differs from the one on Drive; download it again'],
+  ['İndirme durdu: {}', 'The download stopped: {}'],
+  ['Google Drive bağlantısı yalnızca uygulamanın çalıştığı bilgisayardan kurulabilir', 'Google Drive can be connected only from the computer the application runs on'],
+];
+
 const PROGRESS: Rule[] = [
   // geometry processing (python/rka_py/geometry/cad.py, backend/app/geom_worker.py, geom_jobs.py)
   ['Sırada bekliyor', 'Waiting in the queue'],
@@ -622,7 +648,7 @@ const RANGE: Rule[] = [
   ['solver.max_iter {} aralığında olmalı', 'solver.max_iter must be in {}'],
 ];
 
-export const BACKEND_RULES: readonly Rule[] = [...OPTIMIZE, ...PROGRESS, ...GEOMETRY, ...JOBS, ...DATA, ...TRAINING, ...CONFIG, ...RANGE, ...GENERIC];
+export const BACKEND_RULES: readonly Rule[] = [...OPTIMIZE, ...LIBRARY, ...PROGRESS, ...GEOMETRY, ...JOBS, ...DATA, ...TRAINING, ...CONFIG, ...RANGE, ...GENERIC];
 
 const HOLE = /\{(;|\d*)\}/g;
 const exact = new Map<string, string>();
