@@ -161,7 +161,8 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc(file=sys.stderr)
         text = f"{type(exc).__name__}: {exc}"
-        if limit and (isinstance(exc, MemoryError) or "bad_alloc" in text or "allocate" in text):
+        # under the limit, running out also shows as a library that cannot be loaded ("failed to map segment")
+        if limit and (isinstance(exc, MemoryError) or any(w in text for w in ("bad_alloc", "allocate", "failed to map"))):
             text = (f"bellek sınırı aşıldı ({limit / 2**30:.1f} GB): daha büyük bir ağ boyutu seçin ya da "
                     f"RKA_GEOM_MEM_GB ile sınırı yükseltin ({type(exc).__name__})")
         _emit({"error": text})
