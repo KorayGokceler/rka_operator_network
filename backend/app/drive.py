@@ -71,6 +71,8 @@ def parse_client(text: str) -> dict[str, str]:
 def safe_name(name: str) -> str:
     """A file name that is valid on every system and cannot leave the download folder."""
     s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")[:180]
+    if re.match(r"(?i)(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)", s):      # a device, not a file, on Windows
+        s = f"_{s}"
     return s or "drive.h5"
 
 
@@ -155,12 +157,14 @@ class DriveDownloads:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 10          # seconds: a connection that sends nothing must not hold up Google's answer
+
             def do_GET(self) -> None:  # noqa: N802
                 q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
                 if not ("code" in q or "error" in q):                  # favicon and the like
                     self.send_error(404)
                     return
-                if not secrets.compare_digest(q.get("state", ""), s.state):   # not an answer to our request
+                if not secrets.compare_digest(q.get("state", "").encode(), s.state.encode()):   # not our request
                     self.send_error(400)
                     return
                 error = None
@@ -183,6 +187,8 @@ class DriveDownloads:
                 body = f'<!doctype html><meta charset="utf-8"><title>Crest Studio</title><p style="font:16px system-ui;margin:4em auto;max-width:32em">{html.escape(text)}</p>'.encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)

@@ -11,23 +11,13 @@ router = APIRouter(prefix="/api", tags=["system"])
 
 
 def _meminfo() -> tuple[int, int]:
-    total = avail = 0
+    """(total, available) bytes on every system; zeros when the system does not tell."""
     try:
-        with open("/proc/meminfo", "r") as fh:
-            for line in fh:
-                if line.startswith("MemTotal:"):
-                    total = int(line.split()[1]) * 1024
-                elif line.startswith("MemAvailable:"):
-                    avail = int(line.split()[1]) * 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    if not total:
-        try:
-            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-            avail = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES")
-        except (ValueError, OSError):
-            pass
-    return total, avail
+        import psutil
+        m = psutil.virtual_memory()
+        return int(m.total), int(m.available)
+    except Exception:  # noqa: BLE001 - the page shows no memory rather than an error
+        return 0, 0
 
 
 @router.get("/health")
