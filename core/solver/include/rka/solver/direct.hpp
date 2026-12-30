@@ -16,6 +16,8 @@ public:
   explicit DenseLUSolver(MatrixXc&& A) : lu_mat_(std::move(A)), lu_(lu_mat_) { check(); }
   DenseLUSolver(const DenseLUSolver&) = delete;
   DenseLUSolver& operator=(const DenseLUSolver&) = delete;
+  DenseLUSolver(DenseLUSolver&&) = delete;
+  DenseLUSolver& operator=(DenseLUSolver&&) = delete;
 
   index_t size() const override { return lu_mat_.rows(); }
 

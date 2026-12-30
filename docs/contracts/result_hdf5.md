@@ -9,7 +9,8 @@ Written by `rka_solve` (C++, core/io) and by `backend/mock_solver.py`; read by t
                                method ("mom"|"mlfma"), formulation ("EFIE"|"MFIE"|"CFIE"),
                                alpha (f64), solve_seconds (f64), total_seconds (f64),
                                peak_memory_bytes (i64), mode ("monostatic"|"bistatic"),
-                               config_json (str: the full job.json as text)
+                               config_json (str: the full job.json as text),
+                               provenance (below)
 /mesh/vertices          f64 (Nv, 3)    meters (after scale)
 /mesh/triangles         i32 (Nt, 3)    0-based
 /excitations/theta_deg  f64 (Na,)      incidence angles (flattened product, see solver_cli.md)
@@ -24,6 +25,8 @@ Written by `rka_solve` (C++, core/io) and by `backend/mock_solver.py`; read by t
 /convergence/residuals  f64 (total,)   concatenated relative residual history of all excitations
 /convergence/offsets    i64 (Na*Np+1,) excitation e owns residuals[offsets[e]:offsets[e+1]]
 /convergence/iterations i32 (Na*Np,)
+/convergence/converged  i32 (Na*Np,)   1 if the relative residual of the excitation met solver.tol, else 0 (also 0 for
+                        solver.type "none"); direct solver: the sampled residual estimate is tested
 /currents/excitation_index  i32 (Ns,)  which excitations have saved currents
 /currents/triangle_J_re f64 (Ns, Nt, 3) surface current vector at triangle centroids (A/m), real
 /currents/triangle_J_im f64 (Ns, Nt, 3) imaginary part
@@ -41,5 +44,22 @@ Written by `rka_solve` (C++, core/io) and by `backend/mock_solver.py`; read by t
                         MLFMA operator, same formulation as the solve); /operator/applied_index i32 (M,) = the
                         excitation_index labels of the input file. Z x - v is the residual of a candidate solution x.
 ```
+
+## Provenance (attributes of /meta)
+
+```
+git_commit    str   commit of the solver sources (40 hex characters), or "unknown" (built without its git checkout)
+git_dirty     i64   1 = tracked files had local changes when built, 0 = clean, -1 = unknown
+compiler      str   compiler and version, e.g. "GNU 13.3.0"
+build_flags   str   build type and compiler flags without warnings and paths; flags of the numerical libraries after ";"
+created_at    str   start of the result file, UTC, "YYYY-MM-DDTHH:MM:SSZ"
+mesh_sha256   str   SHA-256 of the mesh file (64 lower-case hex, as `sha256sum`), or "unknown"
+threads       i64   OpenMP threads of the run
+tolerance     f64   solver.tol of the job
+```
+
+No host or user name is written. These attributes and `/convergence/converged` are optional for readers: files of
+older solvers and of `backend/mock_solver.py` do not have them (show "unknown"). `rka_solve` writes all of them.
+A build from exported sources (container image) can give the commit: `-DRKA_GIT_COMMIT=... -DRKA_GIT_DIRTY=0|1`.
 
 Groups that are not produced (e.g. `/currents` with save_currents = none) are simply absent.

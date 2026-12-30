@@ -36,7 +36,7 @@ struct RwgQuadTable {
   std::vector<double> x, y, z;     // positions
   std::vector<double> fx, fy, fz;  // wf
   std::vector<double> div;         // wdiv
-  index_t points_per_basis() const { return 2 * points_per_triangle; }
+  index_t points_per_basis() const { return std::ptrdiff_t{2} * points_per_triangle; }
   index_t offset(index_t n) const { return n * points_per_basis(); }
 };
 

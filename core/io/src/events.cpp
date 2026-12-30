@@ -12,8 +12,11 @@ std::string EventEmitter::to_line(const nlohmann::ordered_json& ev) {
 void EventEmitter::write_locked(const nlohmann::ordered_json& ev) {
   std::string line = to_line(ev);
   line.push_back('\n');
-  std::fwrite(line.data(), 1, line.size(), out_);
-  std::fflush(out_);
+  const bool written = std::fwrite(line.data(), 1, line.size(), out_) == line.size() && std::fflush(out_) == 0;
+  if (!written && !write_failed_) {  // the reader of the events is gone: the job goes on, the log says it once
+    write_failed_ = true;
+    (void)std::fputs("[rka_solve] the event stream cannot be written\n", stderr);
+  }
 }
 
 void EventEmitter::emit(const nlohmann::ordered_json& ev) {

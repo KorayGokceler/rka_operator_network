@@ -193,8 +193,8 @@ void interp_accumulate(const InterpTables& t, const SphereGrid& c, const SphereG
   const int p = t.p, pp = t.pp, Mc = t.mc, Mp = t.mp, nthp = t.nthp;
   const int pad = pp / 2 - 1;
   const int half = Mc / 2;
-  ensure(sc.a, static_cast<std::size_t>(Mc + pp + 8));
-  ensure(sc.b, static_cast<std::size_t>(Mc + pp + 8));
+  ensure(sc.a, static_cast<std::size_t>(Mc) + static_cast<std::size_t>(pp) + static_cast<std::size_t>(8));
+  ensure(sc.b, static_cast<std::size_t>(Mc) + static_cast<std::size_t>(pp) + static_cast<std::size_t>(8));
   ensure(sc.c, 2 * static_cast<std::size_t>(Mp + 8));
   Ra* __restrict er = sc.a.data();
   Ra* __restrict ei = sc.b.data();
@@ -368,26 +368,26 @@ void interp_accumulate_block(const InterpTables& t, const SphereGrid&, const Sph
   const std::size_t Sp = static_cast<std::size_t>(t.nthp) * static_cast<std::size_t>(Mp);
   for (int i = 0; i < t.nthp; ++i) {
     v8f* row = smp(ext, 0, 0, pad);
-    std::fill(ext + 32 * pad, ext + 32 * (pad + Mc), 0.0f);
+    std::fill(ext + std::ptrdiff_t{32} * pad, ext + std::ptrdiff_t{32} * (pad + Mc), 0.0f);
     for (int k = 0; k < p; ++k) {
-      const std::size_t e = static_cast<std::size_t>(i * p + k);
+      const std::size_t e = static_cast<std::size_t>(i) * p + static_cast<std::size_t>(k);
       const float w = static_cast<float>(t.th_w[e]);
       const int r = t.th_src[e];
       if (!t.th_flip[e]) add_samples(row, smp(child, r, Mc, 0), w, Mc);
       else {
         add_samples(row, smp(child, r, Mc, half), w, Mc - half);
-        add_samples(row + 4 * (Mc - half), smp(child, r, Mc, 0), w, half);
+        add_samples(row + std::ptrdiff_t{4} * (Mc - half), smp(child, r, Mc, 0), w, half);
       }
     }
-    std::copy(ext + 32 * Mc, ext + 32 * (Mc + pad), ext);                                       // periodic extension
-    std::copy(ext + 32 * pad, ext + 32 * pp, ext + 32 * (pad + Mc));
+    std::copy(ext + std::ptrdiff_t{32} * Mc, ext + std::ptrdiff_t{32} * (Mc + pad), ext);                                       // periodic extension
+    std::copy(ext + std::ptrdiff_t{32} * pad, ext + std::ptrdiff_t{32} * pp, ext + std::ptrdiff_t{32} * (pad + Mc));
     for (int j = 0; j < Mp; ++j) {
       const v8f* E = smp(ext, 0, 0, t.ph_start[static_cast<std::size_t>(j)]);
       const double* w = t.ph_w.data() + j;
       v8f a0{}, a1{}, a2{}, a3{}, b0{}, b1{}, b2{}, b3{};
       for (int k = 0; k < pp; k += 2) {
         const float w0 = static_cast<float>(w[static_cast<std::size_t>(k) * static_cast<std::size_t>(Mp)]), w1 = static_cast<float>(w[static_cast<std::size_t>(k + 1) * static_cast<std::size_t>(Mp)]);
-        const v8f* X = E + 4 * k;
+        const v8f* X = E + std::ptrdiff_t{4} * k;
         a0 += w0 * X[0]; a1 += w0 * X[1]; a2 += w0 * X[2]; a3 += w0 * X[3];
         b0 += w1 * X[4]; b1 += w1 * X[5]; b2 += w1 * X[6]; b3 += w1 * X[7];
       }
@@ -412,7 +412,7 @@ void anterp_accumulate_block(const InterpTables& t, const SphereGrid& cg, const 
   const std::size_t Sp = static_cast<std::size_t>(t.nthp) * static_cast<std::size_t>(Mp);
   for (int i = 0; i < t.nthp; ++i) {
     const float om = static_cast<float>(pg.ring_omega(i));
-    std::fill(ext, ext + 32 * (Mc + pp), 0.0f);
+    std::fill(ext, ext + std::ptrdiff_t{32} * (Mc + pp), 0.0f);
     for (int j = 0; j < Mp; ++j) {
       const std::size_t q = static_cast<std::size_t>(i) * static_cast<std::size_t>(Mp) + static_cast<std::size_t>(j);
       const float c = om * phase[q], s = om * phase[Sp + q];
@@ -426,8 +426,8 @@ void anterp_accumulate_block(const InterpTables& t, const SphereGrid& cg, const 
       }
     }
     v8f* row = smp(tmp, i, Mc, 0);                       // fold the periodic extension: column (q - pad) mod Mc
-    std::copy(ext + 32 * pad, ext + 32 * (pad + Mc), reinterpret_cast<float*>(row));
-    add_samples(row + 4 * (Mc - pad), smp(ext, 0, 0, 0), 1.0f, pad);
+    std::copy(ext + std::ptrdiff_t{32} * pad, ext + std::ptrdiff_t{32} * (pad + Mc), reinterpret_cast<float*>(row));
+    add_samples(row + std::ptrdiff_t{4} * (Mc - pad), smp(ext, 0, 0, 0), 1.0f, pad);
     add_samples(row, smp(ext, 0, 0, pad + Mc), 1.0f, pp - pad);
   }
   for (int r = 0; r < t.nthc; ++r) {
@@ -439,7 +439,7 @@ void anterp_accumulate_block(const InterpTables& t, const SphereGrid& cg, const 
       if (!t.tr_flip[static_cast<std::size_t>(e)]) add_samples(dst, smp(tmp, ring, Mc, 0), w, Mc);
       else {
         add_samples(dst, smp(tmp, ring, Mc, half), w, Mc - half);
-        add_samples(dst + 4 * (Mc - half), smp(tmp, ring, Mc, 0), w, half);
+        add_samples(dst + std::ptrdiff_t{4} * (Mc - half), smp(tmp, ring, Mc, 0), w, half);
       }
     }
   }

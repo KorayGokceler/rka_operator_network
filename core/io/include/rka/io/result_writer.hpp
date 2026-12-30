@@ -16,6 +16,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -36,6 +37,14 @@ struct ResultHeader {
   std::string formulation;  // "EFIE" | "MFIE" | "CFIE"
   std::string mode;         // "monostatic" | "bistatic"
   std::string config_json;
+  // /meta: provenance of the run (no host name, no user name)
+  std::string git_commit = "unknown";
+  int git_dirty = -1;                    // 0 clean, 1 local changes, -1 unknown
+  std::string compiler = "unknown", build_flags = "unknown";
+  std::string created_at = "unknown";    // UTC, "YYYY-MM-DDTHH:MM:SSZ"
+  std::string mesh_sha256 = "unknown";   // of the mesh file as read
+  std::int64_t threads = 0;              // 0 unknown
+  double tolerance = 0.0;                // solver.tol of the job
   // /mesh
   std::span<const double> vertices;         // (Nv, 3) row-major, meters
   std::span<const std::int32_t> triangles;  // (Nt, 3) row-major, 0-based
@@ -50,6 +59,8 @@ public:
   ~ResultWriter();
   ResultWriter(const ResultWriter&) = delete;
   ResultWriter& operator=(const ResultWriter&) = delete;
+  ResultWriter(ResultWriter&&) = delete;
+  ResultWriter& operator=(ResultWriter&&) = delete;
 
   // Root attributes, /meta (timings are written later with write_timings; they default to 0),
   // /mesh and /excitations.
@@ -84,7 +95,9 @@ public:
                  std::span<const double> obs_theta_deg = {}, std::span<const double> obs_phi_deg = {});
 
   // One residual history per excitation (e = i_angle * n_pol + i_pol); iterations (Na*Np,).
-  void write_convergence(const std::vector<std::vector<double>>& residuals, const std::vector<std::int32_t>& iterations);
+  // converged (Na*Np,): 1 where the last residual met the tolerance; not written if empty.
+  void write_convergence(const std::vector<std::vector<double>>& residuals, const std::vector<std::int32_t>& iterations,
+                         const std::vector<std::int32_t>& converged = {});
 
   void write_timings(double solve_seconds, double total_seconds, std::int64_t peak_memory_bytes);
 
@@ -93,7 +106,7 @@ public:
 
 private:
   struct Impl;
-  Impl* p_;
+  std::unique_ptr<Impl> p_;
 };
 
 }  // namespace rka::io

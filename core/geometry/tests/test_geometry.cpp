@@ -326,7 +326,7 @@ TEST(Performance, LargeMeshTopologySeconds) {
   MeshStats st = compute_stats(m, topo);
   auto t2 = std::chrono::steady_clock::now();
   const double d1 = std::chrono::duration<double>(t1 - t0).count(), d2 = std::chrono::duration<double>(t2 - t1).count();
-  std::printf("[perf] Nt=%ld unknowns=%ld topology %.2fs, rwg+orient+stats %.2fs\n", (long)m.n_triangles(), (long)rwg.size(), d1, d2);
+  std::printf("[perf] Nt=%ld unknowns=%ld topology %.2fs, rwg+orient+stats %.2fs\n", static_cast<long>(m.n_triangles()), static_cast<long>(rwg.size()), d1, d2);
   EXPECT_EQ(rwg.size(), 30 * 190 * 190);
   EXPECT_TRUE(rep.consistent);
   EXPECT_TRUE(st.closed);
@@ -348,7 +348,7 @@ TEST(Io, ReaderPerformance) {
   auto t0 = std::chrono::steady_clock::now();
   TriangleMesh r = load_mesh(p);
   auto t1 = std::chrono::steady_clock::now();
-  std::printf("[perf] read msh with %ld triangles: %.2fs\n", (long)r.n_triangles(), std::chrono::duration<double>(t1 - t0).count());
+  std::printf("[perf] read msh with %ld triangles: %.2fs\n", static_cast<long>(r.n_triangles()), std::chrono::duration<double>(t1 - t0).count());
   EXPECT_EQ(r.n_triangles(), m.n_triangles());
   EXPECT_LT(std::chrono::duration<double>(t1 - t0).count(), 5.0);
   std::filesystem::remove(p);

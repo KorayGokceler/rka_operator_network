@@ -43,8 +43,8 @@ int main(int argc, char** argv) {
   geometry::PreparedMesh pm = geometry::prepare_mesh(std::move(m));
   const double t_mesh = now() - t0;
   const index_t N = pm.rwg.size();
-  std::printf("=== sphere F=%d  R=%.3f lambda (ka=%.2f)  triangles=%ld  N=%ld  form=%s digits=%d threads=%d\n", freq, radius, ka, (long)pm.mesh.n_triangles(),
-              (long)N, form.c_str(), digits, threads);
+  std::printf("=== sphere F=%d  R=%.3f lambda (ka=%.2f)  triangles=%ld  N=%ld  form=%s digits=%d threads=%d\n", freq, radius, ka, static_cast<long>(pm.mesh.n_triangles()),
+              static_cast<long>(N), form.c_str(), digits, threads);
   std::printf("mesh+RWG: %.2fs   RSS %.2f GB\n", t_mesh, current_rss_gb());
 
   mlfma::MlfmaOptions opt;

@@ -13,6 +13,11 @@ inline constexpr int kLanes = 8;
 // y = A x  for a square complex system of size N.
 class LinearOperator {
 public:
+  LinearOperator() = default;
+  LinearOperator(const LinearOperator&) = default;
+  LinearOperator& operator=(const LinearOperator&) = default;
+  LinearOperator(LinearOperator&&) = default;
+  LinearOperator& operator=(LinearOperator&&) = default;
   virtual ~LinearOperator() = default;
   virtual index_t size() const = 0;
   // Must not alias: x and y are distinct vectors. y is resized by the caller to size().
@@ -25,6 +30,11 @@ public:
 // z = M^{-1} r   (right or left preconditioning is chosen by the solver).
 class Preconditioner {
 public:
+  Preconditioner() = default;
+  Preconditioner(const Preconditioner&) = default;
+  Preconditioner& operator=(const Preconditioner&) = default;
+  Preconditioner(Preconditioner&&) = default;
+  Preconditioner& operator=(Preconditioner&&) = default;
   virtual ~Preconditioner() = default;
   virtual index_t size() const = 0;
   virtual void apply(const VectorXc& r, VectorXc& z) const = 0;

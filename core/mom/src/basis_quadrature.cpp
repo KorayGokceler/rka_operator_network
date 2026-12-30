@@ -6,7 +6,7 @@ namespace rka::mom {
 
 void basis_quadrature(const geometry::TriangleMesh& mesh, const geometry::RwgBasis& rwg, index_t n, int np, std::vector<RwgQuadPoint>& out) {
   const quad::TriRule& rule = quad::triangle_rule_by_count(np);
-  out.resize(static_cast<std::size_t>(2 * np));
+  out.resize(static_cast<std::size_t>(2) * np);
   const auto un = static_cast<std::size_t>(n);
   for (int side = 0; side < 2; ++side) {
     const std::size_t t = static_cast<std::size_t>(side == 0 ? rwg.tri_plus[un] : rwg.tri_minus[un]);
@@ -17,7 +17,7 @@ void basis_quadrature(const geometry::TriangleMesh& mesh, const geometry::RwgBas
     const double A = mesh.area[t];
     const double c = sgn * rwg.length[un] / (2.0 * A);
     for (int q = 0; q < np; ++q) {
-      RwgQuadPoint& o = out[static_cast<std::size_t>(side * np + q)];
+      RwgQuadPoint& o = out[static_cast<std::size_t>(side) * np + static_cast<std::size_t>(q)];
       o.r = quad::map_point(rule, q, v[0], v[1], v[2]);
       const double w = rule.w[static_cast<std::size_t>(q)] * A;
       o.wf = (w * c) * (o.r - p);

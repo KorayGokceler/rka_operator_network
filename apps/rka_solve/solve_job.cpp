@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <csignal>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -34,6 +35,8 @@
 #include "rka/io/initial_guess.hpp"
 #include "rka/io/job.hpp"
 #include "rka/io/result_writer.hpp"
+#include "rka/io/sha256.hpp"
+#include "rka_build_info.h"
 #include "rka/mom/assembler.hpp"
 #include "rka/mom/excitation.hpp"
 #include "rka/mom/farfield.hpp"
@@ -77,7 +80,7 @@ std::uint64_t available_memory_bytes() {
   {
     std::ifstream in("/proc/meminfo");
     std::string key;
-    std::uint64_t kb;
+    std::uint64_t kb = 0;
     std::string unit;
     while (in >> key >> kb >> unit) {
       if (key == "MemAvailable:") {
@@ -97,7 +100,7 @@ std::uint64_t available_memory_bytes() {
         if (!(cur >> used)) used = 0;
         const std::uint64_t left = lim > used ? lim - used : 0;
         if (lim < (1ull << 60)) avail = std::min(avail, left);
-      } catch (...) {
+      } catch (...) {  // NOLINT(bugprone-empty-catch): an unreadable cgroup limit is no limit
       }
     }
   }
@@ -106,8 +109,21 @@ std::uint64_t available_memory_bytes() {
 
 std::string fmt_bytes(double b) {
   char buf[64];
-  std::snprintf(buf, sizeof buf, "%.1f GB", b / 1e9);
+  (void)std::snprintf(buf, sizeof buf, "%.1f GB", b / 1e9);
   return buf;
+}
+
+// "YYYY-MM-DDTHH:MM:SSZ"
+std::string utc_now() {
+  const std::time_t t = std::time(nullptr);
+  std::tm tm{};
+#ifdef _WIN32
+  if (gmtime_s(&tm, &t) != 0) return "unknown";
+#else
+  if (!gmtime_r(&t, &tm)) return "unknown";
+#endif
+  char buf[32];
+  return std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm) ? std::string(buf) : std::string("unknown");
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -120,6 +136,7 @@ struct Ctx {
   OutputGuard& out;
   Clock::time_point t0;
   io::JobConfig cfg;
+  int threads = 1;
   double k = 0, lambda = 0;
   mom::Formulation form = mom::Formulation::Auto;
   std::string form_name, method, solver_type, precond;
@@ -147,6 +164,7 @@ public:
     ffim_.assign(total, 0.0);
     residuals_.resize(na_ * np_);
     iterations_.assign(na_ * np_, 0);
+    converged_.assign(na_ * np_, 0);
     if (cfg.bistatic()) {
       obs_th_.resize(no_);
       obs_ph_.resize(no_);
@@ -172,7 +190,8 @@ public:
   }
 
   // x: RWG coefficients of excitation e; hist: residual history; iterations: iteration count.
-  void process(std::size_t e, const VectorXc& x, std::vector<double> hist, int iterations) {
+  void process(std::size_t e, const VectorXc& x, std::vector<double> hist, int iterations, bool converged) {
+    converged_[e] = converged ? 1 : 0;
     const std::size_t ia = e / np_, ip = e % np_;
     ff_.set_currents(x);
     if (!cfg_.bistatic()) {
@@ -207,7 +226,7 @@ public:
                                                     : std::vector<std::size_t>{na_, np_, 2};
     writer_.write_rcs(sigma_, ffre_, ffim_, dims, cfg_.bistatic() ? std::span<const double>(cfg_.obs_theta_deg) : std::span<const double>(),
                       cfg_.bistatic() ? std::span<const double>(cfg_.obs_phi_deg) : std::span<const double>());
-    writer_.write_convergence(residuals_, iterations_);
+    writer_.write_convergence(residuals_, iterations_, converged_);
   }
 
 private:
@@ -228,7 +247,7 @@ private:
   std::vector<std::int32_t> coeff_slot_;  // excitation -> coefficient slot (-1 = not saved)
   std::vector<double> sigma_, ffre_, ffim_, obs_th_, obs_ph_;
   std::vector<std::vector<double>> residuals_;
-  std::vector<std::int32_t> iterations_;
+  std::vector<std::int32_t> iterations_, converged_;
   std::vector<cplx> jbuf_;
 };
 
@@ -296,7 +315,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
   opt.restart = c.cfg.restart;
   // MLFMA + EFIE needs a long Krylov memory (core/mlfma/README.md): enforce restart >= 100.
   if (c.method == "mlfma" && c.form_name == "EFIE" && opt.restart < 100) {
-    std::fprintf(stderr, "rka_solve: EFIE + MLFMA: GMRES restart %d -> 100\n", opt.restart);
+    (void)std::fprintf(stderr, "rka_solve: EFIE + MLFMA: GMRES restart %d -> 100\n", opt.restart);
     opt.restart = 100;
   }
   opt.stop_flag = &c.stop.flag;
@@ -334,26 +353,28 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
         int its = br.iterations[i];
         double resid = br.final_rel_residual[i];
         x = X.col(col_i);
-        if (!br.converged[i]) {
+        bool converged = br.converged[i];
+        if (!converged) {
           opt.callback = [&](int, double) { return !c.stop.flag.load(); };
           const solver::SolverResult res = solver::solve(st, A, VectorXc(B.col(col_i)), x, opt, M);
           if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
           hist.insert(hist.end(), res.residual_history.begin(), res.residual_history.end());
           its = br.block_steps + res.iterations;
           resid = res.final_rel_residual;
-          if (!res.converged) {
+          converged = res.converged;
+          if (!converged) {
             ++n_unconverged;
-            std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations\n", e0 + i, resid, its);
+            (void)std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations\n", e0 + i, resid, its);
           }
         }
         if (hist.empty()) hist.push_back(resid);
         hist.back() = resid;  // the true residual
-        col.process(e0 + i, x, std::move(hist), its);
+        col.process(e0 + i, x, std::move(hist), its, converged);
         emit_excitation_done(c, e0 + i, its, resid, share + seconds_since(tf));
       }
     }
     if (n_unconverged)
-      std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
+      (void)std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
     return;
   }
 
@@ -378,7 +399,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
     if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
     if (!res.converged) {
       ++n_unconverged;
-      std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations%s\n", e,
+      (void)std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations%s\n", e,
                    res.final_rel_residual, res.iterations, res.breakdown ? " (breakdown)" : "");
     }
     prev_x[ip] = x;
@@ -387,11 +408,11 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
 
     std::vector<double> hist = res.residual_history;
     if (hist.empty()) hist.push_back(res.final_rel_residual);  // already converged from the warm start
-    col.process(e, x, std::move(hist), res.iterations);
+    col.process(e, x, std::move(hist), res.iterations, res.converged);
     emit_excitation_done(c, e, res.iterations, res.final_rel_residual, seconds_since(te));
   }
   if (n_unconverged)
-    std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
+    (void)std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -461,7 +482,7 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
         for (index_t i = 0; i < ns; ++i) bs[i] = B(rows[static_cast<std::size_t>(i)], static_cast<Eigen::Index>(j));
         const double res = (bs - Zs * x).norm() / std::max(bs.norm(), 1e-300);
         c.ev.iteration(static_cast<long>(e), static_cast<long>(n_exc), 1, res, e == 0);
-        col.process(e, x, {res}, 1);
+        col.process(e, x, {res}, 1, res <= c.cfg.tol);  // false for NaN
         emit_excitation_done(c, e, 1, res, t_solve_each + seconds_since(te));
       }
     }
@@ -611,7 +632,7 @@ static int run_inner(Ctx& c) {
   const CliOptions& cli = c.cli;
   io::EventEmitter& ev = c.ev;
 
-  int threads = 1;
+  int& threads = c.threads;
 #ifdef _OPENMP
   if (cli.threads > 0) omp_set_num_threads(cli.threads);
   threads = omp_get_max_threads();
@@ -637,7 +658,7 @@ static int run_inner(Ctx& c) {
     throw JobError(kExitInput, std::string("Ağ dosyası okunamadı: ") + e.what());
   }
   geometry::PreparedMesh& pm = *pm_opt;  // not moved from here on (Assembler keeps references)
-  for (const auto& w : pm.warnings) std::fprintf(stderr, "[rka_solve] mesh warning: %s\n", w.c_str());
+  for (const auto& w : pm.warnings) (void)std::fprintf(stderr, "[rka_solve] mesh warning: %s\n", w.c_str());
   const index_t N = pm.rwg.size();
   if (pm.stats.n_triangles == 0 || N == 0)
     throw JobError(kExitInput, "Ağda çözülecek bilinmeyen yok (kapalı/kenar paylaşan üçgen bulunamadı)");
@@ -671,7 +692,7 @@ static int run_inner(Ctx& c) {
   if (c.method == "auto") {
     c.method = N <= 15000 ? "mom" : "mlfma";
     if (c.method == "mlfma" && !have_mlfma) {
-      std::fprintf(stderr, "[rka_solve] MLFMA bu derlemede yok; yoğun MoM'a düşülüyor (N=%lld)\n", static_cast<long long>(N));
+      (void)std::fprintf(stderr, "[rka_solve] MLFMA bu derlemede yok; yoğun MoM'a düşülüyor (N=%lld)\n", static_cast<long long>(N));
       c.method = "mom";
     }
   }
@@ -700,7 +721,7 @@ static int run_inner(Ctx& c) {
   if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" ? "sai" : "block_jacobi");
   if (c.solver_type == "direct" || c.solver_type == "none") c.precond = "none";
   if (c.guess && c.solver_type == "direct")
-    std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");
+    (void)std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");
 
   // ---- setup event (MLFMA emits its own once the octree exists: levels/memory are known only then)
   if (c.method == "mom") {
@@ -740,6 +761,14 @@ static int run_inner(Ctx& c) {
       h.formulation = c.form_name;
       h.mode = cfg.mode;
       h.config_json = cfg.raw_json;
+      h.git_commit = RKA_BUILD_GIT_COMMIT;
+      h.git_dirty = RKA_BUILD_GIT_DIRTY;
+      h.compiler = RKA_BUILD_COMPILER;
+      h.build_flags = RKA_BUILD_FLAGS;
+      h.created_at = utc_now();
+      h.mesh_sha256 = io::sha256_file(cfg.mesh_file);
+      h.threads = c.threads;
+      h.tolerance = cfg.tol;
       h.vertices = verts;
       h.triangles = tris;
       h.theta_deg = cfg.inc_theta_deg;
@@ -786,6 +815,10 @@ int run_job(const CliOptions& cli, io::EventEmitter& ev, const StopState& stop, 
     out.remove_tmp();
     ev.error(e.what());
     return e.code;
+  } catch (const io::ConfigError& e) {  // a wrong row of a vector file, found while solving
+    out.remove_tmp();
+    ev.error(e.what());
+    return kExitInput;
   } catch (const std::bad_alloc&) {
     out.remove_tmp();
     ev.error("Bellek yetersiz (std::bad_alloc)");

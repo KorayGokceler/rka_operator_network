@@ -14,7 +14,7 @@ void build_leaf_data(const geometry::TriangleMesh& mesh, const geometry::RwgBasi
   out.np = np;
   out.normals = normals;
   out.N = N;
-  const std::size_t np2 = static_cast<std::size_t>(2 * np);
+  const std::size_t np2 = static_cast<std::size_t>(2) * np;
   out.pts.assign(N * np2 * 6, 0.0f);
   if (normals) out.nrm.assign(N * 6, 0.0f);
   const OctreeLevel& Lf = tree.leaf();
@@ -132,7 +132,7 @@ void agg_impl(const LeafData& d, const SphereGrid& g, const std::complex<float>*
   const R* __restrict kx = G.kx.data();
   const R* __restrict ky = G.ky.data();
   const R* __restrict kz = G.kz.data();
-  const std::size_t np2 = static_cast<std::size_t>(2 * d.np);
+  const std::size_t np2 = static_cast<std::size_t>(2) * d.np;
   const int Spi = static_cast<int>(Sp);
   for (int u = u0; u < u1; ++u) {
     const R xr = x[u].real(), xi = x[u].imag();
@@ -285,12 +285,12 @@ template <int ND, bool Receive>
 void basis_pattern(const LeafData& d, const GridTab<float>& G, int Sp, int u, float ce, float ch, float* out) {
   float* __restrict a0 = out;
   float* __restrict a1 = out + Sp;
-  float* __restrict a2 = out + 2 * Sp;
-  float* __restrict a3 = out + 3 * Sp;
+  float* __restrict a2 = out + std::ptrdiff_t{2} * Sp;
+  float* __restrict a3 = out + std::ptrdiff_t{3} * Sp;
   const float *__restrict kx = G.kx.data(), *__restrict ky = G.ky.data(), *__restrict kz = G.kz.data();
   const float *__restrict thx = G.thx.data(), *__restrict thy = G.thy.data(), *__restrict thz = G.thz.data();
   const float *__restrict phx = G.phx.data(), *__restrict phy = G.phy.data(), *__restrict om = G.omega.data();
-  std::fill(out, out + 4 * Sp, 0.0f);
+  std::fill(out, out + std::ptrdiff_t{4} * Sp, 0.0f);
   const int np = d.np;
   const float* P = d.pts.data() + static_cast<std::size_t>(u) * static_cast<std::size_t>(12 * np);
   const bool mfie = Receive && ch != 0.0f;
@@ -301,7 +301,7 @@ void basis_pattern(const LeafData& d, const GridTab<float>& G, int Sp, int u, fl
       const float nx = n[0], ny = n[1], nz = n[2];
 #pragma omp simd
       for (int s = 0; s < Sp; ++s) {
-        float sn, cs;
+        float sn = 0.0f, cs = 0.0f;
         sincos_poly<float, ND>(r0 * kx[s] + r1 * ky[s] + r2 * kz[s], sn, cs);
         const float A = ce - ch * (nx * kx[s] + ny * ky[s] + nz * kz[s]), B = ch * (wx * kx[s] + wy * ky[s] + wz * kz[s]);
         const float gx = A * wx + B * nx, gy = A * wy + B * ny, gz = A * wz + B * nz;
@@ -312,7 +312,7 @@ void basis_pattern(const LeafData& d, const GridTab<float>& G, int Sp, int u, fl
       const float sg = Receive ? -1.0f : 1.0f, w = Receive ? ce : 1.0f;
 #pragma omp simd
       for (int s = 0; s < Sp; ++s) {
-        float sn, cs;
+        float sn = 0.0f, cs = 0.0f;
         sincos_poly<float, ND>(r0 * kx[s] + r1 * ky[s] + r2 * kz[s], sn, cs);
         const float gt = w * (wx * thx[s] + wy * thy[s] + wz * thz[s]), gp = w * (wx * phx[s] + wy * phy[s]);
         a0[s] += gt * cs; a1[s] += sg * gt * sn; a2[s] += gp * cs; a3[s] += sg * gp * sn;
@@ -327,19 +327,19 @@ void basis_pattern(const LeafData& d, const GridTab<float>& G, int Sp, int u, fl
 template <int ND>
 void agg_block(const LeafData& d, const SphereGrid& g, const float* x, int u0, int u1, float* slab, LeafScratch& scr) {
   const int Sp = static_cast<int>(g.Sp), S = static_cast<int>(g.S);
-  if (scr.fa.size() < static_cast<std::size_t>(4 * kBatch * Sp)) scr.fa.resize(static_cast<std::size_t>(4 * kBatch * Sp));
+  if (scr.fa.size() < static_cast<std::size_t>(4) * kBatch * Sp) scr.fa.resize(static_cast<std::size_t>(4) * kBatch * Sp);
   std::fill(slab, slab + static_cast<std::size_t>(S) * 32, 0.0f);
   for (int u = u0; u < u1; u += kBatch) {
     const int nb = std::min(kBatch, u1 - u);
-    for (int b = 0; b < nb; ++b) basis_pattern<ND, false>(d, g.f, Sp, u + b, 1.0f, 0.0f, scr.fa.data() + 4 * b * Sp);
+    for (int b = 0; b < nb; ++b) basis_pattern<ND, false>(d, g.f, Sp, u + b, 1.0f, 0.0f, scr.fa.data() + std::ptrdiff_t{4} * b * Sp);
     for (int s = 0; s < S; ++s) {
       v8f* o = reinterpret_cast<v8f*>(slab + 32 * static_cast<std::size_t>(s));
       v8f p0 = o[0], p1 = o[1], p2 = o[2], p3 = o[3], m0{}, m1{}, m2{}, m3{};
       for (int b = 0; b < nb; ++b) {
-        const float* F = scr.fa.data() + 4 * b * Sp + s;
+        const float* F = scr.fa.data() + std::ptrdiff_t{4} * b * Sp + s;
         const v8f* X = reinterpret_cast<const v8f*>(x + 16 * static_cast<std::size_t>(u + b));
         p0 += F[0] * X[0]; m0 += F[Sp] * X[1]; p1 += F[0] * X[1]; m1 += F[Sp] * X[0];
-        p2 += F[2 * Sp] * X[0]; m2 += F[3 * Sp] * X[1]; p3 += F[2 * Sp] * X[1]; m3 += F[3 * Sp] * X[0];
+        p2 += F[std::ptrdiff_t{2} * Sp] * X[0]; m2 += F[std::ptrdiff_t{3} * Sp] * X[1]; p3 += F[std::ptrdiff_t{2} * Sp] * X[1]; m3 += F[std::ptrdiff_t{3} * Sp] * X[0];
       }
       o[0] = p0 - m0; o[1] = p1 + m1; o[2] = p2 - m2; o[3] = p3 + m3;
     }
@@ -350,7 +350,7 @@ template <int ND>
 void rcv_block(const LeafData& d, const SphereGrid& g, const float* islab, int u0, int u1, double ce, double ch, double scale, float* yout,
                LeafScratch& scr) {
   const int Sp = static_cast<int>(g.Sp), S = static_cast<int>(g.S);
-  if (scr.fa.size() < static_cast<std::size_t>(4 * Sp)) scr.fa.resize(static_cast<std::size_t>(4 * Sp));
+  if (scr.fa.size() < static_cast<std::size_t>(4) * Sp) scr.fa.resize(static_cast<std::size_t>(4) * Sp);
   const float sc = static_cast<float>(scale);
   for (int u = u0; u < u1; ++u) {
     basis_pattern<ND, true>(d, g.f, Sp, u, static_cast<float>(ce), static_cast<float>(ch), scr.fa.data());
@@ -358,7 +358,7 @@ void rcv_block(const LeafData& d, const SphereGrid& g, const float* islab, int u
     v8f r0{}, r1{}, r2{}, r3{}, i0{}, i1{}, i2{}, i3{};
     for (int s = 0; s < S; ++s, ++F) {
       const v8f* I = reinterpret_cast<const v8f*>(islab + 32 * static_cast<std::size_t>(s));
-      const float a = F[0], b = F[Sp], c = F[2 * Sp], e = F[3 * Sp];
+      const float a = F[0], b = F[Sp], c = F[std::ptrdiff_t{2} * Sp], e = F[std::ptrdiff_t{3} * Sp];
       r0 += a * I[0]; r1 += b * I[1]; i0 += a * I[1]; i1 += b * I[0];
       r2 += c * I[2]; r3 += e * I[3]; i2 += c * I[3]; i3 += e * I[2];
     }

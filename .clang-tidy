@@ -1,0 +1,34 @@
+# Static analysis of the C++ product code (core/, apps/), clang-tidy 18. Aligned with a subset of the C++ Core
+# Guidelines and the SEI CERT C++ rules; the list of switched-off checks below is the list of deviations.
+# Run: tools/quality/cpp_ratchet.py (the counts may not rise: tools/quality/cpp_baseline.json).
+#
+# Off, and why:
+#   cppcoreguidelines-pro-bounds-*           HDF5 C API, SIMD kernels, raw slabs; covered by the sanitizer runs instead
+#   readability-braces-around-statements     house style; no defect value
+#   misc-non-private-member-variables-*      plain data structures by design
+#   bugprone-easily-swappable-parameters     physics signatures (theta, phi)
+#   cppcoreguidelines-pro-type-reinterpret-cast, -pro-type-vararg, -avoid-c-arrays
+#                                            vector types with may_alias; printf family; HDF5 hsize_t[2]
+#   misc-const-correctness                   style only
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  performance-*,
+  portability-*,
+  google-explicit-constructor,
+  modernize-use-override,
+  modernize-use-nullptr,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-narrowing-conversions,
+  readability-function-cognitive-complexity,
+  -bugprone-easily-swappable-parameters
+CheckOptions:
+  readability-function-cognitive-complexity.Threshold: '25'
+HeaderFilterRegex: '.*/(core|apps)/.*'

@@ -167,7 +167,7 @@ public:
         const OctreeLevel& TL = tree.lev[static_cast<std::size_t>(l)];
         double kdmin = 1e300;
         for (auto id : TL.slot_vec) {
-          int dx, dy, dz;
+          int dx = 0, dy = 0, dz = 0;
           vec_from_id(id, dx, dy, dz);
           kdmin = std::min(kdmin, k * TL.edge * std::sqrt(static_cast<double>(dx * dx + dy * dy + dz * dz)));
         }
@@ -195,7 +195,7 @@ public:
           using R = decltype(tag);
 #pragma omp parallel for num_threads(nt) schedule(dynamic, 1)
           for (std::ptrdiff_t s = 0; s < static_cast<std::ptrdiff_t>(nslots); ++s) {
-            int dx, dy, dz;
+            int dx = 0, dy = 0, dz = 0;
             vec_from_id(TL.slot_vec[static_cast<std::size_t>(s)], dx, dy, dz);
             const Vec3 D(dx * TL.edge, dy * TL.edge, dz * TL.edge);
             R* re = V.T.template get<R>() + static_cast<std::size_t>(s) * 2 * V.S;
@@ -219,7 +219,7 @@ public:
         if (l < lleaf) {
           const Lvl& C = lv[static_cast<std::size_t>(l) + 1];
           V.interp = make_interp_tables(C.g, V.g, opt.interp_order, opt.interp_order);
-          V.phase.assign(8 * 2 * V.S, V.dbl);
+          V.phase.assign(std::ptrdiff_t{8} * 2 * V.S, V.dbl);
           const double h = 0.5 * tree.lev[static_cast<std::size_t>(l) + 1].edge;
           with_real(V.dbl, [&](auto tag) {
             using R = decltype(tag);
@@ -270,12 +270,12 @@ public:
     os << "[mlfma] N=" << asmb->size() << " levels=" << tree.n_levels() << " leaf_boxes=" << tree.leaf().code.size() << " near nnz=" << nnz_near << " ("
        << static_cast<double>(nnz_near) / static_cast<double>(asmb->size()) << "/row)  protrusion=" << prot * k / (2 * PI) << " lambda\n";
     for (const auto& li : levels_info()) {
-      std::snprintf(buf, sizeof buf, "[mlfma]   level %2d edge %8.3f lambda  L=%3d  samples=%6zu  boxes=%8lld  IL=%10lld  vecs=%3d  %s (noise %.1e)\n", li.level,
+      (void)std::snprintf(buf, sizeof buf, "[mlfma]   level %2d edge %8.3f lambda  L=%3d  samples=%6zu  boxes=%8lld  IL=%10lld  vecs=%3d  %s (noise %.1e)\n", li.level,
                     li.edge * k / (2 * PI), li.L, li.samples, static_cast<long long>(li.boxes), static_cast<long long>(li.interactions), li.translation_vectors,
                     li.double_precision ? "double" : "single", li.noise_ratio);
       os << buf;
     }
-    std::snprintf(buf, sizeof buf, "[mlfma] setup: tree %.2fs leaf %.2fs near %.2fs translation %.2fs patterns %.2fs total %.2fs\n", st.tree, st.leaf_data,
+    (void)std::snprintf(buf, sizeof buf, "[mlfma] setup: tree %.2fs leaf %.2fs near %.2fs translation %.2fs patterns %.2fs total %.2fs\n", st.tree, st.leaf_data,
                   st.near_field, st.translation, st.patterns, st.total);
     os << buf;
     print_memory(os);
@@ -285,7 +285,7 @@ public:
     auto mb = [](std::size_t b) { return static_cast<double>(b) / 1048576.0; };
     char buf[1024];
     const double N = static_cast<double>(asmb->size());
-    std::snprintf(buf, sizeof buf,
+    (void)std::snprintf(buf, sizeof buf,
                   "[mlfma] memory [MiB]: near field %.1f | leaf geometry %.1f | patterns out %.1f | patterns in %.1f | translation %.1f | interpolation %.1f | "
                   "tree %.1f | work %.1f | TOTAL %.1f (%.0f bytes/unknown)\n",
                   mb(m.near_field), mb(m.leaf_geometry), mb(m.patterns_out), mb(m.patterns_in), mb(m.translation), mb(m.interpolation), mb(m.tree), mb(m.work),
@@ -314,7 +314,7 @@ public:
   // ------------------------------------------------------------------ apply
   void far_apply(const cplx* x) const {
     const std::size_t N = static_cast<std::size_t>(asmb->size());
-    double t0 = now(), t1;
+    double t0 = now(), t1 = 0.0;
 #pragma omp parallel for num_threads(nt) schedule(static)
     for (std::ptrdiff_t u = 0; u < static_cast<std::ptrdiff_t>(N); ++u) {
       const cplx v = x[tree.perm[static_cast<std::size_t>(u)]];
@@ -563,7 +563,7 @@ public:
               a[3] += tr * x[3] + ti * x[2];
             }
           }
-          std::copy(acc, acc + 4 * n, reinterpret_cast<v8f*>(I + static_cast<std::size_t>(b) * slab + 32 * s0));
+          std::copy(acc, acc + std::ptrdiff_t{4} * n, reinterpret_cast<v8f*>(I + static_cast<std::size_t>(b) * slab + 32 * s0));
         }
       }
     }
@@ -573,7 +573,7 @@ public:
     const double t00 = now();
     at = ApplyTimings{};
     const std::size_t N = static_cast<std::size_t>(asmb->size());
-    double t0 = now(), t1;
+    double t0 = now(), t1 = 0.0;
     auto lap = [&](double& acc) { t1 = now(); acc += t1 - t0; t0 = t1; };
     solver::detail::csr_spmm(static_cast<index_t>(N), nearS.outerIndexPtr(), nearS.innerIndexPtr(), nearS.valuePtr(), x, y);
     lap(at.near);

@@ -14,7 +14,9 @@ using json = nlohmann::json;
 
 namespace {
 
-constexpr std::size_t kMaxAngles = 1'000'000;
+constexpr std::size_t kMaxAngles = 1'000'000;                // per axis
+constexpr std::size_t kMaxExcitations = 10'000'000;          // incidence angles x polarisations
+constexpr std::size_t kMaxObservations = 400'000'000;        // observation angles x excitations
 
 std::string lower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -240,6 +242,10 @@ JobConfig parse_job_config(const std::string& text) {
       c.obs_theta_axis_deg = expand_angles(default_theta);
       c.obs_phi_axis_deg = {0.0};
     }
+    // the sizes are tested before the grids are built (each axis <= kMaxAngles: the products cannot overflow)
+    if (c.inc_theta_axis_deg.size() * c.inc_phi_axis_deg.size() > kMaxExcitations) fail("uyarım sayısı çok büyük");
+    if (c.bistatic() && c.obs_theta_axis_deg.size() * c.obs_phi_axis_deg.size() > kMaxObservations)
+      fail("bistatik gözlem x uyarım sayısı çok büyük");
     angle_grid(c.inc_theta_axis_deg, c.inc_phi_axis_deg, c.inc_theta_deg, c.inc_phi_deg);
     if (c.bistatic())
       angle_grid(c.obs_theta_axis_deg, c.obs_phi_axis_deg, c.obs_theta_deg, c.obs_phi_deg);
@@ -282,8 +288,8 @@ JobConfig parse_job_config(const std::string& text) {
       }
     }
 
-    if (c.n_excitations() > 10'000'000) fail("uyarım sayısı çok büyük");
-    if (c.bistatic() && c.n_obs() * c.n_excitations() > 400'000'000ull) fail("bistatik gözlem x uyarım sayısı çok büyük");
+    if (c.n_excitations() > kMaxExcitations) fail("uyarım sayısı çok büyük");
+    if (c.bistatic() && c.n_obs() * c.n_excitations() > kMaxObservations) fail("bistatik gözlem x uyarım sayısı çok büyük");
   } catch (const json::exception& e) {
     fail(std::string("job.json geçersiz: ") + e.what());
   }

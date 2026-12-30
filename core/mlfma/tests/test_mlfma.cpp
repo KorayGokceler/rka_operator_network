@@ -211,7 +211,7 @@ MatvecResult matvec_vs_dense(const geometry::PreparedMesh& pm, double k, mom::Fo
   }
   r.mem = op.memory_bytes();
   r.levels = op.levels();
-  std::printf("[matvec] %-8s N=%ld %-4s digits=%d levels=%d: rel.err random=%.2e smooth=%.2e | setup=%.2fs apply=%.3fs | %.0f bytes/unknown\n", tag, (long)r.N,
+  std::printf("[matvec] %-8s N=%ld %-4s digits=%d levels=%d: rel.err random=%.2e smooth=%.2e | setup=%.2fs apply=%.3fs | %.0f bytes/unknown\n", tag, static_cast<long>(r.N),
               mom::to_string(op.formulation()).c_str(), opt.digits, r.levels, r.err, r.err_smooth, r.setup, r.apply, static_cast<double>(r.mem) / static_cast<double>(r.N));
   return r;
 }

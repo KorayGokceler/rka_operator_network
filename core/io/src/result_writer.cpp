@@ -5,40 +5,14 @@
 #include <algorithm>
 #include <cstring>
 
+#include "hid.hpp"
+
 namespace rka::io {
 
 namespace {
 
-void check(hid_t id, const char* what) {
-  if (id < 0) throw ResultError(std::string("HDF5 hatası: ") + what);
-}
-void check(herr_t e, const char* what) {
-  if (e < 0) throw ResultError(std::string("HDF5 hatası: ") + what);
-}
-
-// minimal RAII for hid_t
-struct Hid {
-  hid_t id = -1;
-  herr_t (*closer)(hid_t) = nullptr;
-  Hid() = default;
-  Hid(hid_t i, herr_t (*c)(hid_t), const char* what) : id(i), closer(c) { check(id, what); }
-  Hid(const Hid&) = delete;
-  Hid& operator=(const Hid&) = delete;
-  Hid(Hid&& o) noexcept : id(o.id), closer(o.closer) { o.id = -1; }
-  Hid& operator=(Hid&& o) noexcept {
-    if (this != &o) {
-      if (id >= 0 && closer) closer(id);
-      id = o.id;
-      closer = o.closer;
-      o.id = -1;
-    }
-    return *this;
-  }
-  ~Hid() {
-    if (id >= 0 && closer) closer(id);
-  }
-  operator hid_t() const { return id; }
-};
+using detail::check;
+using detail::Hid;
 
 Hid group(hid_t loc, const char* name) { return Hid(H5Gcreate2(loc, name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT), H5Gclose, name); }
 Hid space(const std::vector<hsize_t>& dims) {
@@ -112,7 +86,7 @@ Hid create_slab_dataset(hid_t loc, const char* name, const std::vector<hsize_t>&
   std::vector<hsize_t> chunk = dims;
   chunk[0] = 1;
   // keep chunks below ~64 MB
-  const hsize_t max_elems = 8u * 1024u * 1024u;
+  const hsize_t max_elems = hsize_t{8} * 1024 * 1024;
   hsize_t per = 1;
   for (std::size_t i = 1; i < dims.size(); ++i) per *= dims[i];
   if (per > max_elems && dims.size() == 2) chunk[1] = max_elems;
@@ -150,23 +124,18 @@ struct ResultWriter::Impl {
   std::vector<OpRows> oprows;
 };
 
-ResultWriter::ResultWriter(const std::string& path) : p_(new Impl) {
+ResultWriter::ResultWriter(const std::string& path) : p_(std::make_unique<Impl>()) {
   H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);  // no HDF5 error stack on stdout/stderr
   p_->file = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
   if (p_->file < 0) {
-    delete p_;
-    p_ = nullptr;
     throw ResultError("Sonuç dosyası oluşturulamadı: " + path);
   }
 }
 
 ResultWriter::~ResultWriter() {
-  if (p_) {
-    try {
-      close();
-    } catch (...) {
-    }
-    delete p_;
+  try {
+    close();
+  } catch (...) {  // NOLINT(bugprone-empty-catch): a destructor cannot report; callers that need the error call close()
   }
 }
 
@@ -206,6 +175,14 @@ void ResultWriter::write_header(const ResultHeader& h) {
   attr_i64(m, "peak_memory_bytes", 0);
   attr_string(m, "mode", h.mode);
   attr_string(m, "config_json", h.config_json);
+  attr_string(m, "git_commit", h.git_commit);
+  attr_i64(m, "git_dirty", h.git_dirty);
+  attr_string(m, "compiler", h.compiler);
+  attr_string(m, "build_flags", h.build_flags);
+  attr_string(m, "created_at", h.created_at);
+  attr_string(m, "mesh_sha256", h.mesh_sha256);
+  attr_i64(m, "threads", h.threads);
+  attr_f64(m, "tolerance", h.tolerance);
 
   {
     Hid g = group(f, "mesh");
@@ -350,8 +327,10 @@ void ResultWriter::write_rcs(std::span<const double> sigma, std::span<const doub
 }
 
 void ResultWriter::write_convergence(const std::vector<std::vector<double>>& residuals,
-                                     const std::vector<std::int32_t>& iterations) {
-  if (residuals.size() != iterations.size()) throw ResultError("write_convergence: boyut uyuşmazlığı");
+                                     const std::vector<std::int32_t>& iterations,
+                                     const std::vector<std::int32_t>& converged) {
+  if (residuals.size() != iterations.size() || (!converged.empty() && converged.size() != iterations.size()))
+    throw ResultError("write_convergence: boyut uyuşmazlığı");
   std::vector<double> all;
   std::vector<std::int64_t> offsets(residuals.size() + 1, 0);
   for (std::size_t e = 0; e < residuals.size(); ++e) {
@@ -362,6 +341,7 @@ void ResultWriter::write_convergence(const std::vector<std::vector<double>>& res
   ds_f64(g, "residuals", all, {all.size()});
   ds_i64(g, "offsets", offsets, {offsets.size()});
   ds_i32(g, "iterations", iterations, {iterations.size()});
+  if (!converged.empty()) ds_i32(g, "converged", converged, {converged.size()});
 }
 
 }  // namespace rka::io

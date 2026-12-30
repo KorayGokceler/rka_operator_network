@@ -1,0 +1,97 @@
+# C++ quality gate: compiler warnings, sanitizers, static analysis and bit-identity of the solver results.
+# Publishes nothing and needs no secrets.
+name: quality
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main, "std/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PACKAGES: g++ cmake ninja-build libeigen3-dev libhdf5-dev nlohmann-json3-dev libgtest-dev
+
+jobs:
+  cpp-warnings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $PACKAGES
+      - name: Build everything with warnings as errors
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRKA_WERROR=ON
+          cmake --build build
+
+  cpp-sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $PACKAGES python3-pytest python3-h5py python3-numpy
+      - name: Build with address and undefined-behaviour sanitizers
+        run: |
+          cmake --preset asan
+          cmake --build --preset asan --target rka_geometry_tests rka_io_tests rka_quadrature_tests rka_solve
+      - name: Unit tests of the readers and the quadrature
+        run: |
+          build/asan/core/geometry/rka_geometry_tests
+          build/asan/core/io/rka_io_tests
+          build/asan/core/quadrature/rka_quadrature_tests
+      - name: Wrong input files and provenance, with the sanitized solver
+        env:
+          RKA_SOLVER_PATH: ${{ github.workspace }}/build/asan/apps/rka_solve/rka_solve
+        run: /usr/bin/python3 -m pytest -q -p no:cacheprovider tests/integration/test_bad_inputs.py tests/integration/test_provenance.py
+
+  cpp-tidy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $PACKAGES clang-18 clang-tidy-18 libomp-18-dev
+      - name: clang-tidy, no count may rise
+        run: |
+          cmake --preset tidy
+          python3 tools/quality/cpp_ratchet.py build/tidy
+
+  bit-identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $PACKAGES python3-h5py python3-numpy
+      - name: Build the solver of this change and of its base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base=$(git merge-base HEAD "$BASE_SHA" 2>/dev/null || true)
+          if [ -z "$base" ] || [ "$base" = "$(git rev-parse HEAD)" ]; then base=$(git rev-parse HEAD~1); fi
+          echo "base: $base"
+          git worktree add ../base "$base"
+          for side in . ../base; do
+            cmake -S "$side" -B "$side/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRKA_BUILD_TESTS=OFF
+            cmake --build "$side/build" --target rka_solve
+          done
+      - name: "Same results, bit for bit (label numerics-change: relative 1e-12)"
+        env:
+          TOLERANCE: ${{ contains(github.event.pull_request.labels.*.name, 'numerics-change') && '--rtol 1e-12' || '' }}
+        run: |
+          /usr/bin/python3 tools/quality/cpp_identity.py ../base/build/apps/rka_solve/rka_solve \
+            build/apps/rka_solve/rka_solve "$RUNNER_TEMP/identity" $TOLERANCE

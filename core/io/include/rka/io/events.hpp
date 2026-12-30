@@ -40,6 +40,7 @@ private:
   double min_interval_;
   std::mutex mu_;
   std::unordered_map<std::string, clock::time_point> last_;
+  bool write_failed_ = false;
   void write_locked(const nlohmann::ordered_json& ev);
 };
 

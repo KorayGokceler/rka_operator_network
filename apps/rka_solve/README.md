@@ -47,6 +47,12 @@ the backend's). On SIGTERM/SIGINT the Krylov solvers stop after the current iter
 ~0.3 s after the signal if the main thread has not wound down by itself; either way the temporary file is removed
 and the error event `SIGTERM ile durduruldu` is sent.
 
+An exception that leaves a parallel region (in practice: out of memory inside a parallel loop) cannot be caught;
+OpenMP ends it with `std::terminate`. A terminate handler in `main.cpp` then removes the `.tmp` file, writes the
+`error` event (`Bellek yetersiz (std::bad_alloc)`) and exits with code 1, using only `write` and `unlink`.
+Not covered: the OpenMP runtime failing to start its threads (it prints its own message and ends the process), and
+a crash by signal.
+
 ## Pipeline and events
 
 ```

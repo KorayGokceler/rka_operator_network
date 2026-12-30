@@ -1,0 +1,10 @@
+{
+  "mesh": {"file": "core/geometry/tests/data/sphere_v22.msh"},
+  "frequency_hz": 3.0e8,
+  "method": "mlfma",
+  "formulation": {"type": "CFIE"},
+  "solver": {"type": "gmres", "tol": 1e-4},
+  "excitation": {"mode": "bistatic", "theta_deg": [0, 75], "phi_deg": 10},
+  "observation": {"theta_deg": {"start": 0, "stop": 180, "step": 15}, "phi_deg": 0},
+  "outputs": {"save_currents": "all", "save_coefficients": true}
+}

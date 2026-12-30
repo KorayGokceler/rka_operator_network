@@ -8,6 +8,7 @@ add_library(rka_io STATIC
   src/job.cpp
   src/events.cpp
   src/result_writer.cpp
+  src/sha256.cpp
   src/initial_guess.cpp)
 add_library(rka::io ALIAS rka_io)
 target_include_directories(rka_io PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -32,7 +33,7 @@ else()
 endif()
 
 if(RKA_BUILD_TESTS)
-  add_executable(rka_io_tests tests/test_io.cpp)
+  add_executable(rka_io_tests tests/test_io.cpp tests/test_job_limits.cpp tests/test_initial_guess.cpp tests/test_provenance.cpp)
   target_link_libraries(rka_io_tests PRIVATE rka::io GTest::gtest_main)
   gtest_discover_tests(rka_io_tests DISCOVERY_TIMEOUT 60)
 endif()

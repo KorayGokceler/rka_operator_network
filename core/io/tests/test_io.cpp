@@ -344,7 +344,9 @@ std::vector<hsize_t> dims_of(hid_t f, const char* path, H5T_class_t cls, size_t 
   EXPECT_GE(d, 0) << path;
   hid_t t = H5Dget_type(d);
   EXPECT_EQ(H5Tget_class(t), cls) << path;
-  if (bytes) EXPECT_EQ(H5Tget_size(t), bytes) << path;
+  if (bytes) {
+    EXPECT_EQ(H5Tget_size(t), bytes) << path;
+  }
   H5Tclose(t);
   hid_t s = H5Dget_space(d);
   std::vector<hsize_t> dims(H5Sget_simple_extent_ndims(s));
