@@ -148,7 +148,8 @@ class Api:
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="crest-studio")
     ap.add_argument("--browser", action="store_true", help="use the web browser instead of a window")
-    ap.add_argument("--self-test", metavar="FILE", help="open the window, write the title and texts of the page to FILE, close")
+    ap.add_argument("--self-test", metavar="FILE", help="open the window, write the title and texts of the page and whether "
+                    "the page reaches the application to FILE, close")
     a = ap.parse_args(argv)
     log_file = set_up_log()
     api = Api()
@@ -200,7 +201,19 @@ def _self_test(api: Api, out: Path) -> int:
         if text or api._state["error"]:
             break
     time.sleep(2)
-    out.write_text(json.dumps({"page": text, "error": api._state["error"]}, ensure_ascii=False), encoding="utf-8")
+    # the page of the server can call the application: pywebview answers with eval, which its headers must allow
+    bridge = None
+    try:
+        api._window.evaluate_js("window.__bridge=null;window.pywebview.api.state().then(s=>{window.__bridge=s.where})")
+        for _ in range(40):
+            time.sleep(0.25)
+            bridge = api._window.evaluate_js("window.__bridge")
+            if bridge:
+                break
+    except Exception:  # noqa: BLE001 - reported as "no bridge"
+        log.exception("self test: window.pywebview.api")
+    out.write_text(json.dumps({"page": text, "error": api._state["error"], "bridge": bridge}, ensure_ascii=False),
+                   encoding="utf-8")
     hold = os.environ.get("CREST_SELF_TEST_HOLD")                # time for a screenshot
     time.sleep(float(hold) if hold else 0)
-    return 0 if text else 1
+    return 0 if text and bridge else 1
