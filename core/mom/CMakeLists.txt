@@ -14,8 +14,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(rka_mom PRIVATE -fcx-limited-range)
 endif()
 
-add_executable(rka_mom_bench tests/bench_mom.cpp)
-target_link_libraries(rka_mom_bench PRIVATE rka::mom)
+if(RKA_BUILD_BENCH)
+  add_executable(rka_mom_bench tests/bench_mom.cpp)
+  target_link_libraries(rka_mom_bench PRIVATE rka::mom)
+endif()
 
 if(RKA_BUILD_TESTS)
   add_executable(rka_mom_tests tests/test_mom.cpp)

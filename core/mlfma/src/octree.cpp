@@ -163,11 +163,11 @@ Octree::Octree(const std::vector<Vec3>& pts, double leaf_edge_, int min_leaf_lev
       const std::int32_t P = L.parent[b];
       for (std::int32_t q = Pl.near_ptr[static_cast<std::size_t>(P)]; q < Pl.near_ptr[static_cast<std::size_t>(P) + 1]; ++q) {
         const std::int32_t Q = Pl.near_idx[static_cast<std::size_t>(q)];
-        for (std::int32_t c = Pl.child_ptr[static_cast<std::size_t>(Q)]; c < Pl.child_ptr[static_cast<std::size_t>(Q) + 1]; ++c) {
-          const auto& cc = L.ijk[static_cast<std::size_t>(c)];
+        for (std::int32_t child = Pl.child_ptr[static_cast<std::size_t>(Q)]; child < Pl.child_ptr[static_cast<std::size_t>(Q) + 1]; ++child) {
+          const auto& cc = L.ijk[static_cast<std::size_t>(child)];
           const int dx = cb[0] - cc[0], dy = cb[1] - cc[1], dz = cb[2] - cc[2];
           if (std::abs(dx) <= 1 && std::abs(dy) <= 1 && std::abs(dz) <= 1) continue;
-          fn(c, dx, dy, dz);
+          fn(child, dx, dy, dz);
         }
       }
     };
@@ -184,8 +184,8 @@ Octree::Octree(const std::vector<Vec3>& pts, double leaf_edge_, int min_leaf_lev
 #pragma omp parallel for num_threads(nt) schedule(dynamic, 256)
     for (std::ptrdiff_t b = 0; b < static_cast<std::ptrdiff_t>(nb); ++b) {
       std::int32_t pos = L.il_ptr[static_cast<std::size_t>(b)];
-      visit(static_cast<std::size_t>(b), [&](std::int32_t c, int dx, int dy, int dz) {
-        L.il_idx[static_cast<std::size_t>(pos)] = c;
+      visit(static_cast<std::size_t>(b), [&](std::int32_t child, int dx, int dy, int dz) {
+        L.il_idx[static_cast<std::size_t>(pos)] = child;
         L.il_vec[static_cast<std::size_t>(pos)] = static_cast<std::uint16_t>(vec_id(dx, dy, dz));
         ++pos;
       });

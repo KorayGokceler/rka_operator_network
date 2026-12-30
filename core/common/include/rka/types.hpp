@@ -37,6 +37,6 @@ inline cplx green(real k, real R) { return std::exp(-J * (k * R)) / (4.0 * PI * 
 // Unit vectors of the spherical system (theta from +z, phi from +x toward +y).
 inline Vec3 r_hat(real th, real ph)     { return {std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)}; }
 inline Vec3 theta_hat(real th, real ph) { return {std::cos(th) * std::cos(ph), std::cos(th) * std::sin(ph), -std::sin(th)}; }
-inline Vec3 phi_hat(real th, real ph)   { return {-std::sin(ph), std::cos(ph), 0.0}; }
+inline Vec3 phi_hat(real /*th*/, real ph) { return {-std::sin(ph), std::cos(ph), 0.0}; }
 
 }  // namespace rka

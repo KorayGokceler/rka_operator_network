@@ -9,6 +9,9 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(RKA_BUILD_TESTS "Build unit tests" ON)
+option(RKA_BUILD_BENCH "Build the benchmark programs (core/*/bench; those of MLFMA and the solver need RKA_BUILD_TESTS)" ON)
+option(RKA_WERROR "Compiler warnings are errors" OFF)
+set(RKA_SANITIZE "" CACHE STRING "Sanitizers, e.g. address;undefined (GCC and Clang; for testing, not for release)")
 # Instruction set.  The default binary runs on every x86-64 CPU with AVX2 + FMA (x86-64-v3: Intel Haswell 2013 /
 # AMD Zen 2017 and later), so it can be cached, copied to another machine or put in a container image.
 #   -DRKA_NATIVE=ON          only for a binary that stays on the machine it is built on
@@ -56,8 +59,21 @@ elseif(NOT RKA_ARCH_NOTE)
 endif()
 message(STATUS "RKA instruction set: ${RKA_ARCH_FLAGS}${RKA_ARCH_NOTE} (${CMAKE_SYSTEM_PROCESSOR}, ${CMAKE_CXX_COMPILER_ID})")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+  add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wold-style-cast -Wnon-virtual-dtor -Woverloaded-virtual -Wformat=2)
+  if(RKA_WERROR)
+    add_compile_options(-Werror)
+  endif()
+  if(RKA_SANITIZE)
+    string(REPLACE ";" "," RKA_SANITIZERS "${RKA_SANITIZE}")
+    if(RKA_SANITIZERS MATCHES "undefined")
+      string(APPEND RKA_SANITIZERS ",float-cast-overflow")
+    endif()
+    add_compile_options(-fsanitize=${RKA_SANITIZERS} -fno-sanitize-recover=all -fno-omit-frame-pointer -g1)
+    add_link_options(-fsanitize=${RKA_SANITIZERS})
+  endif()
 endif()
+# Eigen is under MPL-2.0; this stops the build if a part under another licence (LGPL) is ever included.
+add_compile_definitions(EIGEN_MPL2_ONLY)
 
 find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 find_package(OpenMP)

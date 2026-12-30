@@ -20,14 +20,16 @@ if(RKA_BUILD_TESTS)
   target_link_libraries(rka_mlfma_tests PRIVATE rka::mlfma GTest::gtest_main)
   gtest_discover_tests(rka_mlfma_tests DISCOVERY_TIMEOUT 120 PROPERTIES TIMEOUT 300)
 
-  # benchmarks (not tests): scaling table / memory breakdown and RCS + preconditioner study; the Mie series is taken from
-  # core/mom/tests/mie.hpp
-  add_executable(rka_mlfma_bench_scaling bench/bench_scaling.cpp)
-  target_link_libraries(rka_mlfma_bench_scaling PRIVATE rka::mlfma)
-  target_include_directories(rka_mlfma_bench_scaling PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mom/tests)
-  add_executable(rka_mlfma_bench_rcs bench/bench_rcs.cpp)
-  target_link_libraries(rka_mlfma_bench_rcs PRIVATE rka::mlfma)
-  target_include_directories(rka_mlfma_bench_rcs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mom/tests)
-  add_executable(rka_mlfma_bench_mesh bench/bench_mesh.cpp)
-  target_link_libraries(rka_mlfma_bench_mesh PRIVATE rka::mlfma)
+  if(RKA_BUILD_BENCH)
+    # benchmarks (not tests): scaling table / memory breakdown and RCS + preconditioner study; the Mie series is taken from
+    # core/mom/tests/mie.hpp
+    add_executable(rka_mlfma_bench_scaling bench/bench_scaling.cpp)
+    target_link_libraries(rka_mlfma_bench_scaling PRIVATE rka::mlfma)
+    target_include_directories(rka_mlfma_bench_scaling PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mom/tests)
+    add_executable(rka_mlfma_bench_rcs bench/bench_rcs.cpp)
+    target_link_libraries(rka_mlfma_bench_rcs PRIVATE rka::mlfma)
+    target_include_directories(rka_mlfma_bench_rcs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mom/tests)
+    add_executable(rka_mlfma_bench_mesh bench/bench_mesh.cpp)
+    target_link_libraries(rka_mlfma_bench_mesh PRIVATE rka::mlfma)
+  endif()
 endif()

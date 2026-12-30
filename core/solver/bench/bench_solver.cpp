@@ -21,13 +21,13 @@ struct Row {
 };
 
 static void print_header(const char* title, index_t n, double nnz_row) {
-  std::printf("\n== %s: N=%lld, nnz/row=%.0f ==\n", title, (long long)n, nnz_row);
+  std::printf("\n== %s: N=%lld, nnz/row=%.0f ==\n", title, static_cast<long long>(n), nnz_row);
   std::printf("%-22s %9s %11s %8s %9s\n", "preconditioner", "setup[s]", "apply[ms]", "iters", "mem[MB]");
 }
 
 template <class Pre>
 static void run_pre(const char* name, const LinearOperator& A, const VectorXc& b, const SolverOptions& o,
-                    std::function<std::unique_ptr<Pre>()> make, double* mem_mb_out = nullptr) {
+                    std::function<std::unique_ptr<Pre>()> make, double* /*mem_mb_out*/ = nullptr) {
   double t0 = now();
   auto P = make();
   double setup = now() - t0;

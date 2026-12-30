@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
   const double ka = k * radius;
   geometry::PreparedMesh pm = geometry::prepare_mesh(geometry::geodesic_sphere(radius, freq));
   const index_t N = pm.rwg.size();
-  std::printf("=== sphere F=%d ka=%.2f N=%ld form=%s digits=%d tol=%.0e restart=%d threads=%d\n", freq, ka, (long)N, form.c_str(), digits, tol, restart, threads);
+  std::printf("=== sphere F=%d ka=%.2f N=%ld form=%s digits=%d tol=%.0e restart=%d threads=%d\n", freq, ka, static_cast<long>(N), form.c_str(), digits, tol, restart, threads);
   mlfma::MlfmaOptions opt;
   opt.digits = digits;
   opt.num_threads = threads;

@@ -214,7 +214,7 @@ TEST(Precond, FloatStorageSameIterationCounts) {
   VectorXc b = random_vec(A.rows(), 7);
   SolverOptions o = opts(1e-6, 50, 3000);
   auto part = tile_partition2d(nx, ny, 8, 8);
-  auto near = [](int a, int b) { return std::abs(a - b) <= std::max(1.0, 0.1 * std::max(a, b)); };
+  auto near = [](int x, int y) { return std::abs(x - y) <= std::max(1.0, 0.1 * std::max(x, y)); };
 
   BlockJacobiPreconditioner<cplx> bj_d(A, part);
   BlockJacobiPreconditioner<cplxf> bj_f(Af, part);  // float input -> float storage
