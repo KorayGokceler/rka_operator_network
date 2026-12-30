@@ -1,0 +1,204 @@
+# Builds the solver and runs every test folder (tools/run_tests.py); keeps the JUnit files and builds the test report.
+# Publishes nothing and needs no secrets. Skipped tests are listed in the summary of each job: read them before
+# reading "green" as "tested".
+name: ci
+
+on:
+  pull_request:
+  push:                      # jobs run for the default branch only, see "if" below
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: version, traceability, documents
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python tools/release/check_trace.py --check
+      - run: python tools/release/check_docs.py
+      - run: python tools/release/check_manual.py
+
+  solver:
+    name: C++ build, unit and integration tests
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build libeigen3-dev libhdf5-dev \
+            nlohmann-json3-dev libgtest-dev libgl1 libglu1-mesa libxrender1 libxcursor1 libxfixes3 libxft2 libxinerama1
+          python -m pip install "numpy<3" "scipy<2" "h5py<4" gmsh==4.15.2 pytest
+      - name: Build
+        run: |
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/ci
+      - name: Tests
+        run: |
+          export RKA_SOLVER_PATH="$PWD/build/ci/apps/rka_solve/rka_solve"
+          "$RKA_SOLVER_PATH" --version
+          python tools/run_tests.py cpp integration --cpp-build build/ci
+      - name: Summary
+        if: always()
+        run: cat test-results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: test-results-solver
+          path: test-results/
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: rka_solve
+          path: build/ci/apps/rka_solve/rka_solve
+          retention-days: 3
+
+  python:
+    name: backend, Python package, tools, desktop
+    needs: solver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: rka_solve
+          path: ${{ runner.temp }}/solver
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build libeigen3-dev libhdf5-dev \
+            nlohmann-json3-dev openssh-server libgl1 libglu1-mesa libxrender1 libxcursor1 libxfixes3 libxft2 libxinerama1
+          python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          python -m pip install -r backend/requirements.txt -e python -e surrogate nbformat
+      - name: Tests
+        run: |
+          chmod +x "$RUNNER_TEMP/solver/rka_solve"
+          export RKA_SOLVER_PATH="$RUNNER_TEMP/solver/rka_solve"
+          python tools/run_tests.py backend backend-real python rka desktop release
+      - name: Summary
+        if: always()
+        run: cat test-results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: test-results-python
+          path: test-results/
+          retention-days: 30
+
+  surrogate:
+    name: surrogate model
+    needs: solver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: rka_solve
+          path: ${{ runner.temp }}/solver
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libhdf5-dev
+          python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          python -m pip install -e python -e surrogate pytest
+      - name: Tests
+        run: |
+          chmod +x "$RUNNER_TEMP/solver/rka_solve"
+          export RKA_SOLVER_PATH="$RUNNER_TEMP/solver/rka_solve"
+          python tools/run_tests.py surrogate
+      - name: Summary
+        if: always()
+        run: cat test-results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: test-results-surrogate
+          path: test-results/
+          retention-days: 30
+
+  frontend:
+    name: web interface
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+      - name: Lint and build
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run lint && npm run build
+      - run: python3 tools/run_tests.py frontend
+      - name: Summary
+        if: always()
+        run: cat test-results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: test-results-frontend
+          path: test-results/
+          retention-days: 30
+
+  report:
+    name: test report
+    needs: [solver, python, surrogate, frontend]
+    if: always() && needs.solver.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: test-results-*
+          path: results
+      - name: Test report and version description
+        run: |
+          python tools/release/make_str.py results/* --out report/STR.md
+          python tools/release/make_svd.py --out report
+          cat report/STR.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-records
+          path: report/
+          retention-days: 90

@@ -143,7 +143,7 @@ class Settings:
     allowed_hosts: list[str] = field(default_factory=list)   # host names that need no key besides addresses/localhost
     frame_ancestors: str = ""                 # pages that may show the interface in a frame ("" -> none)
     desktop: bool = False                     # started by the desktop application (its window needs 'unsafe-eval')
-    version: str = "0.1.0"
+    version: str = "0.2.0"
 
     @property
     def solver_kind(self) -> str:

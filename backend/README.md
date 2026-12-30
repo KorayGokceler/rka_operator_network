@@ -117,7 +117,14 @@ result is taken over; otherwise it becomes `failed`. `queued` jobs are re-queued
 
 ## Tests
 
+From the repository root:
+
 ```bash
-python -m pytest backend/tests python/tests -q
-python -m pytest backend/tests python/tests -q -k "not analytic and not geometry"
+python tools/run_tests.py                       # every folder, one after the other; results in test-results/
+python tools/run_tests.py backend python        # only these
+python -m pytest backend/tests -q               # one folder with pytest alone (PYTHONPATH=.:python:surrogate)
 ```
+
+Run the folders one by one: a single `pytest` call over several of them does not collect (the folders have their own
+settings). Tests that need PyTorch, Gmsh or the compiled solver (`RKA_SOLVER_PATH`) are **skipped** without them; the
+summary (`test-results/summary.md`) lists every skipped test with its reason. See `CONTRIBUTING.md`.

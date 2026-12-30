@@ -7,4 +7,4 @@ geometry  Benchmark geometries (gmsh), mesh readers and statistics
 io        HDF5 result reader (owned by the backend)
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

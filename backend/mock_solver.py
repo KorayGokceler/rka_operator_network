@@ -32,7 +32,7 @@ import numpy as np  # noqa: E402
 
 from rka_py.io import incidence_grid, expand_angles, write_result  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 C0 = 299_792_458.0
 MU0 = 4e-7 * np.pi
 ETA0 = MU0 * C0

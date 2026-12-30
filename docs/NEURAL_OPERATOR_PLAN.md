@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-10 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](KULLANIM_KILAVUZU.md) ve [muhendislik/](muhendislik/README.md) belgelerine bakın.
+
 # RKA Neural Operator — Uyarlama Planı
 
 Kaynak: [`KorayGokceler/rf_cavity_neural_operator`](https://github.com/KorayGokceler/rf_cavity_neural_operator)

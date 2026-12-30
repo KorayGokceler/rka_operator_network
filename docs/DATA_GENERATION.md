@@ -155,7 +155,7 @@ Tasarım başına `peak_memory_bytes` de saklanır.
 
 ## 5. TRUBA
 
-Kurallar (sahibin `docs/36_TRUBA_REFERENCE.md`'sinden, hepsi betiklere işlenmiştir): `/arf` altında conda/pip **yasak** → tek
+Kurallar (küme kullanım kurallarından, depoda ayrı bir belgesi yoktur; hepsi betiklere işlenmiştir): `/arf` altında conda/pip **yasak** → tek
 **Apptainer imajı**; işler yalnız `/arf/scratch` altından gönderilir (`--chdir`); standart kullanıcı **160 eşzamanlı çekirdek**;
 **scratch dosyaları 30 gün sonra silinir** (yedek yok); `--time` zorunlu; "TRUBA'da uygulama geliştirme yok" → imaj
 tekrarlanabilir derlenir, kümede yalnız çalıştırılır; login düğümünde ağır iş yok.

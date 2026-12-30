@@ -1,0 +1,48 @@
+name: Sorun bildirimi
+description: Üründeki bir hata ya da uygunsuzluk
+title: "[Sorun] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Bu depo herkese açıktır. Müşteri verisi, geometri, anahtar, kişisel veri ve güvenlik açığı ayrıntısı yazmayın;
+        güvenlik sorunlarını ürün sahibine doğrudan iletin.
+  - type: input
+    id: version
+    attributes:
+      label: Sürüm
+      description: Sağ üst menüde yazan sürüm numarası
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Adımlar, beklenen ve görülen
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Şiddet
+      options:
+        - Kritik (yanlış sonuç, veri kaybı)
+        - Büyük (ana işlev çalışmıyor)
+        - Küçük (geçici çözümü var)
+    validations:
+      required: true
+  - type: dropdown
+    id: found_by
+    attributes:
+      label: Bulan
+      options:
+        - Müşteri
+        - Test
+        - Geliştirme ekibi
+    validations:
+      required: true
+  - type: textarea
+    id: action
+    attributes:
+      label: Kök neden ve düzeltici faaliyet
+      description: Kapatılırken doldurulur; doğrulayan testi yazın

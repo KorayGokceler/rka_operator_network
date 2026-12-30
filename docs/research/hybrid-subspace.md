@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-14 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](../KULLANIM_KILAVUZU.md) ve [muhendislik/](../muhendislik/README.md) belgelerine bakın.
+
 # Hybrid "solve k of M excitations, reconstruct the rest": the non-learned baseline the surrogate must beat
 
 Branch `surrogate/hybrid-subspace`. Code: `surrogate/rka_surrogate/tools/subspace_hybrid.py` (study + production

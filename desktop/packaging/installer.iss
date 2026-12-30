@@ -1,4 +1,4 @@
-; Inno Setup script: ISCC /DAppVersion=0.1.0 /DStage=C:\stage /DOut=C:\out installer.iss
+; Inno Setup script: ISCC /DAppVersion=0.2.0 /DStage=C:\stage /DOut=C:\out installer.iss
 #ifndef AppVersion
   #error AppVersion missing
 #endif

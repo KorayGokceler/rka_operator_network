@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-13 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](../KULLANIM_KILAVUZU.md) ve [muhendislik/](../muhendislik/README.md) belgelerine bakın.
+
 # Frequency axis of the hybrid (MLFMA at some frequencies + model for the rest)
 
 Branch `surrogate/freq-hybrid`. Code: `surrogate/rka_surrogate/freqhybrid.py` (tests `surrogate/tests/test_freqhybrid.py`),

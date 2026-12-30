@@ -36,7 +36,7 @@ def collect_events(client: TestClient, job_id: str) -> list[dict]:
 
 def test_health_system_shapes(client):
     h = client.get("/api/health").json()
-    assert h["status"] == "ok" and h["solver"] == "mock" and h["version"] == "0.1.0"
+    assert h["status"] == "ok" and h["solver"] == "mock" and h["version"] == "0.2.0"
     s = client.get("/api/system").json()
     assert s["cpu_count"] >= 1 and s["memory_total_bytes"] > 0
     shapes = client.get("/api/geometries/shapes").json()

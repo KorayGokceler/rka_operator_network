@@ -685,7 +685,7 @@ export function createMockTransport(): Transport {
     return g;
   };
 
-  on('GET', '/health', () => jsonResponse({ status: 'ok', version: '0.1.0', solver: 'mock' }));
+  on('GET', '/health', () => jsonResponse({ status: 'ok', version: '0.2.0', solver: 'mock' }));
   on('GET', '/system', () =>
     jsonResponse({ cpu_count: 4, memory_total_bytes: 15.6e9, memory_available_bytes: 10.2e9 + Math.random() * 0.4e9 }),
   );

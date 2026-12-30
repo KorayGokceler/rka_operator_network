@@ -1,3 +1,6 @@
+> **Araştırma notu, bağlayıcı değil.** 2026-12-14 tarihli çalışma kaydıdır; ürünün bugünkü davranışı için
+> [KULLANIM_KILAVUZU.md](../KULLANIM_KILAVUZU.md) ve [muhendislik/](../muhendislik/README.md) belgelerine bakın.
+
 # GPU efficiency: training and inference at the large profile (N ≈ 66k) and at N ≈ 1M on a 16–24 GB GPU
 
 Branch `surrogate/gpu-efficiency`. Goal: since **more training steps win** (minibench: 12k steps beat every architecture
@@ -6,7 +9,7 @@ frequency) as cheap as possible on a T4 16 GB (no bf16) / L4, A10, RTX 4090 24 G
 extend the cost model to N ≈ 1M.
 
 No GPU was available: all numbers below come from (a) CPU runs of the real code and (b) a **trace-based roofline model**
-(`rka_surrogate/gpu_cost.py`). Treat the predicted GPU times as ±2x until `tools/gpu_profile.py` has been run on the real
+(`rka_surrogate/gpu_cost.py`). Treat the predicted GPU times as ±2x until `surrogate/rka_surrogate/tools/gpu_profile.py` has been run on the real
 GPU (commands in §7).
 
 ## 1. Result in one paragraph
@@ -46,7 +49,7 @@ crash). Equivalence tests: `surrogate/tests/test_gpu_efficiency.py`.
 
 ## 3. Mixed precision: is bf16 / fp16 safe?
 
-**Far-field phase** (`tools/precision_check.py --phase-check`, synthetic sphere N = 66k, 8 excitations, positions rounded
+**Far-field phase** (`surrogate/rka_surrogate/tools/precision_check.py --phase-check`, synthetic sphere N = 66k, 8 excitations, positions rounded
 to the dtype, relative error of F vs fp64):
 
 | kL | max phase [rad] | fp32 F rel. err | bf16 | fp16 |
@@ -198,7 +201,7 @@ python -m rka_surrogate.gpu_cost --N 66000 --T 8192 --E 16 --anchors 1024 --prec
   `backbones.py` (`precompute_anchors`, `anchor_context(pre=...)`), `farfield.py` (`kernel=` hook), `data.py`
   (`anchors`, `pin_memory`), `config.py` (`data.anchors: auto`), `train.py` (`pin_memory`, `prefetch_factor`,
   `train.matmul_precision`), `scaling.py` (GPU mode, new `estimate_gpu_bytes`), new `gpu_cost.py`,
-  `tools/gpu_profile.py`, `tools/precision_check.py`; configs `gpu16.yaml`, `gpu24.yaml`, `gpu24_1m.yaml`.
+  `surrogate/rka_surrogate/tools/gpu_profile.py`, `surrogate/rka_surrogate/tools/precision_check.py`; configs `gpu16.yaml`, `gpu24.yaml`, `gpu24_1m.yaml`.
 * Tests: `tests/test_gpu_efficiency.py` (exactness of the fused head / fused MP / precomputed anchors, bf16 + fp16
   training step on both backbones, fp32 far field under autocast, RFF and linear-attention precision, op trace FLOPs and
   peak memory; the torch.compile equivalence test runs with `RKA_SLOW=1`).

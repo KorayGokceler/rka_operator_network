@@ -29,7 +29,7 @@ struct ResultError : std::runtime_error {
 };
 
 struct ResultHeader {
-  std::string solver_version = "0.1.0";
+  std::string solver_version = "0.2.0";
   // /meta
   double frequency_hz = 0, wavelength_m = 0, alpha = 0.5;
   std::int64_t n_unknowns = 0;

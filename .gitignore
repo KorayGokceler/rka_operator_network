@@ -13,3 +13,4 @@ backend/data/
 .vscode/
 .idea/
 .claude/worktrees/
+test-results/
