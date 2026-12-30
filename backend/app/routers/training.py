@@ -14,6 +14,7 @@ from .. import autotune as at
 from .. import datasets as ds
 from .. import train_config as tcfg
 from ..catalog import get_catalog
+from ..h5safe import check_untrusted_h5
 from ..state import get_state
 from ..training import TrainingManager
 
@@ -76,6 +77,11 @@ def _resolve_shards(request: Request, items: list[str]) -> list[str]:
             raise HTTPException(404, f"Dosya bulunamadı: {it}")
     if not out:
         raise HTTPException(422, "En az bir veri seti seçin.")
+    for f in out:                        # the training process reads them
+        try:
+            check_untrusted_h5(f)
+        except OSError as exc:
+            raise HTTPException(422, str(exc)) from exc
     return out
 
 

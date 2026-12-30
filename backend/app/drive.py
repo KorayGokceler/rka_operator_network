@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .h5safe import UnsafeFile, check_untrusted_h5
 from .library import Library, LibraryError
 from .storage import write_json_atomic
 
@@ -300,6 +301,14 @@ class DriveDownloads:
         if md5 and digest.hexdigest() != md5:
             part.unlink(missing_ok=True)
             raise DriveError("İndirilen dosya Drive’dakiyle aynı değil; yeniden indirin")
+        try:
+            check_untrusted_h5(part)
+        except UnsafeFile as exc:
+            part.unlink(missing_ok=True)
+            raise DriveError(str(exc).replace(part.name, dest.name)) from exc
+        except OSError as exc:
+            part.unlink(missing_ok=True)
+            raise DriveError("İndirilen dosya bir HDF5 veri dosyası değil") from exc
         part.replace(dest)
         it["path"] = str(dest)
 
