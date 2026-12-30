@@ -786,6 +786,10 @@ int run_job(const CliOptions& cli, io::EventEmitter& ev, const StopState& stop, 
     out.remove_tmp();
     ev.error(e.what());
     return e.code;
+  } catch (const io::ConfigError& e) {  // a wrong row of a vector file, found while solving
+    out.remove_tmp();
+    ev.error(e.what());
+    return kExitInput;
   } catch (const std::bad_alloc&) {
     out.remove_tmp();
     ev.error("Bellek yetersiz (std::bad_alloc)");

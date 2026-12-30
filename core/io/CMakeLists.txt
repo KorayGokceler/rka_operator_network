@@ -32,7 +32,7 @@ else()
 endif()
 
 if(RKA_BUILD_TESTS)
-  add_executable(rka_io_tests tests/test_io.cpp tests/test_job_limits.cpp)
+  add_executable(rka_io_tests tests/test_io.cpp tests/test_job_limits.cpp tests/test_initial_guess.cpp)
   target_link_libraries(rka_io_tests PRIVATE rka::io GTest::gtest_main)
   gtest_discover_tests(rka_io_tests DISCOVERY_TIMEOUT 60)
 endif()
