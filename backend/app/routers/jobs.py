@@ -3,14 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import shutil
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from rka_py.io import expand_angles
 
 from .. import geometry_service as gs
 from ..jobs import initial_progress
+from ..results_bundle import write_bundle
 from ..models import MAX_EXCITATIONS, MAX_RCS_SAMPLES, JobConfig, JobCreate
 from ..state import AppState, get_state
 from ..storage import write_json_atomic
@@ -99,6 +105,25 @@ async def list_jobs(request: Request) -> list[dict[str, Any]]:
 async def get_job(jid: str, request: Request) -> dict[str, Any]:
     st = get_state(request)
     return await st.manager.add_warnings(_get(st, jid))
+
+
+@router.get("/{jid}/bundle")
+async def bundle(jid: str, request: Request, mesh: bool = True) -> FileResponse:
+    """Results bundle (zip) of a completed job; ``mesh=false`` leaves the geometry out (results_bundle.py)."""
+    st = get_state(request)
+    job = await st.manager.add_warnings(_get(st, jid))
+    jdir = st.store.job_dir(jid)
+    if job["status"] != "completed" or not (jdir / "result.h5").is_file():
+        raise HTTPException(409, "Sonuç paketi yalnız tamamlanmış işler için var")
+    tmp = Path(tempfile.mkdtemp(prefix="bundle-"))
+    try:
+        path = await asyncio.to_thread(write_bundle, job, jdir, tmp / f"{jid}.zip", mesh, st.settings.version)
+    except (OSError, KeyError, ValueError) as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise HTTPException(500, f"Sonuç paketi yazılamadı ({type(exc).__name__})") from exc
+    name = f"crest-studio-{jid}{'' if mesh else '-geometrisiz'}.zip"
+    return FileResponse(path, media_type="application/zip", filename=name,
+                        background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
 
 
 @router.delete("/{jid}")

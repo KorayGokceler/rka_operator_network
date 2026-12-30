@@ -112,6 +112,7 @@ export function wsUrl(jobId: string, loc: Pick<Location, 'protocol' | 'host'> = 
 
 export const urls = {
   download: (jobId: string) => apiUrl(`/jobs/${encodeURIComponent(jobId)}/results/download`),
+  bundle: (jobId: string, mesh: boolean) => apiUrl(`/jobs/${encodeURIComponent(jobId)}/bundle`, mesh ? undefined : { mesh: 'false' }),
 };
 
 /* -------------------------------------------------------------------- core */

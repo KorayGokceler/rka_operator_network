@@ -31,25 +31,37 @@ export function JobSummary({ job }: { job: Job }) {
   );
 }
 
-/** Menu entry: the complete result file. */
+/** Menu entries: the results bundle (with or without the geometry) and the complete result file. */
 export function DownloadResult({ job }: { job: Job }) {
   const s = useT().results.summary;
   return (
-    <a
-      className="menu-item"
-      href={urls.download(job.id)}
-      download
-      data-testid="download-h5"
-      onClick={
-        isMock
-          ? (e) => {
-              e.preventDefault();
-              fetchResultFile(job.id).then((b) => downloadBlob(b, `${job.id}.h5`), toastError);
-            }
-          : undefined
-      }
-    >
-      {s.download}
-    </a>
+    <>
+      {!isMock && (
+        <>
+          <a className="menu-item" href={urls.bundle(job.id, true)} download data-testid="download-bundle" title={s.bundleHint}>
+            {s.bundle}
+          </a>
+          <a className="menu-item" href={urls.bundle(job.id, false)} download data-testid="download-bundle-bare" title={s.bundleBareHint}>
+            {s.bundleBare}
+          </a>
+        </>
+      )}
+      <a
+        className="menu-item"
+        href={urls.download(job.id)}
+        download
+        data-testid="download-h5"
+        onClick={
+          isMock
+            ? (e) => {
+                e.preventDefault();
+                fetchResultFile(job.id).then((b) => downloadBlob(b, `${job.id}.h5`), toastError);
+              }
+            : undefined
+        }
+      >
+        {s.download}
+      </a>
+    </>
   );
 }

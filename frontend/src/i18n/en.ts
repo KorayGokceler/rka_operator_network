@@ -427,6 +427,10 @@ export const en: Strings = {
     notCompleted: 'This job has not finished yet; its results are not available.',
     tabs: { rcs: 'RCS', currents: 'Surface current', pattern: '3D RCS pattern', convergence: 'Convergence' },
     summary: {
+      bundle: 'Results bundle (.zip)',
+      bundleHint: 'Settings, mesh, result file, CSV, warnings and checksums',
+      bundleBare: 'Bundle without geometry',
+      bundleBareHint: 'For confidential geometry: the mesh is left out',
       title: 'Summary',
       frequency: 'Frequency',
       wavelength: 'Wavelength λ',

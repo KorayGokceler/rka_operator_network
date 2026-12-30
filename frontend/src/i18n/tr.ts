@@ -434,6 +434,10 @@ export const tr = {
     notCompleted: 'Bu iş henüz tamamlanmadı; sonuçlar hazır değil.',
     tabs: { rcs: 'RCS', currents: 'Yüzey akımı', pattern: '3B RCS deseni', convergence: 'Yakınsama' },
     summary: {
+      bundle: 'Sonuç paketi (.zip)',
+      bundleHint: 'Ayarlar, ağ, sonuç dosyası, CSV, uyarılar ve sağlama toplamları',
+      bundleBare: 'Paket, geometri olmadan',
+      bundleBareHint: 'Geometri gizliyse: ağ pakete konmaz',
       title: 'Özet',
       frequency: 'Frekans',
       wavelength: 'Dalga boyu λ',
