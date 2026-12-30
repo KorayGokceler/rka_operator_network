@@ -122,7 +122,7 @@ function renderPage(fam: DemoFamily, opts: { predictFails?: boolean; diff?: (bod
 describe('DesignPage', () => {
   it('without a model shows the geometry morph only and morphs on slider moves', async () => {
     const bodies = renderPage(family([]));
-    const slider = await screen.findByLabelText('Ok açısı (sweep)');
+    const slider = await screen.findByLabelText('Ok açısı');
     expect(screen.getByLabelText('Kanat açıklığı')).toBeInTheDocument();
     expect(await screen.findByTestId('demo-no-model')).toHaveTextContent('eğitilmiş model bulunamadı');
     await waitFor(() => expect(screen.getByTestId('demo-viewer').dataset.nv).toBe('9'));
@@ -151,7 +151,7 @@ describe('DesignPage', () => {
   it('shows prediction errors inline and keeps the sliders usable', async () => {
     renderPage(family([{ path: '/m/run', name: 'run', match: 'exact', loaded: false }]), { predictFails: true });
     expect(await screen.findByTestId('demo-error')).toHaveTextContent('model patladı');
-    expect(screen.getByLabelText('Ok açısı (sweep)')).not.toBeDisabled();
+    expect(screen.getByLabelText('Ok açısı')).not.toBeDisabled();
   });
 
   it('opens the validation examples of the model one after another (Eğitimde olmayan bir tasarım aç)', async () => {

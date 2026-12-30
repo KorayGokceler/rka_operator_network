@@ -238,7 +238,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
 
   const drawer = (
     <>
-      <Section id="design" title={T.design} value={modelInfo?.name ?? T.modelNone}>
+      <Section id="design" title={T.design} value={modelInfo ? bt(fam.name) : T.modelNone}>
         <div className="fieldset">
           <Field label={T.family}>
             <select aria-label={T.family} data-testid="demo-family" value={fam.id} onChange={(e) => props.onFamily(e.target.value)}>
@@ -570,7 +570,7 @@ function DemoFamilyView(props: { initial: OptimizeStart | null; fam: DemoFamily;
                         {T.latency(ms(curData.clientMs))}
                       </span>
                     )}
-                    {i === 0 && model && <ModelNote accuracy={modelInfo?.accuracy} domain={curData?.meta.domain} />}
+                    {i === 0 && model && <ModelNote accuracy={modelInfo?.accuracy} domain={curData?.meta.domain} titled />}
                     {i === 0 && !model && <span data-testid="demo-no-model">{fam.models.length ? T.modelOff : T.noModel}</span>}
                     {i === 0 && curErr && model && (
                       <span className="alert err" role="alert" data-testid="demo-error">

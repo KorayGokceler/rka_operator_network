@@ -7,7 +7,7 @@ import { formatFrequency, formatNumber } from '../lib/format';
  * What stands next to every number of the surrogate: that it is a prediction, the measured test error of its model
  * card (or that there is none), and whether the request is outside what the model was trained on.
  */
-export function ModelNote({ accuracy, domain }: { accuracy?: ModelAccuracy | null; domain?: ModelDomain | null }) {
+export function ModelNote({ accuracy, domain, titled }: { accuracy?: ModelAccuracy | null; domain?: ModelDomain | null; titled?: boolean }) {
   const i18n = useT();
   const T = i18n.model;
   const labels: Record<string, string> = { ...i18n.demo.paramLabels, ...i18n.demo.uav.labels };
@@ -20,7 +20,8 @@ export function ModelNote({ accuracy, domain }: { accuracy?: ModelAccuracy | nul
   return (
     <span className="model-note" data-testid="model-note">
       <span title={accuracy ? T.measuredHint : T.notMeasuredHint}>
-        {T.prediction} · {accuracy ? T.measured(formatNumber(accuracy.rms_db, 2)) : T.notMeasured}
+        {!titled && `${T.prediction} · `}
+        {accuracy ? T.measured(formatNumber(accuracy.rms_db, 2)) : T.notMeasured}
       </span>
       {domain && domain.status !== 'inside' && (
         <span className={domain.status === 'outside' ? 'alert err' : 'alert'} data-testid="model-domain" data-status={domain.status}>

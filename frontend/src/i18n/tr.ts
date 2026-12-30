@@ -814,7 +814,7 @@ export const tr = {
     polTheta: 'θ (dikey)',
     polPhi: 'φ (yatay)',
     paramLabels: {
-      sweep_deg: 'Ok açısı (sweep)',
+      sweep_deg: 'Ok açısı',
       span_scale: 'Kanat açıklığı',
       tail_cant_deg: 'Kuyruk eğimi',
       nose_scale: 'Burun uzunluğu',

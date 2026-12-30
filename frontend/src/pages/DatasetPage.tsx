@@ -300,12 +300,9 @@ export default function DatasetPage() {
                           <td>{t.splits[r.split] ?? r.split}</td>
                           <td className="mono">{formatInt(r.n_unknowns)}</td>
                           <td className="mono small">
-                            {r.frequencies_hz.length} (
-                            {formatFrequency(r.frequencies_hz[0])}–
-                            {formatFrequency(
-                              r.frequencies_hz[r.frequencies_hz.length - 1],
-                            )}
-                            )
+                            {r.frequencies_hz.length === 1
+                              ? formatFrequency(r.frequencies_hz[0])
+                              : `${r.frequencies_hz.length} (${formatFrequency(r.frequencies_hz[0])}–${formatFrequency(r.frequencies_hz[r.frequencies_hz.length - 1])})`}
                           </td>
                           <td className="mono">
                             {r.n_current_excitations || "—"}
