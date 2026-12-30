@@ -1,0 +1,7 @@
+[
+  {"name": "Austin PRIME (closed duct) geometry", "licence": "CC-BY-SA-4.0",
+   "use": "base geometry of the aircraft data sets (downloaded on use, not stored in the repository), validation figures",
+   "attribution": "(c) The University of Texas at Austin, Computational Electromagnetics Group",
+   "url": "https://github.com/UTAustinCEMGroup/AustinCEMBenchmarks",
+   "note": "Meshes, data sets and images adapted from it must carry the same licence and this attribution."}
+]
