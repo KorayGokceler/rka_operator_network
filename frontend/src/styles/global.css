@@ -1525,6 +1525,13 @@ input[type='radio'] {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+.lib-dir .menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .lib-file {
   padding: 6px 12px;
   overflow-wrap: anywhere;

@@ -7,6 +7,12 @@ import { formatBytes } from '../lib/format';
 import { Icon } from './Shell';
 import { Loading, ProgressBar, Spinner } from './ui';
 
+/** The last two parts of a path; the whole path is in the tooltip. */
+export const shortPath = (p: string): string => {
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : p;
+};
+
 export function LibrarySources() {
   const i18n = useT();
   const T = i18n.library;
@@ -61,7 +67,7 @@ export function LibrarySources() {
           <li key={f.path} data-testid="library-folder">
             <div>
               <div className="lib-path" title={f.path}>
-                {f.own ? T.own : f.path}
+                {f.own ? T.own : shortPath(f.path)}
               </div>
               <div className={`small ${f.exists || f.own ? 'muted' : 'warn-text'}`}>
                 {f.exists || f.own ? `${T.files(f.n_files)}${f.n_files ? ` · ${formatBytes(f.size_bytes)}` : ''}` : T.missing}

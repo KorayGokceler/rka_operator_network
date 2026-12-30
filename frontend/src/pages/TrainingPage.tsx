@@ -15,20 +15,21 @@ type Tab = 'runs' | 'new';
 
 function RunItem({ r, on, onClick }: { r: RunSummary; on: boolean; onClick: () => void }) {
   const t = useT().training;
+  // a model file without a training record
+  const imported = r.source === 'external' && r.status === 'unknown';
   return (
     <button type="button" className={`list-item tr-run-item ${on ? 'on' : ''}`} onClick={onClick} data-testid="run-item">
       <div className="stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
         <div className="row" style={{ gap: 6 }}>
           <span className="t mono tr-ellipsis">{r.name}</span>
           <span className="spacer" />
-          <RunStatusBadge s={r.status} />
+          {!imported && <RunStatusBadge s={r.status} />}
         </div>
         {r.total_steps ? <ProgressBar fraction={Math.min(1, r.step / r.total_steps)} ok={r.status === 'finished'} /> : null}
         <div className="small faint tr-ellipsis">
-          {formatInt(r.step)}
-          {r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''} {t.stepUnit}
+          {!imported && `${formatInt(r.step)}${r.total_steps ? ` / ${formatInt(r.total_steps)}` : ''} ${t.stepUnit}`}
           {isActive(r.status) && r.eta_s != null ? ` · ${formatShortDuration(r.eta_s)}` : ''}
-          {r.source === 'external' ? ` · ${t.external}` : ''}
+          {r.source === 'external' ? `${imported ? '' : ' · '}${t.external}` : ''}
         </div>
       </div>
     </button>

@@ -33,6 +33,9 @@ bağlantısı yalnızca sizin Google hesabınızla açıldığı için anahtar i
 **TRUBA_DOSYA** alanına bir dosya adı yazılırsa (ör. `uav2_egitim.h5`) hücre bir TRUBA komutu yazar ve dosyayı doğrudan bu
 makinenin diskine alır; Drive aktarımı beklenmez.
 
+**HF_DOSYA** alanına yazılırsa dosyayı Hugging Face'teki gizli deponuzdan (`rka-veri`) indirir. Token: Colab gizli değişkeni
+`HF_TOKEN`, yoksa hücre sorar.
+
 Hücreyi tekrar çalıştırmak güvenlidir: eski arayüz süreci durdurulup yenisi başlatılır.
 """
 
@@ -42,6 +45,7 @@ DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
 TRUBA_DOSYA = ""  #@param {type:"string"}
+HF_DOSYA = ""  #@param {type:"string"}
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"
 
 import os, sys, subprocess, time, json, shutil, signal, urllib.request, multiprocessing
@@ -181,11 +185,33 @@ step("arayüz hazır")
 
 # 5b) TRUBA'dan doğrudan bu makinenin diskine dosya (Drive gerekmez); sonra Drive'a yedek
 LOCAL_DATA = "/content/data"
-if IN_COLAB and TRUBA_DOSYA.strip():
+if IN_COLAB and (TRUBA_DOSYA.strip() or HF_DOSYA.strip()):
     sys.path.insert(0, f"{ROOT}/cluster/truba")
-    from colab_receive import receive
-    src = receive(LOCAL_DATA, TRUBA_DOSYA.strip())
-    dst, size = os.path.join(DRIVE_DATA, TRUBA_DOSYA.strip()), os.path.getsize(src)
+    if HF_DOSYA.strip():   # Hugging Face'teki gizli depodan (cluster/truba/send_hf.sh gönderir)
+        src = os.path.join(LOCAL_DATA, HF_DOSYA.strip())
+        if not os.path.exists(src):
+            token = ""
+            try:
+                from google.colab import userdata
+                token = userdata.get("HF_TOKEN") or ""
+            except Exception:
+                pass
+            if not token:
+                from getpass import getpass
+                token = getpass("Hugging Face token (hf_…): ")
+            try:
+                import huggingface_hub   # noqa: F401
+            except ImportError:
+                sh("pip install -q huggingface_hub")
+            from huggingface_hub import HfApi
+            from hf_copy import download
+            src = download(HF_DOSYA.strip(), LOCAL_DATA, api=HfApi(token=token.strip()),
+                           say=lambda t: print("\r" + t.ljust(70), end="", flush=True))
+            print()
+    else:
+        from colab_receive import receive
+        src = receive(LOCAL_DATA, TRUBA_DOSYA.strip())
+    dst, size = os.path.join(DRIVE_DATA, os.path.basename(src)), os.path.getsize(src)
     step(f"dosya hazır: {src} ({size / 1e9:.1f} GB)")
     if DRIVE_OK and not os.path.exists(dst) and shutil.disk_usage("/content").free > 2 * size:
         subprocess.Popen(["nice", "-n", "19", "sh", "-c", 'cp "$1" "$2.part" && mv "$2.part" "$2"', "sh", src, dst],

@@ -552,7 +552,7 @@ export const tr = {
     runs: 'Eğitimler',
     noRuns: 'Henüz eğitim yok. “Yeni eğitim” düğmesiyle başlatın.',
     pickRun: 'Soldan bir eğitim seçin.',
-    external: 'dışarıda başlatıldı',
+    external: 'dışarıdan eklendi',
     status: {
       starting: 'Başlıyor',
       staging: 'Veri kopyalanıyor',

@@ -545,7 +545,7 @@ export const en: Strings = {
     runs: 'Runs',
     noRuns: 'No training runs yet. Start one from the “New run” button.',
     pickRun: 'Select a run on the left.',
-    external: 'started externally',
+    external: 'added from outside',
     status: {
       starting: 'Starting',
       staging: 'Copying data',

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { getT, useT } from '../../i18n';
 import type { TrainingFile } from '../../api/training';
+import { shortPath } from '../Library';
 import { formatBytes, formatInt } from '../../lib/format';
 
 
@@ -77,7 +78,7 @@ export function ShardPicker(props: {
             <div key={folder} className="tr-shard-group">
               <div className="tr-shard-folder">
                 <span className="mono small tr-ellipsis" title={folder}>
-                  {folder}
+                  {shortPath(folder)}
                 </span>
                 <span className="spacer" />
                 {files.length > 1 && (
