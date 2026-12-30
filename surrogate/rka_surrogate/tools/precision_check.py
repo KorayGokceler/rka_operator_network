@@ -123,7 +123,7 @@ def main(argv=None):
     if a.ckpt:
         from ..data import RcsDataset, collate
         from ..train import RcsLightning, find_checkpoint
-        mod = RcsLightning.load_from_checkpoint(find_checkpoint(a.ckpt), map_location="cpu")
+        mod = RcsLightning.load_from_checkpoint(find_checkpoint(a.ckpt), map_location="cpu", weights_only=True)
         cfg = mod.cfg
         dc = dict(cfg["data"], shards=a.shards or cfg["data"]["shards"])
         if a.cache_dir:

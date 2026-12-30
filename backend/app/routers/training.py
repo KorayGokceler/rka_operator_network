@@ -98,6 +98,28 @@ def _errors(errs: list[str]) -> HTTPException:
     return HTTPException(422, "Ayarlar geçersiz — " + "; ".join(errs[:12]) + (" …" if len(errs) > 12 else ""))
 
 
+def _init_from(request: Request, value: str) -> str:
+    """train.init_from as an absolute path. Only a .ckpt file or a training folder inside the model folders is taken
+    (a relative value is read from the first model folder)."""
+    m = manager(request)
+    roots = m.roots
+    p = Path(value).expanduser()
+    if not p.is_absolute():
+        p = m.root / p
+    try:
+        p = p.resolve()
+        if p.is_dir():
+            ckpts = [*p.glob("best-*.ckpt"), *p.glob("last.ckpt")]
+        else:
+            ckpts = [p] if p.is_file() and p.suffix == ".ckpt" else []
+        ok = bool(ckpts) and all(ds.inside(c, roots) for c in [p, *ckpts])
+    except (OSError, ValueError):
+        ok = False
+    if not ok:
+        raise _errors(["train.init_from: model klasörlerindeki bir .ckpt dosyası ya da eğitim klasörü olmalı"])
+    return str(p)
+
+
 def _prepare(request: Request, preset: str, variant: Optional[str], device: str, shards: list[str],
              config: Optional[dict[str, Any]], held_out: Optional[list[int]]) -> tuple[dict, dict, dict, dict]:
     """(validated config, baseline, dataset facts, staging plan) of a start / probe request."""
@@ -124,7 +146,13 @@ def _prepare(request: Request, preset: str, variant: Optional[str], device: str,
         cfg["data"]["train_freq_indices"] = keep
     plan = at.staging_plan(shards, get_state(request).settings)
     cfg["data"]["shards"] = [f["dst"] for f in plan["files"]]
+    if cfg.get("train", {}).get("init_from"):
+        cfg["train"]["init_from"] = _init_from(request, str(cfg["train"]["init_from"]))
     cd = cfg["data"].get("cache_dir")
+    if cd and Path(str(cd)).is_absolute():
+        st = get_state(request).settings
+        if not ds.inside(Path(str(cd)), [at.cache_dir(st), Path(st.data_dir)]):
+            raise _errors([f"data.cache_dir: uygulamanın önbellek ya da veri klasörünün içinde olmalı ({at.cache_dir(st)})"])
     if not cd or not Path(str(cd)).is_absolute() or at.is_slow_fs(Path(str(cd))):
         cfg["data"]["cache_dir"] = str(at.cache_dir(get_state(request).settings))
     return cfg, baseline, facts, plan

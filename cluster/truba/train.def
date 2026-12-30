@@ -3,10 +3,10 @@
 # repo checkout on PYTHONPATH, so `git pull` is enough after code changes (no rebuild).
 #   bash cluster/truba/setup_train_env.sh          # builds ~/containers/rka_train.sif on a debug node
 Bootstrap: docker
-From: pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+From: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
 
 %post
-    python -m pip install --no-cache-dir "pytorch-lightning>=2.2,<2.6" h5py scipy pyyaml tensorboard pytest
+    python -m pip install --no-cache-dir "pytorch-lightning>=2.6,<2.7" h5py scipy pyyaml tensorboard pytest
 
 %environment
     export PYTHONNOUSERSITE=1
