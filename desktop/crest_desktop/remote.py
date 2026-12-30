@@ -2,7 +2,9 @@
 
 ``Remote.connect`` copies this installation to the server, installs its Python packages there, starts it and opens a
 tunnel. The server listens on its own 127.0.0.1 only; nothing is opened to the internet. It keeps running when the
-window closes, so a training run goes on. Uses the ``ssh`` program of the system and the user's own keys."""
+window closes, so a training run goes on. Uses the ``ssh`` program of the system and the user's own keys: the first
+connection records the server's host key (``accept-new``), a changed one is refused. What the server answers is data
+only; the access key it returns is checked before it is used."""
 from __future__ import annotations
 
 import hashlib
@@ -25,6 +27,7 @@ NEED_GB = 12                                      # PyTorch with CUDA and the ot
 SCRIPT = Path(__file__).with_name("remote.sh")
 PARTS = ("backend", "python", "surrogate", "frontend/dist", "linux")
 SKIP = {"__pycache__", "tests", "data", ".pytest_cache", "node_modules"}
+KEY = re.compile(r"[A-Za-z0-9_-]{24,200}")             # what remote.sh makes
 TARGET = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.:_-]*")
 #: messages of ssh -> what to do
 HINTS = (("Permission denied", "Sunucu anahtarı kabul etmedi. Kullanıcı adını ve anahtar dosyasını denetleyin."),
@@ -84,7 +87,9 @@ class Remote:
         exe = shutil.which("ssh")
         if not exe:
             raise RemoteError("Bu bilgisayarda ssh programı yok. Windows Ayarlar, İsteğe bağlı özellikler bölümünden OpenSSH İstemcisi’ni ekleyin.")
+        # no agent or display forwarding, whatever the user's ssh configuration says: the server is often a rented one
         cmd = [exe, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
+               "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "PermitLocalCommand=no",
                "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", *options]
         if self.port:
             cmd += ["-p", str(self.port)]
@@ -124,7 +129,8 @@ class Remote:
         info = self.step("probe", app)
         self.gpu = info.get("gpu", "")
         check()
-        if info.get("env") != "ready" and int(info.get("free_gb") or 0) < NEED_GB:
+        free = info.get("free_gb") or "0"
+        if info.get("env") != "ready" and (int(free) if free.isdigit() else 0) < NEED_GB:
             raise RemoteError(f"Sunucuda yer az: {info.get('free_gb')} GB boş, kurulum için en az {NEED_GB} GB gerekli")
         if info.get("app") != "ready":
             say(f"Uygulama gönderiliyor ({len(archive) / 1e6:.0f} MB)")
@@ -135,7 +141,9 @@ class Remote:
             self.step("setup", app, timeout=3600)
         check()
         say("Uygulama başlatılıyor")
-        key = self.step("start", app, str(PORT), str(DRIVE_PORT))["key"]
+        key = self.step("start", app, str(PORT), str(DRIVE_PORT), timeout=200).get("key", "")
+        if not KEY.fullmatch(key):
+            raise RemoteError("Sunucudan beklenmeyen bir yanıt geldi (erişim anahtarı okunamadı)")
         lp = self._open_tunnel()
         end = time.monotonic() + 90
         while time.monotonic() < end:
