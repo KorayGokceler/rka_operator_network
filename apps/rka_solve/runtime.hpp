@@ -6,6 +6,12 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#ifdef _WIN32
+#include <io.h>
+#include <stdlib.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace rka_solve {
 
@@ -45,6 +51,22 @@ public:
       std::error_code ec;
       std::filesystem::remove(tmp_, ec);
     }
+  }
+  // For std::terminate: no allocation and no waiting (the thread that holds the lock may never release it).
+  // Windows cannot remove an open file: there the descriptors of the libraries are closed first (all but `keep_fd` and
+  // the standard streams), so only call this when the process ends right afterwards.
+  void discard_now([[maybe_unused]] int keep_fd) noexcept {
+    const std::unique_lock<std::mutex> lk(m_, std::try_to_lock);
+    if (!lk.owns_lock() || tmp_.empty()) return;
+#ifdef _WIN32
+    if (_unlink(tmp_.c_str()) == 0) return;
+    (void)_set_invalid_parameter_handler([](const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t) {});
+    for (int fd = 3; fd < 512; ++fd)
+      if (fd != keep_fd) (void)_close(fd);
+    (void)_unlink(tmp_.c_str());
+#else
+    (void)::unlink(tmp_.c_str());
+#endif
   }
   // Atomically publish the temporary file as `final_path`.
   void commit(const std::string& final_path) {

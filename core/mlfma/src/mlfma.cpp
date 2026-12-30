@@ -270,12 +270,12 @@ public:
     os << "[mlfma] N=" << asmb->size() << " levels=" << tree.n_levels() << " leaf_boxes=" << tree.leaf().code.size() << " near nnz=" << nnz_near << " ("
        << static_cast<double>(nnz_near) / static_cast<double>(asmb->size()) << "/row)  protrusion=" << prot * k / (2 * PI) << " lambda\n";
     for (const auto& li : levels_info()) {
-      std::snprintf(buf, sizeof buf, "[mlfma]   level %2d edge %8.3f lambda  L=%3d  samples=%6zu  boxes=%8lld  IL=%10lld  vecs=%3d  %s (noise %.1e)\n", li.level,
+      (void)std::snprintf(buf, sizeof buf, "[mlfma]   level %2d edge %8.3f lambda  L=%3d  samples=%6zu  boxes=%8lld  IL=%10lld  vecs=%3d  %s (noise %.1e)\n", li.level,
                     li.edge * k / (2 * PI), li.L, li.samples, static_cast<long long>(li.boxes), static_cast<long long>(li.interactions), li.translation_vectors,
                     li.double_precision ? "double" : "single", li.noise_ratio);
       os << buf;
     }
-    std::snprintf(buf, sizeof buf, "[mlfma] setup: tree %.2fs leaf %.2fs near %.2fs translation %.2fs patterns %.2fs total %.2fs\n", st.tree, st.leaf_data,
+    (void)std::snprintf(buf, sizeof buf, "[mlfma] setup: tree %.2fs leaf %.2fs near %.2fs translation %.2fs patterns %.2fs total %.2fs\n", st.tree, st.leaf_data,
                   st.near_field, st.translation, st.patterns, st.total);
     os << buf;
     print_memory(os);
@@ -285,7 +285,7 @@ public:
     auto mb = [](std::size_t b) { return static_cast<double>(b) / 1048576.0; };
     char buf[1024];
     const double N = static_cast<double>(asmb->size());
-    std::snprintf(buf, sizeof buf,
+    (void)std::snprintf(buf, sizeof buf,
                   "[mlfma] memory [MiB]: near field %.1f | leaf geometry %.1f | patterns out %.1f | patterns in %.1f | translation %.1f | interpolation %.1f | "
                   "tree %.1f | work %.1f | TOTAL %.1f (%.0f bytes/unknown)\n",
                   mb(m.near_field), mb(m.leaf_geometry), mb(m.patterns_out), mb(m.patterns_in), mb(m.translation), mb(m.interpolation), mb(m.tree), mb(m.work),

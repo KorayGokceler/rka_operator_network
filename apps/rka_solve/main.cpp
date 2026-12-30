@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <new>
 #include <string>
 #include <thread>
 
@@ -17,6 +19,11 @@
 namespace {
 
 rka_solve::StopState g_stop;
+#ifdef _WIN32
+constexpr const char* kNullDevice = "NUL";
+#else
+constexpr const char* kNullDevice = "/dev/null";
+#endif
 static_assert(std::atomic<int>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
 
 void on_signal(int sig) {
@@ -25,9 +32,50 @@ void on_signal(int sig) {
 }
 
 void usage() {
-  std::fprintf(stderr,
+  (void)std::fprintf(stderr,
                "usage: rka_solve --config job.json --output result.h5 [--threads N]\n"
                "       rka_solve --version\n");
+}
+
+// ---- last resort: std::terminate.  An exception cannot leave a parallel region (OpenMP): when memory runs out inside
+// one, the process ends here.  Only write(2) and unlink: no allocation, no locks that could be waited for.
+int g_event_fd = -1;
+rka_solve::OutputGuard* g_output = nullptr;
+std::atomic_flag g_terminating = ATOMIC_FLAG_INIT;
+
+void write_event_line(const char* line) noexcept {
+  std::size_t left = std::strlen(line);
+  while (left > 0) {
+#ifdef _WIN32
+    const int n = _write(g_event_fd, line, static_cast<unsigned>(left));
+#else
+    const ssize_t n = ::write(g_event_fd, line, left);
+#endif
+    if (n <= 0) return;
+    line += n;
+    left -= static_cast<std::size_t>(n);
+  }
+}
+
+[[noreturn]] void on_terminate() noexcept {
+  if (g_terminating.test_and_set())  // another thread is reporting and will end the process
+    for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+  const char* line = "{\"event\":\"error\",\"message\":\"Çözücü beklenmedik biçimde durdu\"}\n";
+  if (const std::exception_ptr ep = std::current_exception()) {
+    try {
+      std::rethrow_exception(ep);
+    } catch (const std::bad_alloc&) {
+      line = "{\"event\":\"error\",\"message\":\"Bellek yetersiz (std::bad_alloc)\"}\n";
+    } catch (const std::exception& e) {
+      (void)std::fputs("[rka_solve] ", stderr);
+      (void)std::fputs(e.what(), stderr);
+      (void)std::fputs("\n", stderr);
+    } catch (...) {  // unknown type: the general message stands
+    }
+  }
+  if (g_output) g_output->discard_now(g_event_fd);
+  write_event_line(line);
+  std::_Exit(rka_solve::kExitRuntime);
 }
 
 }  // namespace
@@ -39,8 +87,10 @@ int main(int argc, char** argv) {
   // so that stray prints of any library end up in the log instead of corrupting the event stream.
   int ev_fd = dup(STDOUT_FILENO);
   if (ev_fd < 0) return rka_solve::kExitRuntime;
-  dup2(STDERR_FILENO, STDOUT_FILENO);
+  // without a usable stderr (started without one) the stray prints go nowhere
+  if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0 && !std::freopen(kNullDevice, "w", stdout)) return rka_solve::kExitRuntime;
   std::FILE* ev_file = fdopen(ev_fd, "w");
+  if (!ev_file) return rka_solve::kExitRuntime;
   rka::io::EventEmitter ev(ev_file);
 
   rka_solve::CliOptions cli;
@@ -69,13 +119,13 @@ int main(int argc, char** argv) {
       if (v.empty() || *end != '\0' || n < 0 || n > 4096) bad = true;
       else cli.threads = static_cast<int>(n);
     } else if (a == "--version") {
-      std::fprintf(ev_file, "rka_solve %s\n", RKA_SOLVER_VERSION);
+      (void)std::fprintf(ev_file, "rka_solve %s\n", RKA_SOLVER_VERSION);
       return 0;
     } else if (a == "--help" || a == "-h") {
       usage();
       return 0;
     } else {
-      std::fprintf(stderr, "unknown argument: %s\n", a.c_str());
+      (void)std::fprintf(stderr, "unknown argument: %s\n", a.c_str());
       bad = true;
     }
   }
@@ -96,10 +146,13 @@ int main(int argc, char** argv) {
   sigemptyset(&sa.sa_mask);
   sigaction(SIGTERM, &sa, nullptr);
   sigaction(SIGINT, &sa, nullptr);
-  signal(SIGPIPE, SIG_IGN);
+  (void)signal(SIGPIPE, SIG_IGN);
 #endif
 
   rka_solve::OutputGuard out;
+  g_event_fd = ev_fd;
+  g_output = &out;
+  std::set_terminate(on_terminate);
   std::atomic<bool> finished{false};
   std::atomic_flag cancel_reported = ATOMIC_FLAG_INIT;
 
@@ -138,6 +191,6 @@ int main(int argc, char** argv) {
   }
   finished = true;
   watchdog.join();
-  std::fflush(ev_file);
+  (void)std::fflush(ev_file);
   std::_Exit(code);  // skips static destructors of OpenMP/HDF5 (fast and safe: everything is flushed)
 }

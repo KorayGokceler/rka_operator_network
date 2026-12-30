@@ -106,7 +106,7 @@ std::uint64_t available_memory_bytes() {
 
 std::string fmt_bytes(double b) {
   char buf[64];
-  std::snprintf(buf, sizeof buf, "%.1f GB", b / 1e9);
+  (void)std::snprintf(buf, sizeof buf, "%.1f GB", b / 1e9);
   return buf;
 }
 
@@ -296,7 +296,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
   opt.restart = c.cfg.restart;
   // MLFMA + EFIE needs a long Krylov memory (core/mlfma/README.md): enforce restart >= 100.
   if (c.method == "mlfma" && c.form_name == "EFIE" && opt.restart < 100) {
-    std::fprintf(stderr, "rka_solve: EFIE + MLFMA: GMRES restart %d -> 100\n", opt.restart);
+    (void)std::fprintf(stderr, "rka_solve: EFIE + MLFMA: GMRES restart %d -> 100\n", opt.restart);
     opt.restart = 100;
   }
   opt.stop_flag = &c.stop.flag;
@@ -343,7 +343,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
           resid = res.final_rel_residual;
           if (!res.converged) {
             ++n_unconverged;
-            std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations\n", e0 + i, resid, its);
+            (void)std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations\n", e0 + i, resid, its);
           }
         }
         if (hist.empty()) hist.push_back(resid);
@@ -353,7 +353,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
       }
     }
     if (n_unconverged)
-      std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
+      (void)std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
     return;
   }
 
@@ -378,7 +378,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
     if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
     if (!res.converged) {
       ++n_unconverged;
-      std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations%s\n", e,
+      (void)std::fprintf(stderr, "[rka_solve] excitation %zu did not converge: residual %.3e after %d iterations%s\n", e,
                    res.final_rel_residual, res.iterations, res.breakdown ? " (breakdown)" : "");
     }
     prev_x[ip] = x;
@@ -391,7 +391,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
     emit_excitation_done(c, e, res.iterations, res.final_rel_residual, seconds_since(te));
   }
   if (n_unconverged)
-    std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
+    (void)std::fprintf(stderr, "[rka_solve] WARNING: %d of %zu excitations did not reach tol=%g\n", n_unconverged, n_exc, c.cfg.tol);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -637,7 +637,7 @@ static int run_inner(Ctx& c) {
     throw JobError(kExitInput, std::string("Ağ dosyası okunamadı: ") + e.what());
   }
   geometry::PreparedMesh& pm = *pm_opt;  // not moved from here on (Assembler keeps references)
-  for (const auto& w : pm.warnings) std::fprintf(stderr, "[rka_solve] mesh warning: %s\n", w.c_str());
+  for (const auto& w : pm.warnings) (void)std::fprintf(stderr, "[rka_solve] mesh warning: %s\n", w.c_str());
   const index_t N = pm.rwg.size();
   if (pm.stats.n_triangles == 0 || N == 0)
     throw JobError(kExitInput, "Ağda çözülecek bilinmeyen yok (kapalı/kenar paylaşan üçgen bulunamadı)");
@@ -671,7 +671,7 @@ static int run_inner(Ctx& c) {
   if (c.method == "auto") {
     c.method = N <= 15000 ? "mom" : "mlfma";
     if (c.method == "mlfma" && !have_mlfma) {
-      std::fprintf(stderr, "[rka_solve] MLFMA bu derlemede yok; yoğun MoM'a düşülüyor (N=%lld)\n", static_cast<long long>(N));
+      (void)std::fprintf(stderr, "[rka_solve] MLFMA bu derlemede yok; yoğun MoM'a düşülüyor (N=%lld)\n", static_cast<long long>(N));
       c.method = "mom";
     }
   }
@@ -700,7 +700,7 @@ static int run_inner(Ctx& c) {
   if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" ? "sai" : "block_jacobi");
   if (c.solver_type == "direct" || c.solver_type == "none") c.precond = "none";
   if (c.guess && c.solver_type == "direct")
-    std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");
+    (void)std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");
 
   // ---- setup event (MLFMA emits its own once the octree exists: levels/memory are known only then)
   if (c.method == "mom") {

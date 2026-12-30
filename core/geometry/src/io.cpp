@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -15,15 +16,19 @@ namespace rka::geometry {
 
 namespace {
 
+struct CloseFile {
+  void operator()(std::FILE* f) const { (void)std::fclose(f); }  // files being read: nothing is lost on error
+};
+using File = std::unique_ptr<std::FILE, CloseFile>;
+
 std::string slurp(const std::string& path) {
-  std::FILE* f = std::fopen(path.c_str(), "rb");
+  File f(std::fopen(path.c_str(), "rb"));
   if (!f) throw std::runtime_error("cannot open mesh file: " + path);
-  std::fseek(f, 0, SEEK_END);
-  const long sz = std::ftell(f);
-  std::fseek(f, 0, SEEK_SET);
-  std::string s(static_cast<std::size_t>(std::max(0L, sz)), '\0');
-  const std::size_t rd = s.empty() ? 0 : std::fread(s.data(), 1, s.size(), f);
-  std::fclose(f);
+  long sz = -1;
+  if (std::fseek(f.get(), 0, SEEK_END) == 0) sz = std::ftell(f.get());
+  if (sz < 0 || std::fseek(f.get(), 0, SEEK_SET) != 0) throw std::runtime_error("cannot read mesh file: " + path);
+  std::string s(static_cast<std::size_t>(sz), '\0');
+  const std::size_t rd = s.empty() ? 0 : std::fread(s.data(), 1, s.size(), f.get());
   if (rd != s.size()) throw std::runtime_error("short read on mesh file: " + path);
   return s;
 }
@@ -430,11 +435,12 @@ TriangleMesh load_mesh(const std::string& path, double scale) {
 }
 
 void write_obj(const std::string& path, const TriangleMesh& mesh) {
-  std::FILE* f = std::fopen(path.c_str(), "w");
+  File f(std::fopen(path.c_str(), "w"));
   if (!f) throw std::runtime_error("cannot write " + path);
-  for (const Vec3& v : mesh.vertices) std::fprintf(f, "v %.17g %.17g %.17g\n", v[0], v[1], v[2]);
-  for (const Tri& t : mesh.triangles) std::fprintf(f, "f %d %d %d\n", t[0] + 1, t[1] + 1, t[2] + 1);
-  std::fclose(f);
+  for (const Vec3& v : mesh.vertices) (void)std::fprintf(f.get(), "v %.17g %.17g %.17g\n", v[0], v[1], v[2]);
+  for (const Tri& t : mesh.triangles) (void)std::fprintf(f.get(), "f %d %d %d\n", t[0] + 1, t[1] + 1, t[2] + 1);
+  const bool failed = std::ferror(f.get()) != 0;  // a full disk shows here or when the buffer is flushed by fclose
+  if (std::fclose(f.release()) != 0 || failed) throw std::runtime_error("cannot write " + path);
 }
 
 }  // namespace rka::geometry
