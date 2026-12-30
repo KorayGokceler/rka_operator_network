@@ -92,7 +92,7 @@ operator setup + M matvecs). Applying the identity (M = N) dumps the dense matri
 ## stdout events (JSON Lines)
 
 ```jsonc
-{"event":"start","version":"0.1.0","threads":4}
+{"event":"start","version":"0.2.0","threads":4}
 {"event":"mesh","n_vertices":1234,"n_triangles":2464,"n_unknowns":3696,"closed":true,
  "max_edge_wavelengths":0.098,"bbox_min":[..],"bbox_max":[..]}
 {"event":"setup","method":"mlfma","formulation":"CFIE","levels":7,"memory_bytes":123456}

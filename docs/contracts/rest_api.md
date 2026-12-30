@@ -5,7 +5,7 @@ Frontend dev server (Vite, port 5173) proxies `/api` (including WebSocket) to th
 Errors: HTTP status + `{"detail": "..."}`.
 
 ## System
-- `GET /api/health` → `{"status":"ok","version":"0.1.0","solver":"real"|"mock"|"none"}`
+- `GET /api/health` → `{"status":"ok","version":"0.2.0","solver":"real"|"mock"|"none"}`
 - `GET /api/system` → `{"cpu_count":4,"memory_total_bytes":..,"memory_available_bytes":..}`
 
 ## Geometries

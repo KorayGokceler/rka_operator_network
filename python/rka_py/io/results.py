@@ -260,7 +260,7 @@ def write_result(
     residuals: Optional[Sequence[Sequence[float]]] = None,
     currents: Optional[Mapping[int, np.ndarray]] = None,
     coefficients: Optional[Mapping[int, np.ndarray]] = None,
-    solver_version: str = "0.1.0",
+    solver_version: str = "0.2.0",
 ) -> Path:
     """Write a contract-compliant result file.
 

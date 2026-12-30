@@ -44,7 +44,7 @@ export function buildTimeline(input: TimelineInput): { events: TimedEvent[]; tot
   const push = (t: number, ev: SolverEvent) => events.push({ t, ev });
 
   push(0, { event: 'status', status: 'running' });
-  push(0.05, { event: 'start', version: '0.1.0', threads: 4 });
+  push(0.05, { event: 'start', version: '0.2.0', threads: 4 });
   push(0.3, { event: 'mesh', ...mesh });
   const setup = setupFor(config, mesh);
   push(0.5, { event: 'setup', ...setup });

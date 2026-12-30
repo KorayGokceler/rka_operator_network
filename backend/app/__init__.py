@@ -13,4 +13,4 @@ PYTHON_DIR = REPO_ROOT / "python"
 if importlib.util.find_spec("rka_py") is None and str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

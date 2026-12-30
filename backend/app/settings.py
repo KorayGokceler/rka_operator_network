@@ -130,7 +130,7 @@ class Settings:
     require_token: bool = False               # ask for the key on loopback too (servers with several users)
     trust_local_proxy: bool = False           # loopback proxy with its own login (Colab) passes without the key
     allow_no_token: bool = False              # serve other computers without a key
-    version: str = "0.1.0"
+    version: str = "0.2.0"
 
     @property
     def solver_kind(self) -> str:

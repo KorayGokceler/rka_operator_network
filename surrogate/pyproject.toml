@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rka_surrogate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Neural-operator surrogate for PEC RCS: predicts RWG surface-current coefficients, RCS via the far-field integral"
 requires-python = ">=3.10"
 # torch: no pin, Colab / the GPU decide the build; TensorBoard logs are the training curves of the web UI

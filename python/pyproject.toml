@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rka_py"
-version = "0.1.0"
+version = "0.2.0"
 description = "RKA PEC RCS solver: Python reference solutions, geometry generation and I/O"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24,<3", "scipy>=1.10,<2", "h5py>=3.8,<4"]
