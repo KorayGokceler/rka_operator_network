@@ -1,5 +1,6 @@
 """CAD (STEP / IGES) import: units, healing, solid fusion, mesh-level hole repair."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,8 +24,8 @@ from rka_py.geometry import (  # noqa: E402
 from rka_py.geometry import cad as cadmod  # noqa: E402
 
 PYTHON_DIR = str(Path(__file__).resolve().parents[1])
-AUSTIN = Path("/tmp/claude-0/-home-user-rka-operator-network/c47570cc-716b-5ff4-ae7b-2bda5f4c0316/"
-              "scratchpad/cad/Closed-Duct_PRIME_model_s7.igs")
+# Austin PRIME IGES, not stored in the repository: set RKA_TEST_CAD to its path to run the tests that need it.
+AUSTIN = Path(os.environ.get("RKA_TEST_CAD") or "not-set")
 
 
 def _write(path: Path, build) -> Path:
@@ -355,7 +356,7 @@ def test_mesh_algorithms_produce_closed_meshes(tmp_path, alg):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not AUSTIN.is_file(), reason="Austin PRIME IGES test file not available")
+@pytest.mark.skipif(not AUSTIN.is_file(), reason="Austin PRIME IGES test file not available (set RKA_TEST_CAD)")
 def test_austin_prime_iges(tmp_path):
     healed = tmp_path / "healed.brep"
     v, t, rep = import_cad(str(AUSTIN), 0.35, healed_path=str(healed))

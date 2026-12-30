@@ -21,3 +21,5 @@ include = ["rka_py", "rka_py.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: slow tests (large meshes, CAD)"]
+addopts = "--strict-markers"

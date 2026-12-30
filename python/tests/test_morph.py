@@ -1,4 +1,7 @@
 """Aircraft morphing (fixed topology), validity checks and region detection (synthetic stand-in aircraft)."""
+import os
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -153,11 +156,9 @@ def test_refine_long_edges_keeps_mesh_closed(base):
 
 @pytest.mark.slow
 def test_prime_regions_and_extremes():
-    from pathlib import Path
-    cad = Path("/tmp/claude-0/-home-user-rka-operator-network/c47570cc-716b-5ff4-ae7b-2bda5f4c0316/scratchpad/cad/"
-               "Closed-Duct_PRIME_model_s7.igs")
+    cad = Path(os.environ.get("RKA_TEST_CAD") or "not-set")
     if not cad.is_file():
-        pytest.skip("PRIME IGES not available")
+        pytest.skip("PRIME IGES not available (set RKA_TEST_CAD)")
     from rka_py.geometry import import_cad
     v, t, _ = import_cad(str(cad), 0.012, 0.0155)
     m = AircraftMorph(v, t)
