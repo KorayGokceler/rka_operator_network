@@ -3,8 +3,8 @@
 Reads <dir>/request.json ({config, device, threads, max_designs}), builds the training dataset of a few train
 designs (features land in the shared feature cache, so the real run reuses them), then
 
-* GPU: real forward + backward + optimiser (train.optimizer) steps at batch 1, 2, 4, 8 (model.arch=abupt: at most the
-  preset batch, the paper's batch 1 is an accuracy choice; with train.ff_every > 0 the first step is a full all-RWG
+* GPU: real forward + backward + optimiser (train.optimizer) steps at batch 1, 2, 4, 8 (model.arch=abupt, and model.decoder=query at
+  batch 1: at most the preset batch, which is an accuracy choice; with train.ff_every > 0 the first step is a full all-RWG
   step, the memory peak of that architecture) until the reserved memory exceeds 75 % of the free
   memory or CUDA runs out of memory (then backs off; with grad_checkpoint, fewer excitations per item, smaller
   exc_chunk when even batch 1 does not fit) -- the approach of the "Bellek denemesi" cell of the PRIME notebook;
@@ -162,7 +162,8 @@ class Probe:
             E, chunk, gck = E0, chunk0, gc0
             best = None
             attempts = 0
-            batches = tuple(b for b in BATCHES if b <= max(1, B0)) if abupt else BATCHES
+            capped = abupt or (mc.get("decoder") == "query" and B0 == 1)      # as in autotune.tune
+            batches = tuple(b for b in BATCHES if b <= max(1, B0)) if capped else BATCHES
             while best is None and attempts < 6:
                 attempts += 1
                 for k, B in enumerate(batches):
