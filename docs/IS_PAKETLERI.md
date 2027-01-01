@@ -220,4 +220,4 @@ ve adım süresi GPU'da ölçülür. İşlemcide küçültülmüş adımdan hesa
 
 | Paket | Tarih | Sonuç | Commit |
 |---|---|---|---|
-| - | | henüz başlanmadı | |
+| A1 | 1 Ocak 2027 | Ölçütler tuttu. Test tasarımlarında akım hatası %25,3, eski başlıkta %31,7 (küçük veri, 3 tohum): [dogrusal_baslik.md](research/dogrusal_baslik.md). Akım her bilinmeyende doğrudan okunabiliyor | a806730, 866af44 |

@@ -30,7 +30,16 @@ Model seçimi yalnız doğrulama bölümüyle yapıldı:
 | `film` | 32,4 ± 0,8 | 31,2 ± 0,6 | 31,7 ± 0,3 | 1,37 ± 0,05 | 1,7 |
 | `film_headmix` | 34,7 ± 0,3 | 33,8 ± 0,7 | 34,6 ± 0,5 | 1,41 ± 0,06 | 2,6 |
 
-Test ve aile dışı tasarımların değerlendirmesi sürüyor; tablo bitince buraya eklenecek.
+Test ve aile dışı tasarımlar seçimden sonra bir kez ölçüldü. Her hücre: akım hatası (%) / σ hatası (dB).
+
+| Başlık | Test, 5 açı | Test, 10 açı | Test, 20 açı | Aile dışı, 20 açı |
+|---|---|---|---|---|
+| `linear` | 25,6 / 1,38 | 25,2 / 1,25 | 25,3 ± 0,1 / 1,24 ± 0,03 | 26,3 ± 0,1 / 1,40 ± 0,03 |
+| `linear_po` | 27,9 / 1,41 | 27,5 / 1,39 | 27,7 ± 0,0 / 1,26 ± 0,01 | 28,7 ± 0,1 / 1,41 ± 0,03 |
+| `film` | 32,4 / 1,55 | 31,3 / 1,40 | 31,7 ± 0,3 / 1,44 ± 0,09 | 32,9 ± 0,3 / 1,76 ± 0,01 |
+| `film_headmix` | 34,8 / 1,60 | 33,8 / 1,60 | 34,7 ± 0,5 / 1,55 ± 0,03 | 35,7 ± 0,5 / 1,86 ± 0,05 |
+
+Sıra doğrulamadakiyle aynı. `linear` ile `linear_po` arasındaki σ farkı 20 açıda tohum farkı düzeyindedir; akım farkı değildir.
 
 ## Enterpolasyon tabanı
 
