@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +46,8 @@ def meshes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     """Small benchmark meshes (Gmsh .msh) generated once per session."""
     pytest.importorskip("gmsh")
     from rka_py.geometry import generate
+    from rka_py.geometry.mesh_io import write_msh
+    from rka_py.geometry.shapes import build_surface_mesh
 
     d = tmp_path_factory.mktemp("meshes")
     lam = C0 / 1e9
@@ -61,6 +64,13 @@ def meshes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     # 3 lambda square plate (0.9 m) @ 1 GHz, lambda/10
     generate("plate", {"length_x": 0.9, "length_y": 0.9}, lam / 10, str(d / "plate.msh"))
     out["plate"] = d / "plate.msh"
+    # 1 lambda square plate (0.3 m) @ 1 GHz, lambda/25: the fine mesh makes the EFIE hard for an iterative solver
+    generate("plate", {"length_x": 0.3, "length_y": 0.3}, lam / 25, str(d / "plate_fine.msh"))
+    out["plate_fine"] = d / "plate_fine.msh"
+    # two 1 lambda plates, lambda/50 apart and not aligned
+    v, t = build_surface_mesh("plate", {"length_x": 0.3, "length_y": 0.3}, lam / 10)
+    write_msh(str(d / "two_plates.msh"), np.concatenate([v, v + [0.015, 0.01, lam / 50]]), np.concatenate([t, t + len(v)]), name="two_plates")
+    out["two_plates"] = d / "two_plates.msh"
     return out
 
 

@@ -328,7 +328,7 @@ void ResultWriter::write_rcs(std::span<const double> sigma, std::span<const doub
 
 void ResultWriter::write_convergence(const std::vector<std::vector<double>>& residuals,
                                      const std::vector<std::int32_t>& iterations,
-                                     const std::vector<std::int32_t>& converged) {
+                                     const std::vector<std::int32_t>& converged, std::int64_t fallback_from) {
   if (residuals.size() != iterations.size() || (!converged.empty() && converged.size() != iterations.size()))
     throw ResultError("write_convergence: boyut uyuşmazlığı");
   std::vector<double> all;
@@ -342,6 +342,7 @@ void ResultWriter::write_convergence(const std::vector<std::vector<double>>& res
   ds_i64(g, "offsets", offsets, {offsets.size()});
   ds_i32(g, "iterations", iterations, {iterations.size()});
   if (!converged.empty()) ds_i32(g, "converged", converged, {converged.size()});
+  if (fallback_from >= 0) attr_i64(g, "fallback_from_excitation", fallback_from);
 }
 
 }  // namespace rka::io

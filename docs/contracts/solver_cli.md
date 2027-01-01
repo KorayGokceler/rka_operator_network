@@ -34,6 +34,7 @@ rka_solve --config job.json --output result.h5 [--threads N]
     "block_size": 1,                 // 8, 16, ... 64: MLFMA + GMRES solves that many excitations together (block GMRES;
                                      // restart = block steps kept, 64 bytes x N each per 8 excitations); needs rka_solve >= 0.2
     "preconditioner": "auto",        // auto | none | block_jacobi | ilu0 | sai
+                                     // auto: mlfma or an open surface -> sai; dense iterative on a closed body -> block_jacobi
     "initial_guess": "/abs/guess.h5" // optional: Krylov initial guess x0 per excitation (see below); ignored by `direct`
   },
   "excitation": {
@@ -57,6 +58,11 @@ rka_solve --config job.json --output result.h5 [--threads N]
   }
 }
 ```
+
+Open surfaces (the mesh has boundary edges, so EFIE): with an iterative solver `restart` is at least 100, the pattern of `sai`
+grows with the local mesh density and `ilu0` uses a diagonal shift, whatever the job says; results of closed bodies do not
+depend on this (apps/rka_solve/README.md, "Selection policy"). An excitation that misses `tol` does not fail the job:
+`/convergence/converged` of the result is 0 for it and the backend reports it (`not_converged`).
 
 Angle specs: a number, a list of numbers, or `{start, stop, step}` (inclusive stop, tolerant to
 floating point). The incidence set is the **Cartesian product** θ-list × φ-list with θ varying

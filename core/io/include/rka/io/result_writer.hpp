@@ -96,8 +96,9 @@ public:
 
   // One residual history per excitation (e = i_angle * n_pol + i_pol); iterations (Na*Np,).
   // converged (Na*Np,): 1 where the last residual met the tolerance; not written if empty.
+  // fallback_from: first excitation solved with the second preconditioner; < 0: none (the attribute is not written).
   void write_convergence(const std::vector<std::vector<double>>& residuals, const std::vector<std::int32_t>& iterations,
-                         const std::vector<std::int32_t>& converged = {});
+                         const std::vector<std::int32_t>& converged = {}, std::int64_t fallback_from = -1);
 
   void write_timings(double solve_seconds, double total_seconds, std::int64_t peak_memory_bytes);
 
