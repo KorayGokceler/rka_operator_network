@@ -38,6 +38,8 @@ Matrisleri geometriden gövde üretir; gelen dalga bilinir ve bu matrislerden ak
 `model.decoder: query` ile birlikte her RWG'nin akımı doğrudan tahmin edilir: eğitimde her adım rastgele seçilen
 `data.n_query` RWG'de, tahminde parça parça bütün RWG'lerde. 1 milyon bilinmeyenli İHA ayarı
 `configs/sweeps/uav_1m_linear.yaml` (arayüzde "İHA, 1 milyon"); bu boyutta henüz eğitilmedi.
+Uzak alan kayıplarının (`loss.sigma`, `F`, `sector`, `rank`) ağırlığı 0 ise eğitim adımı yalnız token ve sorgu RWG'lerini
+okur; bütün yüzey doğrulama ve tahminde çözülür.
 
 Modül haritası: `rwg.py` (topoloji + kuadratür, C++ ile aynı sıra/kural) · `farfield.py` (parçalı, checkpoint'li uzak alan) ·
 `physics.py` (gelen alan, PO, faz çıkarımı) · `features.py` · `interp.py` (token seçimi + enterpolasyon) · `layers.py` ·

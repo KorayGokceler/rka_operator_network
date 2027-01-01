@@ -101,8 +101,8 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
     "model.geo_blocks": {"type": "int", "help": "model.arch=abupt: self-attention blocks of the geometry branch (1)"},
     "model.geo_max_degree": {"type": "int",
                              "help": "model.arch=abupt: neighbours per supernode in the supernode pooling (32)"},
-    "data.compact": {"type": "bool", "help": "abupt training: send only the RWGs used by the step to the GPU (set "
-                     "automatically: on unless train.ff_every > 0)"},
+    "data.compact": {"type": "bool", "help": "training: send only the RWGs used by the step to the GPU (set automatically: "
+                     "abupt without train.ff_every; decoder query without a far-field loss)"},
     "data.eval_labelled_only": {"type": "bool", "help": "validation: only the labelled excitations (set automatically)"},
     "data.abupt": {"type": "bool", "help": "ship AB-UPT anchors / geometry points / supernodes (set automatically by "
                                            "model.arch=abupt)"},

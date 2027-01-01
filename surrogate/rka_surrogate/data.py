@@ -22,9 +22,11 @@ import numpy as np
 import torch
 from scipy.spatial import cKDTree
 
-from .features import knn_graph, rwg_adjacency, rwg_features
+from .features import FEATURE_NAMES, knn_graph, rwg_adjacency, rwg_features
 from .interp import build_interpolation, embed_points, select_tokens
 from .rwg import RWG_KEYS
+
+_SUPPORT = FEATURE_NAMES.index("sqrtSupport")
 
 DEFAULT_DATA = dict(
     shards="data/*.h5", splits=["train"], token_budget=None, token_method="auto", knn=8, interp_k=4, sharp_deg=30.0,
@@ -56,7 +58,7 @@ DEFAULT_DATA = dict(
     geo_radius="auto",       # supernode pooling radius in normalised units ((x - centre)/L); "auto": 2.5 *
                              # sqrt(total support area / G), i.e. ~20 geometry points per supernode on average
     geo_max_degree=32,       # at most this many neighbours per supernode (nearest first, the supernode itself included)
-    compact=False,           # abupt training items without the RWGs that the step does not use (see compact_item): the same
+    compact=False,           # abupt / query training items without the RWGs that the step does not use (see compact_item): the same
                              # loss, ~10 times fewer bytes at N = 1M. Set by config.resolve_derived (off with train.ff_every,
                              # whose steps decode every RWG)
     eval_labelled_only=False,  # mode "eval": only the labelled excitations (+ a few unlabelled, masked ones, so that all
@@ -752,8 +754,13 @@ class RcsDataset(torch.utils.data.Dataset):
                 out.update(q_coef_re=np.ascontiguousarray(cre[:, q_idx]), q_coef_im=np.ascontiguousarray(cim[:, q_idx]),
                            tok_coef_re=np.ascontiguousarray(cre[:, tok]), tok_coef_im=np.ascontiguousarray(cim[:, tok]))
             out["coef_mask"] = ok
-        if self.abupt and self.cfg.get("compact") and self.mode == "train" and not self.deterministic:
-            out = compact_item(out)
+        if self.cfg.get("compact") and self.mode == "train" and not self.deterministic:
+            if self.abupt:
+                out = compact_item(out)
+            elif q_idx is not None:
+                # the model normalises the query areas by the mean over the whole surface
+                mean = float(np.square(dc.rwg_feat[:, _SUPPORT], dtype=np.float64).mean())
+                out = dict(compact_item(out, ("q_idx", "tok_rwg")), mean_support=mean)
         return out
 
 
@@ -810,6 +817,8 @@ def collate(items: list[dict]) -> dict:
         b["anchor_valid"] = np.stack([it["anchor_valid"] for it in items]).astype(bool)
         b["anchor_mass"] = np.stack([it["anchor_mass"] for it in items]).astype(np.float32)
     batch = {k: torch.from_numpy(v) for k, v in b.items()}
+    if "mean_support" in items[0]:      # compact query items: tokens and queries only, no far field
+        batch["mean_support"] = torch.tensor([it["mean_support"] for it in items], dtype=torch.float32)
     batch["edge_index"] = torch.from_numpy(np.concatenate(edges, axis=1))
     batch.update(L=torch.from_numpy(scal["L"]), tok_spacing=torch.from_numpy(scal["tok_spacing"]), freq_hz=torch.from_numpy(freq),
                  center=torch.from_numpy(center), design=torch.tensor([it["design"] for it in items]),

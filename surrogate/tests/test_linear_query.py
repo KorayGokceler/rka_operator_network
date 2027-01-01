@@ -157,3 +157,32 @@ def test_query_loss_alone_trains_the_token_side(fine):
     b0 = m.lin_head.blocks[0]
     for p in (b0.psi.weight, b0.phi.weight, b0.edge[0].weight, m.lin_head.lift.weight, m.lin_head.out.weight):
         assert float(p.grad.abs().sum()) > 0
+
+
+def test_training_without_a_far_field_loss_never_reads_the_whole_surface(tiny_shard):
+    """Loss weights sigma = F = sector = rank = 0: items hold the token and query RWGs only, and the currents, the loss and
+    the gradients are those of the whole-mesh batch."""
+    from rka_surrogate.config import resolve_derived
+    from rka_surrogate.data import RcsDataset, collate
+    loss = dict(sigma=0.0, F=0.0, sector=0.0, rank=0.0, coef=3.0, coef_tok=1.0)
+    cfg = dict(model=dict(CFG), loss=loss, data=dict(token_budget=60, n_exc_per_item=4, max_coef_exc=4, n_query=40))
+    assert resolve_derived(cfg)["data"]["compact"] is True
+    assert resolve_derived(dict(cfg, loss=dict(loss, sigma=1.0), data=dict(cfg["data"])))["data"]["compact"] is False
+    b = []
+    for compact in (False, True):
+        ds = RcsDataset(tiny_shard, dict(cfg["data"], compact=compact), splits=["train"], mode="train", seed=3)
+        b.append(collate([ds[0], ds[1]]))
+    full, small = b
+    assert small["rwg_mask"].sum(1).max() <= 100 < full["rwg_mask"].sum(1).min()
+    m = _model(exc_chunk=3)
+    res = []
+    for x in (full, small):
+        m.zero_grad()
+        out = m(x)
+        t = compute_loss(out, x, loss)
+        t["total"].backward()
+        res.append((out, t["total"].item(), torch.cat([p.grad.flatten() for p in m.parameters() if p.grad is not None])))
+    (o1, l1, g1), (o2, l2, g2) = res
+    assert "F" in o1 and "F" not in o2
+    assert _rel(o2["coeff_q"], o1["coeff_q"]) < 1e-5 and _rel(o2["coeff_tok"], o1["coeff_tok"]) < 1e-5
+    assert abs(l1 - l2) < 1e-5 * abs(l1) and _rel(g2, g1) < 1e-4

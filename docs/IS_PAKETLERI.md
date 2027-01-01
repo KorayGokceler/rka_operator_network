@@ -216,7 +216,8 @@ Her satır bir öncekinden sonra başlar; aynı satırdakiler sırayla ama birbi
 **Sahibin kararı (1 Ocak 2027):** İHA eğitimi çapa dikkati, her adımda rastgele seçilen sorgu noktaları, bütün
 bilinmeyenlerde doğrudan tahmin ve doğrusal başlıkla yapılacak. Ayar `surrogate/configs/sweeps/uav_1m_linear.yaml`.
 Bu yüzden A2'de gövde `anchor` ile başlanır, kodunun lisans incelemesi satıştan önce yine yapılır; A3'te bu ayarın belleği
-ve adım süresi GPU'da ölçülür. İşlemcide küçültülmüş adımdan hesaplanan bellek yaklaşık 21 GB'tır.
+ve adım süresi GPU'da ölçülür. L4'te ilk ölçüm (12 blok, 32.768 sorgu, kayıpta RCS var): 8 akımla 20,4 GB, 4 akımla 13,3 GB ve adım
+6,1 s. Bunun üzerine eğitimden bütün yüzeyi isteyen RCS kaybı çıkarıldı, gövde 6 bloğa ve sorgu 16.384'e indirildi.
 
 | Paket | Tarih | Sonuç | Commit |
 |---|---|---|---|

@@ -723,7 +723,10 @@ class RcsOperator(ExcitationHead, nn.Module):
     @staticmethod
     def _mean_support(batch) -> torch.Tensor:
         """(B,) mean RWG support area (A+ + A-)/3 over the valid RWGs in units of L^2, from the mesh: training with a
-        random query subset and full decoding normalise the query log-mass identically (cf. _fine_context)."""
+        random query subset and full decoding normalise the query log-mass identically (cf. _fine_context). Compact
+        training batches, which hold a part of the mesh, bring the value."""
+        if "mean_support" in batch:
+            return batch["mean_support"]
         v = batch["verts"].to(torch.float64)
         tri = batch["tris"].long()
         ar = torch.arange(v.shape[0], device=v.device)[:, None]
@@ -840,7 +843,8 @@ class RcsOperator(ExcitationHead, nn.Module):
         tok_rwg) coeff_tok complex (B,Kq,T) of the token path at the token RWGs for the first Kq excitations
         (Kq = q_coef_re.shape[1], else coef_mask.shape[1]); the far field comes from the token interp path. Without
         q_idx all RWGs are decoded as queries: coeff (B,Kc,N) from the query path, far field from the query
-        coefficients (model.query_farfield) or from the interp path."""
+        coefficients (model.query_farfield) or from the interp path. A compact training batch (data.compact) gives
+        coeff_q and coeff_tok only, no far field."""
         c = self.cfg
         dev = batch["tok_feat"].device
         dtype = batch["tok_feat"].dtype
@@ -863,6 +867,9 @@ class RcsOperator(ExcitationHead, nn.Module):
         if has_q and return_coefficients:
             kq = int(batch["q_coef_re"].shape[1]) if "q_coef_re" in batch else \
                 int(batch["coef_mask"].shape[1]) if "coef_mask" in batch else 0
+        no_ff = has_q and "mean_support" in batch    # compact training batch (no loss on the far field): currents only
+        if no_ff:
+            K = kq
         full_q = query and not has_q             # eval / inference: all RWGs are queries
         q_ff = full_q and bool(c["query_farfield"])
         qctx = self.decode_queries(batch, st) if (full_q and (q_ff or kc > 0)) else None
@@ -886,6 +893,8 @@ class RcsOperator(ExcitationHead, nn.Module):
                     Jre, Jim, G = self._token_currents(h, batch, kh, ee, pl, kL_emb)
                 if s0 == 0 and kq > 0 and "tok_rwg" in batch:
                     tokJ = (Jre[:, :kq], Jim[:, :kq], kh[:, :kq])
+                if no_ff:
+                    continue
                 fine = None if fctx is None else dict(fctx, e=ee, cond=self._exc_cond(kh, ee, pl, kL_emb))
                 fn = self._fine_coef_fn(Jre, Jim, batch, quad, k, kh, G, fine)
             store = []
@@ -908,11 +917,13 @@ class RcsOperator(ExcitationHead, nn.Module):
                 coeff = torch.complex(torch.cat([a for a, _ in store], dim=-1), torch.cat([b for _, b in store], dim=-1))
         if full_q and not q_ff and kc > 0:
             coeff = self._query_coeff_all(qctx, quad, k, khat_all[:, :kc], e_all[:, :kc], batch["exc_pol"][:, :kc], kL_emb)
-        F = torch.cat(Fs, dim=1)
-        Fc = F.to(torch.complex64) if dtype == torch.float32 else F
-        sigma = 4.0 * math.pi * (Fc.real ** 2 + Fc.imag ** 2)
-        lam2 = (2.0 * math.pi / k).to(sigma.dtype) ** 2
-        out = {"F": Fc, "sigma": sigma, "sigma_norm": sigma / lam2[:, None, None]}
+        out = {}
+        if not no_ff:
+            F = torch.cat(Fs, dim=1)
+            Fc = F.to(torch.complex64) if dtype == torch.float32 else F
+            sigma = 4.0 * math.pi * (Fc.real ** 2 + Fc.imag ** 2)
+            lam2 = (2.0 * math.pi / k).to(sigma.dtype) ** 2
+            out = {"F": Fc, "sigma": sigma, "sigma_norm": sigma / lam2[:, None, None]}
         if coeff is not None:
             out["coeff"] = coeff
         if kq > 0:

@@ -58,12 +58,14 @@ def load_config(path=None, overrides=None) -> ConfigDict:
 
 
 ARCHS = ("rcs", "abupt")
+FARFIELD_TERMS = ("sigma", "F", "sector", "rank")       # loss terms that need the far field (every RWG)
 
 
 def resolve_derived(cfg: dict) -> dict:
     """Settings implied by others (in place, returns cfg): model.decoder=xattn needs data.fine_features;
     model.decoder=query (AB-UPT query decoder, anchor backbone only) needs data.fine_features (evaluation decodes every
-    RWG) and data.query (the training dataset ships random query RWGs, data.n_query per item);
+    RWG) and data.query (the training dataset ships random query RWGs, data.n_query per item); with the loss weights
+    sigma, F, sector and rank all 0 also data.compact (training items hold only the token and query RWGs; no far field);
     data.anchors=auto -> model.n_anchors for the anchor backbone (else off).
 
     model.arch=abupt (AbuptOperator, paper-faithful AB-UPT): data.abupt (the dataset ships random anchor / geometry
@@ -92,6 +94,10 @@ def resolve_derived(cfg: dict) -> dict:
         d = cfg.setdefault("data", {})
         d["fine_features"] = True
         d["query"] = True
+        # no loss term on the far field: a training step uses its tokens and queries only, never the whole surface
+        ls = cfg.get("loss") or {}
+        d["compact"] = int(d.get("n_query") or 0) > 0 and "sigma" in ls and \
+            not any(float(ls.get(k) or 0.0) for k in FARFIELD_TERMS)
     d = cfg.get("data") or {}
     if d.get("anchors") == "auto":      # precompute exactly the anchors the model uses (anchor backbone only)
         m = cfg.get("model") or {}

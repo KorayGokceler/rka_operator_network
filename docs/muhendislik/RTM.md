@@ -262,7 +262,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_infer_query.py` | 7 |
 | `surrogate/tests/test_layers_losses.py` | 8 |
 | `surrogate/tests/test_linear_head.py` | 9 |
-| `surrogate/tests/test_linear_query.py` | 6 |
+| `surrogate/tests/test_linear_query.py` | 7 |
 | `surrogate/tests/test_metrics_log.py` | 2 |
 | `surrogate/tests/test_model.py` | 3 |
 | `surrogate/tests/test_model_abupt.py` | 13 |

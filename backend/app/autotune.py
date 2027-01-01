@@ -320,6 +320,8 @@ def estimate_step_bytes(cfg_flat: dict[str, Any], B: int, E: int, chunk: int, gc
         lin = 8 * E * C * (T * (2 * lb + one * (1 if gc else lb)) + q * lb * (2 * int(cfg_flat.get("data.interp_k") or 4) + 6))
         head = 0
     rwg = N * E * 16
+    if cfg_flat.get("model.decoder") == "query" and not any(float(cfg_flat.get(f"loss.{x}", 1) or 0) for x in ("sigma", "F", "sector", "rank")):
+        rwg = 0                                     # data.compact: no far field in training
     act = (head + trunk + rwg) * _bytes_act(str(cfg_flat.get("train.precision", "32-true")), gpu) * 2
     state = 20 * (n_params or 1_500_000)
     return int(B * (act + lin) + state + 256 * 2 ** 20)
