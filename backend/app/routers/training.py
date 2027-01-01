@@ -241,6 +241,7 @@ class AutotuneRequest(BaseModel):
     held_out_freqs: Optional[list[int]] = None
     time_budget_h: Optional[float] = None
     probe: bool = False
+    profile: bool = False           # with probe: also the GPU time per operator of one step (result.profile)
     probe_id: Optional[str] = None  # re-tune (e.g. a new time budget) with the result of an earlier probe
 
 
@@ -278,7 +279,7 @@ async def autotune(body: AutotuneRequest, request: Request) -> dict[str, Any]:
     thr = at.train_threads(hw["cpu_count"])[0]
     try:
         pid_ = probes(request).start({"config": probe_cfg, "device": dev, "threads": thr, "max_designs": 4,
-                                      "time_budget_s": budget_s, "preset": body.preset, "variant": body.variant,
+                                      "time_budget_s": budget_s, "profile": body.profile, "preset": body.preset, "variant": body.variant,
                                       "cfg_flat": tcfg.flatten(cfg), "hardware": hw, "dataset": facts,
                                       "fitted": fitted, "fit_reasons": reasons, "n_params": size["n_params"]})
     except RuntimeError as exc:

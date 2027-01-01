@@ -42,7 +42,7 @@ from torch.utils.checkpoint import checkpoint
 from .constants import ETA0, C0
 from .farfield import DEFAULT_ELEMENTS, far_field_from_radiation, radiation_vector, sph_vectors
 from .layers import (FiLM, FrequencyEmbedding, LocalMessagePassing, MassAwareBlock, MLPEncoder, MultiScaleRFF,
-                     mass_weights)
+                     gather_rows, mass_weights)
 from .physics import incident_vectors, po_envelope
 from .backbones import BACKBONES, MixerBlock, SliceAttention, anchor_context, make_mixer
 from .decoder import LocalCrossAttention, relative_geometry
@@ -82,7 +82,8 @@ DEFAULT_MODEL = dict(
     #   (W diag(1+g) h + W b + W_lf lf), never materialising the (B,E,T,D) FiLM output and its concat copy
     # compile: torch.compile (dynamic shapes) of the far-field chunk kernel, the head MLP and the trunk blocks
     # fused_mp: local message passing with per-node projections and Linear-after-mean (layers.LocalMessagePassing)
-    fused_head=False, fused_mp=False, compile=False,
+    # attn_flash: the anchor log-mass bias as an extra key feature instead of a mask (backbones.AnchorAttention.cross)
+    fused_head=False, fused_mp=False, attn_flash=False, compile=False,
     # excitation head: film (the FiLM + MLP head above) | linear (linear_head.py: complex linear in the incident field;
     # lin_dim complex channels, lin_blocks blocks of a low-rank coupling (lin_heads x lin_rank plane waves) + neighbour
     # differences; po_residual=true adds PO, false = fully linear). linear ignores head_dim / head_layers / cond_dim.
@@ -673,7 +674,6 @@ class RcsOperator(ExcitationHead, nn.Module):
         B, E, T, _ = Jre.shape
         Jr = Jre.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)       # the far-field part always runs in fp32/fp64
         Ji = Jim.float().permute(0, 2, 1, 3).reshape(B, T, E * 3)
-        ar = torch.arange(B, device=Jre.device)[:, None, None]
         idx_all, w_all = batch["interp_idx"], batch["interp_w"]
         phase = self.cfg["phase_extraction"]
 
@@ -693,7 +693,7 @@ class RcsOperator(ExcitationHead, nn.Module):
             nu = quad.nu[:, a:b, None, :].to(Jr.dtype)
             outs = []
             for J in (Jr, Ji):
-                g = (J[ar, idx] * w).sum(2).reshape(B, b - a, E, 3)             # (B,c,E,3)
+                g = (gather_rows(J, idx) * w).sum(2).reshape(B, b - a, E, 3)             # (B,c,E,3)
                 outs.append((g * nu).sum(-1).permute(0, 2, 1))                 # (B,E,c)
             er, ei = outs
             if G is not None:

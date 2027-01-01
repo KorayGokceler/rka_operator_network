@@ -78,6 +78,7 @@ EXTRA_KEYS: dict[str, dict[str, Any]] = {
                          "help": "sin/cos(2^i/2 log kL) terms of the frequency embedding (3: smoother between trained kL)"},
     "model.fused_head": {"type": "bool", "default": False, "help": "GPU efficiency: fused FiLM + head matmul (exact algebra)"},
     "model.fused_mp": {"type": "bool", "default": False, "help": "GPU efficiency: fused local message passing (exact algebra)"},
+    "model.attn_flash": {"type": "bool", "default": False, "help": "GPU efficiency: anchor attention without a mask (exact algebra)"},
     "model.compile": {"type": "bool", "default": False, "help": "torch.compile hot parts (~1-3 min compile; try once, keep if faster)"},
     # AB-UPT query decoder (model.decoder=query). The model.query_* keys carry no "default" here: they come from the
     # model package defaults (a preset must not hand them to a model version that does not know them).

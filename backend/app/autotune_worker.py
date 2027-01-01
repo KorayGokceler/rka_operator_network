@@ -210,9 +210,23 @@ class Probe:
         res.update(ok=True, batch_size=best["batch"], n_exc_per_item=best["n_exc"], exc_chunk=best["exc_chunk"],
                    grad_checkpoint=bool(best["grad_checkpoint"]), seconds_per_step=float(t["seconds_per_step"]),
                    peak_bytes=t.get("peak_bytes") or best.get("peak_bytes"), finite=t.get("finite"))
+        if gpu and self.req.get("profile"):                   # where the time goes: top operators of one step
+            self.progress("Adım ayrıştırılıyor", 0.95)
+            res["profile"] = self._profile(lambda: steps(best["batch"], best["n_exc"], best["exc_chunk"],
+                                                         best["grad_checkpoint"], 1))
         self.progress(f"Bitti: batch {best['batch']}, {1.0 / t['seconds_per_step']:.2f} adım/sn", 1.0)
         self.finish(res)
         return 0
+
+    @staticmethod
+    def _profile(run: Any, top: int = 40) -> list[dict[str, Any]]:
+        """[{op, shapes, gpu_ms, calls}] of run() by GPU self time."""
+        from torch.profiler import ProfilerActivity, profile
+        with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], record_shapes=True) as p:
+            run()
+        ev = sorted(p.key_averages(group_by_input_shape=True), key=lambda e: -e.self_device_time_total)[:top]
+        return [{"op": e.key, "shapes": str(e.input_shapes)[:160], "gpu_ms": round(e.self_device_time_total / 1e3, 2),
+                 "calls": int(e.count)} for e in ev if e.self_device_time_total > 0]
 
     @staticmethod
     def _train_ids(shards: Any, splits: list[str], k: int) -> list[str]:

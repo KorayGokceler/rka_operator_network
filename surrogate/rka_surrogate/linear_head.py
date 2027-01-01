@@ -36,7 +36,7 @@ import torch
 import torch.nn as nn
 from torch.utils.checkpoint import checkpoint
 
-from .layers import mass_weights
+from .layers import gather_rows, mass_weights
 
 DEFAULT_LINEAR = dict(lin_dim=32, lin_blocks=3, lin_heads=4, lin_rank=16)
 N_EDGE = 10
@@ -103,8 +103,10 @@ class LinearBlock(nn.Module):
             src, dst, geo, ideg = edges
             a = _cplx(self.edge(geo)) * ideg[dst, None]                          # (edges, C)
             Wf = W.reshape(B * T, E, C)
-            m = torch.view_as_real(a[:, None, :] * (Wf[src] - Wf[dst]))
-            W = W + torch.view_as_complex(torch.zeros_like(torch.view_as_real(Wf)).index_add_(0, dst, m)).view(B, T, E, C)
+            # sum_src a (W_src - W_dst) = sum_src a W_src - (sum_src a) W_dst: one gather of wave states, not two
+            s = Wf.new_zeros(B * T, C).index_add(0, dst, a)
+            W = W + (Wf.new_zeros(B * T, E, C).index_add(0, dst, a[:, None, :] * Wf.index_select(0, src))
+                     - s[:, None, :] * Wf).view(B, T, E, C)
         return self._mix(W, h), z, W0
 
     def _mix(self, W, h):
@@ -118,10 +120,9 @@ class LinearBlock(nn.Module):
         phi = self._waves(self.phi, h, xk, -1.0)
         W = W + (phi @ z).view(B, self.M, Q, E, C // self.M).permute(0, 2, 3, 1, 4).reshape(B, Q, E, C)
         a = _cplx(self.edge(geo)) / nbr.shape[2]                                # (B,Q,K,C)
-        ar = torch.arange(B, device=W.device)[:, None]
         m = -a.sum(2)[:, :, None, :] * W
         for j in range(nbr.shape[2]):                                          # one neighbour at a time: memory
-            m = m + a[:, :, j, None, :] * W_tok[ar, nbr[:, :, j]]
+            m = m + a[:, :, j, None, :] * gather_rows(W_tok, nbr[:, :, j])
         return self._mix(W + m, h)
 
 

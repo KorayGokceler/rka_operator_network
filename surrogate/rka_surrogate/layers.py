@@ -13,6 +13,16 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+def gather_rows(x: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+    """x[b, idx[b, ...]] for x (B,T,...), idx (B,...): (B,...) + x.shape[2:]. Through index_select, whose backward is an
+    index_add_; the backward of advanced indexing sorts the indices on CUDA."""
+    B, T = x.shape[:2]
+    idx = idx.long()
+    if B > 1:
+        idx = idx + (torch.arange(B, device=idx.device) * T).view(B, *([1] * (idx.dim() - 1)))
+    return x.reshape(B * T, *x.shape[2:]).index_select(0, idx.reshape(-1)).view(*idx.shape, *x.shape[2:])
+
+
 # --------------------------------------------------------------------------------------------- copied layers
 class RandomFourierFeatures(nn.Module):
     """Random Fourier Features (Rahimi & Recht 2007) of the Gaussian kernel
@@ -209,7 +219,7 @@ class LocalMessagePassing(nn.Module):
             l1, l2 = self.msg[0], self.msg[2]
             w = l1.weight
             ps, pd = F.linear(hf, w[:, :D]), F.linear(hf, w[:, D:2 * D])                  # (B*T, D) per node
-            a = self.msg[1](ps[src] + pd[dst] + F.linear(geo, w[:, 2 * D:], l1.bias))        # (E, D)
+            a = self.msg[1](ps.index_select(0, src) + pd.index_select(0, dst) + F.linear(geo, w[:, 2 * D:], l1.bias))        # (E, D)
             agg = torch.zeros_like(hf).index_add_(0, dst, a.to(hf.dtype)) / deg.clamp(min=1.0)[:, None]
             agg = F.linear(agg, l2.weight) + l2.bias * (deg > 0).to(hf.dtype)[:, None]      # isolated node: 0
         else:
@@ -234,20 +244,19 @@ class LocalMessagePassing(nn.Module):
         neighbours, hq += upd([LN q, agg]). Queries are independent of each other (chunking is exact)."""
         B, Q, D = hq.shape
         qn = self.source(hq, film)
-        ar = torch.arange(B, device=hq.device)[:, None, None]
         nbr = nbr_idx.long()
-        rel = (x_tok[ar, nbr] - xq[:, :, None, :]) / spacing.clamp(min=1e-6)[:, None, None, None]
-        geo = torch.cat([rel, rel.norm(dim=-1, keepdim=True), (n_tok[ar, nbr] * nq[:, :, None, :]).sum(-1, keepdim=True)], dim=-1)
+        rel = (gather_rows(x_tok, nbr) - xq[:, :, None, :]) / spacing.clamp(min=1e-6)[:, None, None, None]
+        geo = torch.cat([rel, rel.norm(dim=-1, keepdim=True), (gather_rows(n_tok, nbr) * nq[:, :, None, :]).sum(-1, keepdim=True)], dim=-1)
         if self.fused:
             l1, l2 = self.msg[0], self.msg[2]
             w = l1.weight
-            ps = F.linear(src, w[:, :D])[ar, nbr]                                     # (B,Q,K,D)
+            ps = gather_rows(F.linear(src, w[:, :D]), nbr)                             # (B,Q,K,D)
             pd = F.linear(qn, w[:, D:2 * D])[:, :, None, :]
             a = self.msg[1](ps + pd + F.linear(geo.to(ps.dtype), w[:, 2 * D:], l1.bias))
             agg = F.linear(a.float().mean(2).to(qn.dtype), l2.weight, l2.bias)
         else:
             K = nbr.shape[2]
-            m = self.msg(torch.cat([src[ar, nbr], qn[:, :, None, :].expand(B, Q, K, D), geo.to(qn.dtype)], dim=-1))
+            m = self.msg(torch.cat([gather_rows(src, nbr), qn[:, :, None, :].expand(B, Q, K, D), geo.to(qn.dtype)], dim=-1))
             agg = m.float().mean(2).to(qn.dtype)
         out = self.upd(torch.cat([qn, agg.to(qn.dtype)], dim=-1))
         return hq + out * mask.unsqueeze(-1).to(hq.dtype)

@@ -25,6 +25,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .layers import gather_rows
+
 BACKBONES = ("galerkin", "transolver", "anchor")
 
 
@@ -178,9 +180,9 @@ class AnchorAttention(nn.Module):
     """AB-UPT anchor attention: queries = all tokens, keys/values = the anchor tokens ctx['anchor_idx'] [B, A];
     logits + log(anchor mass) (mesh-independent quadrature), invalid anchors masked; optional 3-D RoPE."""
 
-    def __init__(self, dim: int, n_heads: int, dropout: float = 0.0, rope: bool = True):
+    def __init__(self, dim: int, n_heads: int, dropout: float = 0.0, rope: bool = True, flash: bool = False):
         super().__init__()
-        self.h, self.hd = n_heads, dim // n_heads
+        self.h, self.hd, self.flash = n_heads, dim // n_heads, flash
         self.q = nn.Linear(dim, dim)
         self.kv = nn.Linear(dim, 2 * dim)
         self.out = nn.Linear(dim, dim)
@@ -189,7 +191,7 @@ class AnchorAttention(nn.Module):
         self.p = dropout
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor, ctx: dict) -> torch.Tensor:
-        xa = x[torch.arange(x.shape[0], device=x.device)[:, None], ctx["anchor_idx"]]      # [B,A,D]
+        xa = gather_rows(x, ctx["anchor_idx"])                                             # [B,A,D]
         k, v = self.anchor_kv(xa, ctx["anchor_x"])
         return self.cross(x, ctx["x"], k, v, ctx["anchor_logw"])
 
@@ -211,9 +213,19 @@ class AnchorAttention(nn.Module):
         q = self.q(xq).view(B, Q, self.h, self.hd).transpose(1, 2)
         if self.rope is not None:
             q = self.rope(q, pos_q)
-        bias = anchor_logw[:, None, None, :].to(q.dtype)                                    # [B,1,1,A]
-        # float bias -> SDPA picks the memory-efficient kernel on GPU (flash takes no mask); cost O(T A D) is small
-        o = F.scaled_dot_product_attention(q, k, v, attn_mask=bias, dropout_p=self.p if self.training else 0.0)
+        p = self.p if self.training else 0.0
+        if self.flash:
+            # the log-mass bias as one more feature, q' = [q, sqrt(hd)], k' = [k, log w]: q'.k' / sqrt(hd) = q.k / sqrt(hd)
+            # + log w. Without a mask SDPA can take the flash kernel on GPU. Padded to a multiple of 8 for that kernel;
+            # an invalid anchor (-inf) becomes -1e4, weight 0.
+            pad = 8 - self.hd % 8
+            lw = anchor_logw.clamp(min=-1e4).to(k.dtype)[:, None, :, None].expand(B, self.h, -1, 1)
+            k = torch.cat([k, lw, k.new_zeros(*k.shape[:3], pad - 1)], dim=-1)
+            v = F.pad(v, (0, pad))
+            q = torch.cat([q, q.new_full((*q.shape[:3], 1), math.sqrt(self.hd)), q.new_zeros(*q.shape[:3], pad - 1)], dim=-1)
+            o = F.scaled_dot_product_attention(q, k, v, dropout_p=p, scale=1.0 / math.sqrt(self.hd))[..., :self.hd]
+        else:                                     # float bias: SDPA picks the memory-efficient kernel on GPU
+            o = F.scaled_dot_product_attention(q, k, v, attn_mask=anchor_logw[:, None, None, :].to(q.dtype), dropout_p=p)
         return self.drop(self.out(o.transpose(1, 2).reshape(B, Q, D)))
 
 
@@ -240,7 +252,7 @@ class MixerBlock(nn.Module):
     def anchor_kv(self, x, ctx, film=None):
         """AnchorAttention keys / values of this block for the block input x [B, T, D] (tokens): LN1 + FiLM of the
         anchor rows only (LayerNorm is per row, so this equals gathering the normalised mixer input)."""
-        xa = x[torch.arange(x.shape[0], device=x.device)[:, None], ctx["anchor_idx"]]
+        xa = gather_rows(x, ctx["anchor_idx"])
         h = self.norm1(xa)
         if film is not None:
             h = h * (1.0 + film[0][0]) + film[0][1]
@@ -265,7 +277,7 @@ def make_mixer(kind: str, dim: int, n_heads: int, dropout: float, cfg: dict) -> 
     if kind == "transolver":
         return SliceAttention(dim, n_heads, int(cfg["n_slices"]), dropout, bool(cfg["adaptive_temp"]))
     if kind == "anchor":
-        return AnchorAttention(dim, n_heads, dropout, bool(cfg["rope"]))
+        return AnchorAttention(dim, n_heads, dropout, bool(cfg["rope"]), bool(cfg.get("attn_flash", False)))
     raise ValueError(f"unknown mixer {kind!r} (choices: transolver, anchor; galerkin uses layers.MassAwareBlock)")
 
 

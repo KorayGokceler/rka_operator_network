@@ -32,6 +32,7 @@ common:
   model.query_chunk: 32768         # RWGs per chunk when all unknowns are decoded
   model.exc_chunk: 8
   model.grad_checkpoint: true
+  model.attn_flash: true           # exact algebra; the anchor attention may use the flash kernel
   data.token_budget: 65536
   data.n_query: 32768
   data.batch_size: 1
