@@ -7,7 +7,7 @@ import type { Data, Layout } from 'plotly.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useParams } from 'react-router-dom';
 import { useGo } from '../lib/useGo';
-import { bt, useT } from '../i18n';
+import { bt, DICTIONARIES, useLang, useT, type Lang } from '../i18n';
 import { useDemoBaseMesh, useDemoFamilies, useDemoMorph, type DemoFamily, type DemoParamSpec } from '../api/demo';
 import {
   deleteOptimization,
@@ -22,6 +22,7 @@ import {
 } from '../api/optimize';
 import { PLOT_COLORS, PlotlyChart } from '../charts/PlotlyChart';
 import { Section, StageTitle, Workspace } from '../components/Shell';
+import { ReportMenu } from '../components/ReportMenu';
 import { ModelNote } from '../components/ModelNote';
 import { Check, Empty, Field, Loading, NumInput, ProgressBar, Spinner, Toggle } from '../components/ui';
 import { formatNumber, downloadBlob, formatDateTime, formatDuration, formatFrequency, formatInt } from '../lib/format';
@@ -44,9 +45,22 @@ export interface OptimizeStart {
   params: Record<string, number>;
 }
 
+const paramLabels = (lang: Lang): Record<string, string> => ({ ...DICTIONARIES[lang].demo.paramLabels, ...DICTIONARIES[lang].demo.uav.labels });
+
+/** With the part of the aircraft in front: several parts have a "height", and a report shows them in one list. */
+function groupedLabels(lang: Lang, fam: DemoFamily | null): Record<string, string> {
+  const labels = paramLabels(lang);
+  const groups = DICTIONARIES[lang].demo.uav.groups;
+  for (const p of fam?.params ?? []) {
+    const group = p.group && groups[p.group];
+    if (group && labels[p.name]) labels[p.name] = `${group}: ${labels[p.name]}`;
+  }
+  return labels;
+}
+
 function useLabels() {
-  const T = useT().demo;
-  return useMemo(() => ({ ...T.paramLabels, ...T.uav.labels }) as Record<string, string>, [T]);
+  const lang = useLang((s) => s.lang);
+  return useMemo(() => paramLabels(lang), [lang]);
 }
 
 export default function OptimizePage() {
@@ -434,6 +448,8 @@ function RunView({ run, fam, onBack, act, busy }: { run: OptimizeRun; fam: DemoF
           {running && <Spinner />} {running && run.stage === 'model' ? T.loadingModel : T.states[run.state]}
           {run.reason && !running ? ` · ${T.reasons[run.reason]}` : ''}
         </span>
+        <span className="spacer" />
+        {!running && base && <ReportMenu target={{ kind: 'search', id: run.id, familyName: run.family_name, labels: (lang) => groupedLabels(lang, fam) }} />}
       </div>
       {run.error && <div className="alert err">{bt(run.error)}</div>}
       {running && (

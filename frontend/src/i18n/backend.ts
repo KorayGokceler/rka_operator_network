@@ -353,6 +353,13 @@ const JOBS: Rule[] = [
   ['Bu iş için akım kaydedilmemiş', 'No currents were saved for this job'],
   ['Uyarım {} için akım kaydedilmedi (mevcut: {})', 'No current was saved for excitation {} (available: {})'],
   ['Uyarım {} için akım yok', 'There is no current for excitation {}'],
+  // PDF reports
+  ['Logo bir JPEG görüntüsü olmalı', 'The logo must be a JPEG picture'],
+  ['Bir iş iki kez seçilmiş', 'A job was selected twice'],
+  ['Rapor yalnız tamamlanmış işler için var', 'Reports are only available for completed jobs'],
+  ['Rapor yazılamadı ({})', 'The report could not be written ({})'],
+  ['Arama sürüyor; rapor bitince alınabilir', 'The search is running; the report is available when it has finished'],
+  ['Bu aramanın sonucu yok; rapor yazılamaz', 'This search has no result; no report can be written'],
   // analytic references
   ['Analitik modül (rka_py.analytic) yüklenemedi: {}', 'Could not load the analytic module (rka_py.analytic): {}'],
   ['theta_stop, theta_start değerinden küçük olamaz', 'theta_stop cannot be less than theta_start'],

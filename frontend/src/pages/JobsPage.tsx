@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useGo } from '../lib/useGo';
 import { useT } from '../i18n';
 import { useDeleteJob, useGeometries, useJobs } from '../api/hooks';
 import { Empty, Loading, ProgressBar, StatusBadge } from '../components/ui';
 import { Icon } from '../components/Shell';
+import { ReportMenu } from '../components/ReportMenu';
+import { MAX_COMPARED } from '../lib/report';
 import { formatDateTime, formatDuration, formatFrequency } from '../lib/format';
 import { formatPercent } from '../lib/training';
 import { jobFraction, jobSeconds } from '../lib/jobProgress';
@@ -17,12 +20,21 @@ export default function JobsPage() {
   const del = useDeleteJob();
   const active = !!jobs.data?.some((j) => j.status === 'running' || j.status === 'queued');
   const now = useNow(active, 1000);
+  const [picked, setPicked] = useState<string[]>([]);
+  // a job that was deleted meanwhile is no longer selected
+  const marked = picked.filter((id) => jobs.data?.some((j) => j.id === id && j.status === 'completed'));
   const gname = (id: string) => geoms.data?.find((g) => g.id === id)?.name ?? id;
 
   return (
     <div className="page">
       <div className="page-title">
         <h1>{i18n.jobs.title}</h1>
+        {marked.length > 1 && (
+          <>
+            <span className="spacer" />
+            <ReportMenu target={{ kind: 'jobs', jobs: marked }} text={i18n.report.compare(marked.length)} />
+          </>
+        )}
       </div>
       {jobs.isLoading && <Loading />}
       {jobs.data && jobs.data.length === 0 && (
@@ -38,6 +50,7 @@ export default function JobsPage() {
           <table className="table" data-testid="jobs-table">
             <thead>
               <tr>
+                <th aria-label={i18n.report.compareHint} title={i18n.report.compareHint} style={{ width: 28 }} />
                 <th>{i18n.jobs.name}</th>
                 <th>{i18n.jobs.geometry}</th>
                 <th className="num">{i18n.jobs.frequency}</th>
@@ -54,6 +67,18 @@ export default function JobsPage() {
                 const to = j.status === 'completed' ? `/sonuclar/${j.id}` : `/isler/${j.id}`;
                 return (
                   <tr key={j.id} onClick={() => navigate(to)} data-testid="job-row">
+                    <td onClick={(e) => e.stopPropagation()}>
+                      {j.status === 'completed' && (
+                        <input
+                          type="checkbox"
+                          aria-label={i18n.report.select(j.name)}
+                          title={i18n.report.compareHint}
+                          checked={marked.includes(j.id)}
+                          disabled={!marked.includes(j.id) && marked.length >= MAX_COMPARED}
+                          onChange={(e) => setPicked(e.target.checked ? [...marked, j.id] : marked.filter((x) => x !== j.id))}
+                        />
+                      )}
+                    </td>
                     <td title={j.id}>
                       <Link to={to} className="row-link" onClick={(e) => e.stopPropagation()}>
                         {j.name}

@@ -93,6 +93,10 @@ interface PrefsState {
   /** colour map of |J| and of the 3-D pattern, shared by all pages */
   colormap: ColormapName;
   setColormap: (c: ColormapName) => void;
+  /** head of the PDF reports: name of the organisation and its logo (JPEG, base64) */
+  reportOrganisation: string;
+  reportLogo: string | null;
+  setReportHead: (organisation: string, logo: string | null) => void;
 }
 
 function loadFreqMap(): Record<string, number> {
@@ -118,6 +122,13 @@ export const usePrefs = create<PrefsState>((set, get) => ({
   setColormap: (colormap) => {
     safeSet('rka.colormap', colormap);
     set({ colormap });
+  },
+  reportOrganisation: safeGet('rka.reportOrganisation') ?? '',
+  reportLogo: safeGet('rka.reportLogo') || null,
+  setReportHead: (reportOrganisation, reportLogo) => {
+    safeSet('rka.reportOrganisation', reportOrganisation);
+    safeSet('rka.reportLogo', reportLogo ?? '');
+    set({ reportOrganisation, reportLogo });
   },
   setGeometryId: (geometryId) => {
     safeSet('rka.geometryId', geometryId ?? '');

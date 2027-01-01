@@ -6,6 +6,7 @@ import { useGeometries, useJob, useJobs } from '../api/hooks';
 import { Empty, Loading, Tabs } from '../components/ui';
 import { Section, Workspace } from '../components/Shell';
 import { ResultWarnings } from '../components/ResultWarnings';
+import { ReportMenu } from '../components/ReportMenu';
 import { Assumptions } from '../components/ModelNote';
 import { JobSummary } from './results/SummaryCard';
 import { RcsTab } from './results/RcsTab';
@@ -87,6 +88,7 @@ function JobResults({ id }: { id: string }) {
           <span className="small muted stage-fact">
             {job.name.includes(formatFrequency(job.config.frequency_hz)) ? job.name : `${job.name} · ${formatFrequency(job.config.frequency_hz)}`}
           </span>
+          <ReportMenu target={{ kind: 'jobs', jobs: [job.id] }} />
           {tools}
         </>
       }

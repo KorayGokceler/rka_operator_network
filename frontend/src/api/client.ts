@@ -150,6 +150,9 @@ function jsonBody(method: string, body: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
 }
 
+/** A file made by the server from a JSON request. */
+export const requestBlob = async (path: string, body: unknown): Promise<Blob> => (await request(path, jsonBody('POST', body))).blob();
+
 const enc = encodeURIComponent;
 
 /* ------------------------------------------------------------------- system */
