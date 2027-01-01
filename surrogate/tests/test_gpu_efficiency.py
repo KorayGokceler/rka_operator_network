@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 import torch
 
@@ -177,3 +178,20 @@ def test_compiled_parts_match_eager(syn):
     o1, l1, _ = _run(ref_m, syn)
     o2, l2, _ = _run(cm, syn)
     torch.testing.assert_close(o2["F"], o1["F"], rtol=1e-3, atol=1e-9)
+
+
+def test_anchors_are_kept_in_the_feature_cache(tiny_shard, tmp_path, monkeypatch):
+    """Selected once (in the preparation processes), read back afterwards; another anchor count selects its own."""
+    from rka_surrogate import backbones
+    from rka_surrogate.data import RcsDataset
+    cfg = dict(token_budget=60, anchors=16, cache_dir=str(tmp_path))
+    want = RcsDataset(tiny_shard, dict(cfg, cache_dir=None), splits=["train"], mode="train").cache(0)
+    RcsDataset(tiny_shard, cfg, splits=["train"], mode="train")
+    calls, orig = [], backbones.precompute_anchors
+    monkeypatch.setattr(backbones, "precompute_anchors", lambda *a: calls.append(a[2]) or orig(*a))
+    got = RcsDataset(tiny_shard, cfg, splits=["train"], mode="train").cache(0)
+    assert calls == []
+    for k in ("anchor_idx", "anchor_valid", "anchor_mass"):
+        assert np.array_equal(getattr(got, k), getattr(want, k)) and getattr(got, k).dtype == getattr(want, k).dtype
+    other = RcsDataset(tiny_shard, dict(cfg, anchors=12), splits=["train"], mode="train").cache(0)
+    assert other.anchor_idx.shape == (12,) and set(calls) == {12}

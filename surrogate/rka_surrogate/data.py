@@ -281,7 +281,7 @@ class DesignCache:
 
 def _attach_anchors(dc: "DesignCache", n_anchors) -> "DesignCache":
     """data.anchors: farthest-point anchors + masses of the design's tokens (backbones.precompute_anchors)."""
-    if n_anchors:
+    if n_anchors and dc.anchor_idx is None:
         from .backbones import precompute_anchors
         r = precompute_anchors(dc.tok_x, dc.tok_w, int(n_anchors))
         if r is not None:
@@ -323,9 +323,14 @@ def _read_design_mesh(f: h5py.File, did: str):
     return np.asarray(g["vertices"], dtype=np.float64), tri, rwg
 
 
-def _save_cache(path: str, dc: "DesignCache") -> None:
+_ANCHOR_KEYS = ("anchor_idx", "anchor_valid", "anchor_mass")
+
+
+def _save_cache(path: str, dc: "DesignCache", n_anchors=None) -> None:
     tmp = f"{path[:-4]}.{os.getpid()}.tmp.npz"            # atomic: parallel jobs may share the cache dir
     extra = {"rwg_feat": dc.rwg_feat} if dc.rwg_feat is not None else {}
+    if n_anchors and dc.anchor_idx is not None:            # seconds per design at 65k tokens: kept as well
+        extra.update(anchor_n=int(n_anchors), **{k: getattr(dc, k) for k in _ANCHOR_KEYS})
     np.savez(tmp, **{k: getattr(dc, k) for k in _CACHE_KEYS}, **extra)
     os.replace(tmp, path)
 
@@ -335,7 +340,7 @@ def _prepare_to_disk(args) -> str:
     shard, did, cfg, path = args
     with h5py.File(shard, "r") as f:
         v, tri, rwg = _read_design_mesh(f, did)
-    _save_cache(path, build_design_cache(v, tri, rwg, cfg))
+    _save_cache(path, build_design_cache(v, tri, rwg, cfg), cfg.get("anchors"))
     return did
 
 
@@ -525,11 +530,13 @@ class RcsDataset(torch.utils.data.Dataset):
                 if "tok_ids" in z.files and (not fine or "rwg_feat" in z.files):
                     dc = DesignCache(rwg=rwg, rwg_feat=z["rwg_feat"] if fine else None,
                                      **{k: (z[k].item() if z[k].ndim == 0 else z[k]) for k in _CACHE_KEYS})
-                    dc = _attach_anchors(dc, self.cfg.get("anchors"))    # cheap (tokens only); not stored
+                    if "anchor_n" in z.files and int(z["anchor_n"]) == int(self.cfg.get("anchors") or 0):
+                        dc.anchor_idx, dc.anchor_valid, dc.anchor_mass = (z[k] for k in _ANCHOR_KEYS)
+                    dc = _attach_anchors(dc, self.cfg.get("anchors"))    # tokens only: other anchor counts share the file
         if dc is None:
             dc = build_design_cache(verts, tri, rwg, self.cfg)
             if cd:
-                _save_cache(p, dc)
+                _save_cache(p, dc, self.cfg.get("anchors"))
         self._caches[d] = dc
         self._cache_bytes += _nbytes(dc)
         if self._cache_bytes > self._cache_limit:
@@ -571,8 +578,12 @@ class RcsDataset(torch.utils.data.Dataset):
                     self._prepare_parallel(todo, min(nw, len(todo)), log)
                 except Exception as exc:  # noqa: BLE001 - the serial loop below builds whatever is missing
                     log(f"parallel feature preparation failed ({type(exc).__name__}: {exc}); continuing serially")
+        every = max(8, len(self.designs) // 8)
         for d in range(len(self.designs)):
             self.cache(d)
+            if (d + 1) % every == 0:
+                log(f"loaded {d + 1}/{len(self.designs)} designs ({self._cache_bytes / 2**30:.1f} GB, "
+                    f"{_free_memory() / 2**30:.0f} GB of memory free)")
             if len(self._caches) <= d:                          # memory budget reached: the rest is read when needed
                 log(f"features of {len(self._caches)}/{len(self.designs)} designs fit in {self._cache_limit / 2**30:.1f} GB "
                     + ("(data.max_cache_gb), the others are read from data.cache_dir" if self.cfg.get("cache_dir") else

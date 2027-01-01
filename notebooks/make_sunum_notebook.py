@@ -321,6 +321,31 @@ if GENEL_BAGLANTI:   # başka bir bilgisayardan / Claude'dan erişim için anaht
     else:
         print(open(cf_log).read()[-2000:]); print("⚠️ tünel adresi alınamadı (günlük yukarıda)")
 step("tamam")
+
+# 8) eğitimi izle: hücre eğitim boyunca çalışır durumda kalır ve durumu yazar (durdurmak eğitimi durdurmaz)
+if IN_COLAB:
+    print("Eğitim izleniyor. Bu hücreyi durdurmak izlemeyi kapatır, eğitimi kapatmaz.")
+    idle = time.time()
+    try:
+        while time.time() - idle < 3600:          # bir saat boyunca eğitim yoksa izleme biter
+            try:
+                base = f"http://127.0.0.1:{PORT}/api"
+                runs = json.load(urllib.request.urlopen(f"{base}/training/runs", timeout=60))["runs"]
+                mem = json.load(urllib.request.urlopen(f"{base}/system/usage", timeout=60))["memory"]
+                act = [r for r in runs if r["status"] in ("starting", "staging", "preparing", "training", "evaluating", "stopping")]
+                line = f"boş RAM {mem['available_bytes'] / 1e9:.0f} GB"
+                if act:
+                    idle, r = time.time(), act[0]
+                    line = f"{r['name']}: {r['status']}, adım {r.get('step') or 0}/{r.get('total_steps') or '?'} · " + line
+                else:
+                    line = "çalışan eğitim yok · " + line
+            except Exception as exc:
+                line = f"sunucu yanıt vermiyor ({type(exc).__name__})"
+            print("\r" + (time.strftime("%H:%M:%S ") + line).ljust(110), end="", flush=True)
+            time.sleep(20)
+        print("\nizleme bitti: bir saattir çalışan eğitim yok")
+    except KeyboardInterrupt:
+        print("\nizleme kapatıldı; eğitim varsa arka planda sürüyor")
 '''
 
 
