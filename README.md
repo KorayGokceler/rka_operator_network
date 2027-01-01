@@ -37,7 +37,7 @@ backend/run.sh   # http://localhost:8000
 python3 tools/run_tests.py
 ```
 
-Arayüzü Colab'da açmak için: [notebooks/rka_sunum.ipynb](notebooks/rka_sunum.ipynb) (depo gizlidir; GitHub okuma anahtarı ister).
+Arayüzü Colab'da açmak için: [notebooks/rka_sunum.ipynb](notebooks/rka_sunum.ipynb).
 Bırakılmış denemeler ve eski araştırma notları: [docs/arsiv/README.md](docs/arsiv/README.md).
 
 Büyük problem ölçümü: 1 004 670 bilinmeyenli PEC küre, 4 çekirdek, 141 s ve 7,2 GB; tek bir koşu, Aralık 2026 başı

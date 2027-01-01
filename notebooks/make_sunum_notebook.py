@@ -30,7 +30,7 @@ altından bulunur; **Model eğitimi** sekmesinden başlatılan eğitimler de
 (Colab gizli değişkeni `RKA_TUNNEL_TOKEN`, yoksa her çalıştırmada yeni bir anahtar üretilir). Colab'ın kendi
 bağlantısı yalnızca sizin Google hesabınızla açıldığı için anahtar istemez.
 
-Depo gizlidir: Colab gizli değişkeni `GITHUB_TOKEN` (yalnız bu depoyu okuyan bir GitHub anahtarı) gerekir, yoksa hücre sorar.
+Depo herkese açıktır, GitHub anahtarı gerekmez. Depo yeniden gizlenirse hücre Colab gizli değişkeni `GITHUB_TOKEN` ile dener, yoksa sorar.
 
 **HF_DOSYA** alanına bir dosya adı yazılırsa (ör. `uav2_egitim.h5`) hücre dosyayı Hugging Face'teki gizli deponuzdan (`rka-veri`) indirir. Token: Colab gizli değişkeni
 `HF_TOKEN`, yoksa hücre sorar.
@@ -66,7 +66,11 @@ def step(msg):
     print(f"[{time.time() - T_START:5.0f} s] {msg}", flush=True)
 
 def github_env():
-    """Reading key of the private repository: Colab secret GITHUB_TOKEN, else asked. Not printed, not stored."""
+    """Public repository: no key. Only if it cannot be read without one (made private again): Colab secret
+    GITHUB_TOKEN, else asked. Not printed, not stored."""
+    plain = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if subprocess.run(["git", "ls-remote", "-q", REPO_URL, "HEAD"], env=plain, capture_output=True).returncode == 0:
+        return plain
     import base64
     key = os.environ.get("GITHUB_TOKEN", "")
     if not key:
