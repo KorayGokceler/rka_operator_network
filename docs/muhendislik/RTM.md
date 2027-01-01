@@ -257,6 +257,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_data_query.py` | 7 |
 | `surrogate/tests/test_decoder.py` | 7 |
 | `surrogate/tests/test_gpu_efficiency.py` | 12 |
+| `surrogate/tests/test_gpu_forms.py` | 2 |
 | `surrogate/tests/test_infer_abupt.py` | 11 |
 | `surrogate/tests/test_infer_query.py` | 7 |
 | `surrogate/tests/test_layers_losses.py` | 8 |
