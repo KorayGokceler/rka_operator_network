@@ -255,7 +255,7 @@ async def autotune(body: AutotuneRequest, request: Request) -> dict[str, Any]:
     st = get_state(request).settings
     hw = _hardware(request)
     dev = _device(body.device, hw)
-    shards = _resolve_shards(request, body.shards)
+    shards = await asyncio.to_thread(_resolve_shards, request, body.shards)     # a file on Drive opens slowly
     cfg, _, facts, plan = await asyncio.to_thread(_prepare, request, body.preset, body.variant, dev, shards,
                                                   body.config, body.held_out_freqs)
     budget_s = (at.round_budget_hours(body.time_budget_h) or 0) * 3600 or None
@@ -344,7 +344,7 @@ async def start_run(body: StartRequest, request: Request) -> dict[str, Any]:
     dev = _device(body.device, hw)
     if dev == "gpu" and not hw["gpus"]:
         raise HTTPException(422, "GPU bulunamadı: cihaz olarak CPU seçin.")
-    shards = _resolve_shards(request, body.shards)
+    shards = await asyncio.to_thread(_resolve_shards, request, body.shards)     # a file on Drive opens slowly
     cfg, baseline, facts, plan = await asyncio.to_thread(_prepare, request, body.preset, body.variant, dev, shards,
                                                          body.config, body.held_out_freqs)
     if not plan["ok"]:
