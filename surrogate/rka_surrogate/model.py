@@ -367,6 +367,9 @@ class ExcitationHead:
         return {"F": Fc, "sigma": sigma, "sigma_norm": sigma / lam2[:, None, None]}
 
 
+_ABUPT_ONLY = ("geo_blocks", "geo_max_degree", "mlp_ratio")   # ignored here (base configs may set them)
+
+
 def build_model(model_cfg: dict) -> nn.Module:
     """The network selected by model.arch: "abupt" -> abupt.AbuptOperator, anything else ("rcs", default) ->
     RcsOperator. Keys that only the AB-UPT operator knows are dropped for RcsOperator (one schema for both)."""
@@ -377,8 +380,7 @@ def build_model(model_cfg: dict) -> nn.Module:
         return AbuptOperator(**cfg)
     if arch != "rcs":
         raise ValueError(f"unknown model.arch {arch!r} (choices: rcs, abupt)")
-    from .abupt import DEFAULT_ABUPT
-    return RcsOperator(**{k: v for k, v in cfg.items() if k in DEFAULT_MODEL or k not in DEFAULT_ABUPT})
+    return RcsOperator(**{k: v for k, v in cfg.items() if k not in _ABUPT_ONLY})
 
 
 class RcsOperator(ExcitationHead, nn.Module):

@@ -364,3 +364,15 @@ def test_decode_elements_auto(monkeypatch):
     for gb, want in ((80, 1 << 27), (40, 1 << 27), (24, 1 << 26), (16, 1 << 26), (4, mm.DEFAULT_ELEMENTS)):
         Props.total_memory = gb * 10 ** 9
         assert mm.decode_elements("auto", "cuda") == want, gb
+
+
+def test_the_other_architecture_does_not_load_this_module():
+    """model.arch=rcs runs without abupt.py; the keys it skips are the ones only abupt has."""
+    import subprocess
+    import sys
+    from rka_surrogate import model
+    assert set(model._ABUPT_ONLY) == set(DEFAULT_ABUPT) - set(DEFAULT_MODEL)
+    code = ("import sys; from rka_surrogate import data, train; from rka_surrogate.model import build_model; "
+            "build_model(dict(arch='rcs', dim=32, n_heads=2, n_blocks=1, backbone='anchor', decoder='query', head='linear', "
+            "po_residual=False, mlp_ratio=4)); assert 'rka_surrogate.abupt' not in sys.modules")
+    subprocess.run([sys.executable, "-c", code], check=True)
