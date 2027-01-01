@@ -154,6 +154,13 @@ Tamamlanmış işin sekmeleri:
 **Özet** bölümünden **HDF5 indir** ile tam sonuç dosyası alınır (biçim:
 [contracts/result_hdf5.md](contracts/result_hdf5.md)).
 
+**Rapor (PDF)** düğmesi işin raporunu yazar: ayarlar, ağ yeterliliği, grafikler, tablo, yakınsama ve sürüm bilgileri.
+**Kurum adı** ve **Logo** isteğe bağlıdır ve yalnız bu tarayıcıda saklanır. **Rapor dili** arayüz dilinden farklı olabilir;
+**Geometri görünsün** kapatılırsa raporda şekil ve boyut bulunmaz. Yakınsamayan uyarım, kaba ağ ve geçerlilik aralığı dışı
+gibi uyarılar her zaman ilk sayfadadır. İş listesinde 2 ile 4 arasında tamamlanmış iş işaretlenirse aynı düğme onları yan
+yana karşılaştıran bir rapor verir. Biten bir aramanın raporu **Optimizasyon** sayfasındadır. Rapor bir hesabın
+sonucudur; ölçüm sonucu ya da uygunluk belgesi değildir.
+
 ### 7.1 Sonuçları okumak
 
 - RCS σ_pq olarak verilir: p alıcı, q verici polarizasyonu. σθθ düşey-düşey (VV), σφφ yatay-yatay (HH) ile

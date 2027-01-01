@@ -231,6 +231,16 @@ Job object:
 - `GET /api/jobs/{id}/bundle?mesh=true` → zip of a completed job: settings, tables, origin, licences and SHA-256 sums;
   `mesh=false` leaves the geometry out. 409 if the job is not completed.
 
+## PDF reports
+- `POST /api/reports/jobs`, body `{"jobs":["j_1"],"lang":"tr|en","title":"","organisation":"","logo":null,"geometry":true}` →
+  a PDF of one completed job, or of 2 to 4 of them side by side. `logo`: an 8-bit JPEG, base64, at most 2,000,000 characters;
+  `geometry: false` leaves the pictures and dimensions out. 404 unknown job, 409 not completed, 422 a job named twice or an
+  unusable logo.
+- `POST /api/reports/optimizations/{rid}`, body as above without `jobs` and `title`, with `labels` (parameter name → the
+  name to print) → a PDF of a finished design search. 409 while it runs or if it has no result.
+- Every warning is on page 1 and there is no switch that hides it. The same input gives the same file except for the date
+  of the report. The reports hold no settings of a model and no path.
+
 ## Analytic reference
 - `GET /api/reference/mie?radius_m=1&frequency_hz=3e8&mode=monostatic` →
   `{"sigma_m2":..,"sigma_dbsm":..}`
@@ -299,6 +309,7 @@ Short index of the routes not described above. Parameters and input fields of ev
 | `GET /api/optimize/runs/{rid}` | state and candidates of a search |
 | `DELETE /api/optimize/runs/{rid}` | delete it |
 | `POST /api/optimize/runs/{rid}/stop` | stop it, keeping what was found |
+| `POST /api/reports/optimizations/{rid}` | PDF report of a finished search (see above) |
 | `POST /api/optimize/runs/{rid}/verify` | solve chosen candidates with the solver; `refine`: the first one on a mesh of half the edge length too |
 | `GET /api/exports` | folder PNG exports go to |
 | `POST /api/exports/png` | save a PNG image there |

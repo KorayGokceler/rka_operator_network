@@ -11,7 +11,7 @@
 Elle düzenlemeyin: kaynak [requirements.csv](requirements.csv). Tarih için git geçmişine bakın. Tablodaki
 durum, testin varlığını ve değerlendirmeyi gösterir; bir koşunun sonucunu değil (o, test raporundadır).
 
-Gereksinim sayısı 57: 46 karşılandı, 6 kısmen, 5 doğrulanmadı.
+Gereksinim sayısı 59: 48 karşılandı, 6 kısmen, 5 doğrulanmadı.
 
 ## Gereksinimden koda ve teste
 
@@ -44,6 +44,8 @@ Gereksinim sayısı 57: 46 karşılandı, 6 kısmen, 5 doğrulanmadı.
 | JOB-05 | Çözüm SSH ile tanımlı başka bir makinede çalıştırılabilir | T | `backend/app/targets` | `backend/tests/test_targets_ssh.py::test_solve_over_ssh` | kısmen |
 | RES-01 | RCS eğrisi Kartezyen ya da kutupsal çizilir, küre için Mie referansıyla karşılaştırılır ve CSV ya da PNG olarak alınır | T | `frontend/src/pages`<br>`backend/app/routers/exports.py` | `frontend/src/lib/rcs.test.ts`<br>`backend/tests/test_api.py::test_reference_endpoints`<br>`backend/tests/test_exports.py::test_png_export_names_and_errors` | karşılandı |
 | RES-02 | RCS dBsm olarak gösterilir, σpq için p alıcı q verici polarizasyonudur | T | `frontend/src/lib` | `frontend/src/lib/rcs.test.ts` | karşılandı |
+| RES-03 | Aynı işin iki PDF raporu tarih dışında aynıdır | T | `backend/app/report.py`<br>`backend/app/pdf.py` | `backend/tests/test_report.py::test_same_job_gives_the_same_report_except_for_the_date` | karşılandı |
+| RES-04 | PDF raporda yakınsamayan uyarım, kaba ağ ve geçerlilik aralığı dışı uyarıları ilk sayfadadır ve gizlenemez | T | `backend/app/report.py` | `backend/tests/test_report.py::test_every_warning_is_on_page_one`<br>`backend/tests/test_report.py::test_the_most_warnings_possible_still_fit_on_page_one`<br>`backend/tests/test_report.py::test_search_report` | karşılandı |
 | DAT-01 | Veri seti dosyası sözleşmedeki yapıdadır ve yeniden okunabilir | T | `python/rka_py/datagen` | `python/tests/test_datagen.py::test_shard_contract_roundtrip` | karşılandı |
 | DAT-02 | Aynı tasarımın birden çok dosyadaki etiketleri tanımlı kurala göre birleştirilir | T | `python/rka_py/datagen` | `python/tests/test_datagen.py::test_merge_rule_latest_round_wins_and_coeff_union` | karşılandı |
 | DAT-03 | Kullanıcı bilgisayardaki klasörleri veri kaynağı olarak ekleyebilir, liste yeniden açılışta korunur | T | `backend/app/library.py` | `backend/tests/test_library.py::test_folder_added_in_the_ui_feeds_the_catalogue_and_survives_a_restart`<br>`backend/tests/test_library.py::test_bad_folders_are_refused` | karşılandı |
@@ -94,6 +96,10 @@ Gereksinim sayısı 57: 46 karşılandı, 6 kısmen, 5 doğrulanmadı.
 | `backend/tests/test_library.py::test_drive_files_are_picked_downloaded_and_checked` | DAT-04 |
 | `backend/tests/test_library.py::test_folder_added_in_the_ui_feeds_the_catalogue_and_survives_a_restart` | DAT-03 |
 | `backend/tests/test_optimize.py::test_morph_family_search_and_solver_check` | OPT-02 |
+| `backend/tests/test_report.py::test_every_warning_is_on_page_one` | RES-04 |
+| `backend/tests/test_report.py::test_same_job_gives_the_same_report_except_for_the_date` | RES-03 |
+| `backend/tests/test_report.py::test_search_report` | RES-04 |
+| `backend/tests/test_report.py::test_the_most_warnings_possible_still_fit_on_page_one` | RES-04 |
 | `backend/tests/test_solver_choice.py::test_without_a_solver_the_ui_opens_and_a_solve_fails` | JOB-04 |
 | `backend/tests/test_targets_local.py::test_running_job_is_found_again_after_a_crash` | JOB-03 |
 | `backend/tests/test_targets_ssh.py::test_hostile_file_names` | SEC-03 |
@@ -186,6 +192,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `backend/tests/test_optimize.py` | 3 |
 | `backend/tests/test_optimize_verdict.py` | 4 |
 | `backend/tests/test_real_solver.py` | 1 |
+| `backend/tests/test_report.py` | 10 |
 | `backend/tests/test_requirements.py` | 4 |
 | `backend/tests/test_result_checks.py` | 8 |
 | `backend/tests/test_results_bundle.py` | 2 |
@@ -210,6 +217,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `frontend/src/api/mock/mock.test.ts` | 14 |
 | `frontend/src/components/CadReportPanel.test.tsx` | 1 |
 | `frontend/src/components/Library.test.tsx` | 3 |
+| `frontend/src/components/ReportMenu.test.tsx` | 4 |
 | `frontend/src/components/ResultWarnings.test.tsx` | 2 |
 | `frontend/src/components/geometryStatus.test.tsx` | 7 |
 | `frontend/src/components/training/NewRunForm.test.tsx` | 2 |
@@ -256,7 +264,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_data_abupt.py` | 17 |
 | `surrogate/tests/test_data_query.py` | 7 |
 | `surrogate/tests/test_decoder.py` | 7 |
-| `surrogate/tests/test_gpu_efficiency.py` | 12 |
+| `surrogate/tests/test_gpu_efficiency.py` | 13 |
 | `surrogate/tests/test_gpu_forms.py` | 2 |
 | `surrogate/tests/test_infer_abupt.py` | 11 |
 | `surrogate/tests/test_infer_query.py` | 7 |
@@ -265,7 +273,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_linear_query.py` | 7 |
 | `surrogate/tests/test_metrics_log.py` | 2 |
 | `surrogate/tests/test_model.py` | 3 |
-| `surrogate/tests/test_model_abupt.py` | 13 |
+| `surrogate/tests/test_model_abupt.py` | 14 |
 | `surrogate/tests/test_model_query.py` | 11 |
 | `surrogate/tests/test_physics.py` | 3 |
 | `surrogate/tests/test_pipeline.py` | 3 |

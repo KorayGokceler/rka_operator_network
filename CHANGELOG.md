@@ -29,6 +29,8 @@ sonra konur.
   eğitimi sayfaları.
 - Veri kaynakları: klasör ekleme, Google Drive'dan dosya seçme.
 - İş kuyruğu; sunucu yeniden başlasa da süren çözümün bulunması; SSH ile başka bir makinede çözüm.
+- PDF rapor: bir iş, 2-4 işin karşılaştırması ya da biten bir optimizasyon araması; Türkçe ve İngilizce, isteğe bağlı
+  kurum adı ve logo. Uyarılar her zaman ilk sayfadadır.
 
 ### Vekil model
 

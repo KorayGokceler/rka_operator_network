@@ -34,6 +34,7 @@ from .routers import demo_uav as demo_uav_router
 from .routers import exports as exports_router
 from .routers import library as library_router
 from .routers import optimize as optimize_router
+from .routers import reports as reports_router
 from .routers import targets as targets_router
 from .settings import Settings, private_umask
 from .state import AppState
@@ -136,6 +137,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.include_router(library_router.router)
     app.include_router(optimize_router.router)
     app.include_router(exports_router.router)
+    app.include_router(reports_router.router)
     app.include_router(targets_router.router)
 
     _mount_frontend(app, settings.frontend_dist)
