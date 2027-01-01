@@ -3,5 +3,8 @@
    "use": "base geometry of the aircraft data sets (downloaded on use, not stored in the repository), validation figures",
    "attribution": "(c) The University of Texas at Austin, Computational Electromagnetics Group",
    "url": "https://github.com/UTAustinCEMGroup/AustinCEMBenchmarks",
-   "note": "Meshes, data sets and images adapted from it must carry the same licence and this attribution."}
+   "note": "Meshes, data sets and images adapted from it must carry the same licence and this attribution."},
+  {"name": "IBM Plex Sans (font of the PDF reports)", "version": "2.0.0", "licence": "OFL-1.1",
+   "use": "two unchanged font files in backend/app/fonts, embedded in the reports the product writes",
+   "url": "https://github.com/IBM/plex", "text": "../../backend/app/fonts/LICENSE.txt"}
 ]
