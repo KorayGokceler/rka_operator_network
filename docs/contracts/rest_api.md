@@ -224,8 +224,10 @@ Job object:
   `{"excitations":[{"index":0,"theta_deg":..,"phi_deg":..,"polarization":"theta",
      "iterations":24,"residuals":[...]}]}`
 - `GET /api/jobs/{id}/results/checks` → `{"warnings":[...],"provenance":{"solver_version":..,"git_commit":..,...}}`:
-  warnings about the result (excitations that did not converge, coarse or open mesh, stand-in solver) and where it
+  warnings about the result (excitations that did not converge, sensitive solution, coarse or open mesh, stand-in solver) and where it
   comes from (`/meta` of docs/contracts/result_hdf5.md). A value that the file does not hold is `null`.
+  `not_converged` carries `advice`, the surest next step: `direct` (small enough for LU) | `auto_precond` (a preconditioner was
+  chosen by hand) | `max_iter` | `mesh` (the direct solver itself missed the tolerance); jobs checked by an earlier version have none.
 - The RCS answers also carry `unconverged`: indices of the points whose excitation did not reach the tolerance.
 - `GET /api/jobs/{id}/results/download` → the HDF5 file
 - `GET /api/jobs/{id}/bundle?mesh=true` → zip of a completed job: settings, tables, origin, licences and SHA-256 sums;

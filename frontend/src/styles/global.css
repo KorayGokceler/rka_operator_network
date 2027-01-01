@@ -1114,6 +1114,11 @@ input[type='radio'] {
 .alert.err {
   color: var(--err);
 }
+.alert.strong {
+  padding: 8px 10px;
+  border: 1px solid var(--err);
+  border-radius: 6px;
+}
 .alert.ok {
   color: var(--ok);
 }

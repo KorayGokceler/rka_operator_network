@@ -291,11 +291,14 @@ export type ResultWarning =
       total: number;
       tolerance: number;
       worst_residual: number | null;
+      /** the surest next step; jobs checked by an earlier version have none */
+      advice?: 'mesh' | 'direct' | 'auto_precond' | 'max_iter';
       indices: number[];
       excitations: { index: number; theta_deg: number; phi_deg: number; polarization: Polarization; residual: number | null }[];
     }
   | { code: 'mesh_coarse'; max_edge_wavelengths: number; limit: number }
   | { code: 'open_mesh'; boundary_edges: number }
+  | { code: 'sensitive' }
   | { code: 'mock_solver' }
   | { code: 'check_failed' };
 
