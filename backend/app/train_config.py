@@ -36,6 +36,7 @@ CHOICES: dict[str, list[Any]] = {
     "train.optimizer": ["adamw", "lion"],
     "model.backbone": ["galerkin", "transolver", "anchor"],
     "model.decoder": ["interp", "xattn", "query"],
+    "model.head": ["film", "linear"],
     "train.schedule": ["cosine", "wsd", "onecycle", "constant"],
     "train.monitor": ["val/loss", "val/coef_rel"],
     "train.precision": ["auto", "32-true", "16-mixed", "bf16-mixed"],
@@ -163,6 +164,7 @@ FALLBACK_HELP = {
     "model.head_layers": "uyarım başlığının katman sayısı", "model.cond_dim": "uyarım koşullama (FiLM) boyutu",
     "model.dec_heads": "xattn çözücüsünün baş sayısı", "model.head_mix_heads": "başlık karıştırma baş sayısı",
     "model.head_mix_slices": "başlık karıştırma dilim sayısı",
+    "model.lin_heads": "doğrusal başlığın baş sayısı (lin_dim'i tam bölmeli)",
     "loss.sigma": "σ (dB) kayıp ağırlığı", "loss.F": "uzak alan F (karmaşık) kayıp ağırlığı",
     "loss.coef": "RWG katsayısı (yüzey akımı) kayıp ağırlığı", "loss.sector": "burun sektörü ortalaması kayıp ağırlığı",
     "loss.lobe_weight": "lob ağırlığı (güçlü saçılma yönleri daha ağır)",
@@ -186,6 +188,7 @@ RANGES: dict[str, tuple[Optional[float], Optional[float]]] = {
     "model.rff_dim": (1, 4096), "model.head_dim": (4, 8192), "model.head_layers": (1, 16), "model.cond_dim": (1, 4096),
     "model.freq_terms": (1, 32), "model.exc_chunk": (1, 4096), "model.rule_points": (1, 64), "model.n_slices": (1, 4096),
     "model.n_anchors": (1, 1 << 20), "model.head_mix_layers": (0, 16), "model.enrich_waves": (0, 64),
+    "model.lin_dim": (1, 4096), "model.lin_blocks": (1, 16), "model.lin_heads": (1, 64), "model.lin_rank": (1, 4096),
     "model.dec_dim": (1, 4096), "model.dec_heads": (1, 64), "model.dec_head_dim": (1, 4096), "model.dec_chunk": (1, None),
     "model.fine_chunk": (1, None), "data.n_query": (0, None), "model.query_chunk": (1, None),
     "data.n_anchor": (1, None), "data.geo_points": (1, None), "data.geo_supernodes": (1, None),
@@ -667,6 +670,14 @@ def validate(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         errors += _abupt_errors(out)
     elif out.get("model.decoder") == "query" and out.get("model.backbone", "galerkin") != "anchor":
         errors.append("model.decoder query yalnız model.backbone anchor ile çalışır")
+    if out.get("model.head") == "linear":
+        ld, lh = out.get("model.lin_dim"), out.get("model.lin_heads")
+        if arch == "abupt" or (out.get("model.decoder") or "interp") != "interp" or out.get("model.head_mix_layers") \
+                or out.get("model.enrich_waves"):
+            errors.append("model.head linear yalnız model.arch rcs ve model.decoder interp ile, head_mix_layers ve "
+                          "enrich_waves 0 iken çalışır")
+        if isinstance(ld, int) and isinstance(lh, int) and lh > 0 and ld % lh:
+            errors.append(f"model.lin_dim ({ld}) model.lin_heads ({lh}) ile tam bölünmeli")
     if arch != "abupt" and isinstance(out.get("train.ff_every"), int) and out["train.ff_every"] > 0:
         errors.append("train.ff_every yalnız model.arch abupt ile kullanılır (diğer modeller her adımda uzak alanı hesaplar)")
     gr = out.get("data.geo_radius")

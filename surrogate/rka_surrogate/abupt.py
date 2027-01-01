@@ -49,7 +49,7 @@ DEFAULT_ABUPT = dict(
     query_chunk=8192,                                   # RWGs decoded per query chunk (full mode; memory O(A + chunk))
 )
 # RcsOperator keys accepted and ignored (the base yamls set them); these must keep their neutral value
-_NEUTRAL = dict(head_mix_layers=0, enrich_waves=0)
+_NEUTRAL = dict(head_mix_layers=0, enrich_waves=0, head="film")
 _POS = [_IDX[a] for a in "xyz"]
 _NRM = [_IDX["n" + a] for a in "xyz"]
 N_EXTRA = len(FEATURE_NAMES) - 3                         # per-RWG features besides the position (normals, len, ...)

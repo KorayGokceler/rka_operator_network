@@ -1,0 +1,28 @@
+# Excitation head comparison (model.head film | linear) at equal parameters and steps. Small CPU data set: docs/research/
+# dogrusal_baslik.md says how it was made. One sweep per number of training angles (--shards angles5.h5 ...).
+#   python -m rka_surrogate.sweep --sweep surrogate/configs/sweeps/linear_head.yaml --shards <file> --out <dir> --device cpu
+name: linear_head
+base: ../base.yaml
+seeds: [0, 1, 2]
+common:
+  train.max_steps: 2016
+  train.max_epochs: 10000
+  train.warmup_steps: 100
+  train.accelerator: cpu
+  train.log_every_n_steps: 48
+  train.check_val_every_n_epoch: 14            # 96 designs, batch 2: 48 steps per epoch
+  data.token_budget: 256
+  data.n_exc_per_item: 16
+  data.max_coef_exc: 8
+  data.batch_size: 2
+  loss.coef: 3.0
+  model.dim: 96
+  model.head_dim: 96
+  model.rff_dim: 48
+  model.cond_dim: 48
+variants:
+  po: {train.max_steps: 0}
+  film: {model.head_dim: 320}                       # 0.86 M parameters
+  film_headmix: {model.head_mix_layers: 2}          # 0.89 M: FiLM head with coupling between the tokens
+  linear_po: {model.head: linear}                   # 0.88 M: PO + linear map
+  linear: {model.head: linear, model.po_residual: false}   # fully linear

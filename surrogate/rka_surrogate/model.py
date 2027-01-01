@@ -20,6 +20,9 @@ sparse interpolation to all RWGs -> exact phase -> far-field integral -> sigma.
 
 The last layer of the head is zero-initialised, so an untrained model equals the (collocation) PO baseline.
 
+head=linear (linear_head.py): the head above is replaced by a map that is complex linear in the incident field; its
+coefficients depend on the trunk embedding only. Token decoder interp only.
+
 decoder=query (AB-UPT query path, backbone=anchor): RWGs are queries that pass through every trunk block with the
 token weights (attention to the anchors only, FFN, messages from the interp_k nearest tokens) and the same head at
 their own normal: I_q = nu_q . J~(q) exp(-j k khat . c_q) without interpolation (untrained: collocation PO on the full
@@ -42,6 +45,7 @@ from .layers import (FiLM, FrequencyEmbedding, LocalMessagePassing, MassAwareBlo
 from .physics import incident_vectors, po_envelope
 from .backbones import BACKBONES, MixerBlock, SliceAttention, anchor_context, make_mixer
 from .decoder import LocalCrossAttention, relative_geometry
+from .linear_head import DEFAULT_LINEAR, LinearHead, incident_state
 from .features import FEATURE_NAMES
 from .rwg import RWG_KEYS, rwg_quadrature
 
@@ -78,6 +82,10 @@ DEFAULT_MODEL = dict(
     # compile: torch.compile (dynamic shapes) of the far-field chunk kernel, the head MLP and the trunk blocks
     # fused_mp: local message passing with per-node projections and Linear-after-mean (layers.LocalMessagePassing)
     fused_head=False, fused_mp=False, compile=False,
+    # excitation head: film (the FiLM + MLP head above) | linear (linear_head.py: complex linear in the incident field;
+    # lin_dim complex channels, lin_blocks blocks of a low-rank coupling (lin_heads x lin_rank plane waves) + neighbour
+    # differences; po_residual=true adds PO, false = fully linear). linear ignores head_dim / head_layers / cond_dim.
+    head="film", **DEFAULT_LINEAR,
 )
 _IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 
@@ -401,7 +409,15 @@ class RcsOperator(ExcitationHead, nn.Module):
         self.films = nn.ModuleList([nn.ModuleList([FiLM(D, D) for _ in range(3)]) for _ in range(c["n_blocks"])])
         self.norm = nn.LayerNorm(D)
         # excitation head
-        self._build_head(D, c)
+        if c["head"] not in ("film", "linear"):
+            raise ValueError(f"unknown head {c['head']!r} (choices: film, linear)")
+        if c["head"] == "linear":
+            if c["decoder"] != "interp" or c["head_mix_layers"] or c["enrich_waves"]:    # nonlinear in the incident field
+                raise ValueError("head=linear needs decoder=interp, head_mix_layers=0 and enrich_waves=0")
+            self.lin_head = LinearHead(D, int(c["lin_dim"]), int(c["lin_blocks"]), int(c["lin_heads"]), int(c["lin_rank"]),
+                                       base=not c["po_residual"])
+        else:
+            self._build_head(D, c)
         if c["decoder"] not in ("interp", "xattn", "query"):
             raise ValueError(f"unknown decoder {c['decoder']!r} (choices: interp, xattn, query)")
         if c["decoder"] == "query":
@@ -568,7 +584,41 @@ class RcsOperator(ExcitationHead, nn.Module):
         # PO residual on the tokens for interp and query (query: the training far field comes from this token path);
         # xattn evaluates PO at every RWG instead
         add_po = bool(self.cfg["po_residual"]) and self.cfg["decoder"] != "xattn"
+        if self.cfg["head"] == "linear":
+            return self._linear_currents(h, batch, khat, e, add_po)
         return self._head_currents(h, batch["tok_n"], batch["tok_x"], khat, e, pol, kL_emb, add_po, batch)
+
+    def linear_map(self, h, batch, u):
+        """head=linear: incident state u complex (B,T,E,6) at the tokens (linear_head.incident_state, phase relative to the
+        design centre) -> eta0 J complex (B,T,E,3) with the same phase reference; complex linear in u."""
+        with torch.autocast(device_type=h.device.type, enabled=False):         # phases and complex products: fp32/fp64
+            kL = (self.wavenumber(batch) * batch["L"].to(torch.float64)).to(u.real.dtype)
+            return self.lin_head(u, h.to(u.real.dtype), batch["tok_n"], batch["tok_x"] * kL[:, None, None],
+                                 kL * batch["tok_spacing"], batch["edge_index"], batch["tok_w"], batch["tok_mask"])
+
+    def _linear_currents(self, h, batch, khat, e, add_po: bool):
+        """_token_currents of head=linear. The map works on the full (phase-carrying) field; the decoder expects the
+        incident-phase envelope, so the phase at the token is taken out again (phase_extraction)."""
+        with torch.autocast(device_type=h.device.type, enabled=False):
+            kL = (self.wavenumber(batch) * batch["L"].to(torch.float64)).to(khat.dtype)
+            arg = -kL[:, None, None] * torch.einsum("btx,bex->bte", batch["tok_x"], khat)
+            J = self.linear_map(h, batch, incident_state(batch["tok_n"], khat, e, arg))
+            if self.cfg["phase_extraction"]:
+                J = J * torch.complex(torch.cos(arg), -torch.sin(arg))[..., None]
+            else:                                                              # phase of the design centre
+                k = self.wavenumber(batch).to(khat.dtype)
+                c0 = -k[:, None] * torch.einsum("bx,bex->be", batch["center"].to(khat.dtype), khat)
+                J = J * torch.complex(torch.cos(c0), torch.sin(c0))[:, None, :, None]
+            J = J.permute(0, 2, 1, 3) / ETA0                                    # (B,E,T,3)
+            Jre, Jim = J.real, J.imag
+            if add_po:
+                po = po_envelope(batch["tok_n"][:, None], khat[:, :, None, :], e[:, :, None, :])
+                if self.cfg["phase_extraction"]:
+                    Jre = Jre + po
+                else:
+                    a = (arg + c0[:, None]).permute(0, 2, 1)[..., None]
+                    Jre, Jim = Jre + po * torch.cos(a), Jim + po * torch.sin(a)
+            return Jre, Jim, None
 
     # ------------------------------------------------------------------------------------------ fine coefficients
     def _fine_coef_fn(self, Jre, Jim, batch, quad, k, khat, G=None, fine=None):

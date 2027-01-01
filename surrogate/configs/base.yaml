@@ -52,6 +52,12 @@ model:
   head_mix_layers: 0             # > 0: slice-attention layers over the tokens of each excitation in the head
   head_mix_slices: 16
   head_mix_heads: 4
+  head: film                     # excitation head: film (FiLM + MLP) | linear (complex linear in the incident field;
+                                 #   po_residual: true = PO + linear map, false = fully linear; needs decoder: interp)
+  lin_dim: 32                    # linear: complex channels of the wave state (divisible by lin_heads)
+  lin_blocks: 3                  # linear: blocks (global low-rank coupling + neighbour differences)
+  lin_heads: 4
+  lin_rank: 16                   # linear: plane waves per head of the global coupling
   enrich_waves: 0                # > 0: plane-wave enriched interpolation (extra waves per token, docs/arsiv/SURROGATE_RESEARCH.md)
   enrich_max: 1.5                #   |g| bound of the extra wave vectors (units of k)
   decoder: interp                # token -> RWG: interp (fixed sparse interpolation) | xattn (learned local cross-attention,
