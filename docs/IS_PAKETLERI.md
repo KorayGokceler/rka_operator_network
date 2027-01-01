@@ -207,7 +207,8 @@ Her satır bir öncekinden sonra başlar; aynı satırdakiler sırayla ama birbi
 
 ## 7. Çalışma biçimi
 
-1. Aynı anda tek paket yürür. Yeni oturumda "`docs/IS_PAKETLERI.md` içindeki sıradaki paketi yap" demek yeterlidir.
+1. Her paketin ajana gönderilecek hazır mesajı [AJAN_GOREVLERI.md](AJAN_GOREVLERI.md) içindedir. Yeni oturumda
+   "`docs/AJAN_GOREVLERI.md` içindeki A1 görevini yap" demek yeterlidir. Aynı grupta aynı anda tek paket yürür.
 2. Paket; kod, test, belge ve kısa sonuç özetiyle biter. Ölçütü tutmayan paket "bitti" yazılmaz, nedeni yazılır.
 3. Sahibine yalnız para, silme, dışarıya ileti ve ürün yönü sorulur.
 4. Biten paket aşağıya tarih, sonuç ve commit ile eklenir.
