@@ -159,6 +159,38 @@ TEST(Precond, SaiPatternLimitsAreRespected) {
 }
 
 // --- iteration-count reduction on the sparse Helmholtz problem -------------------------------
+// adaptive_fill: rows of a dense part get a longer pattern, the others keep the two limits exactly.
+TEST(Precond, SaiAdaptivePatternFollowsTheRowDensity) {
+  const index_t n = 200, half = 100;  // rows 0..99: 11 entries, rows 100..199: 61 entries
+  std::vector<Eigen::Triplet<cplx>> t;
+  for (index_t i = 0; i < n; ++i)
+    for (index_t j = 0; j < n; ++j) {
+      const index_t d = std::abs(i - j);
+      if (i / half == j / half && std::min(d, half - d) <= (i < half ? 5 : 30))  // two periodic bands
+        t.emplace_back(i, j, d == 0 ? cplx(3.0, -1.0) : cplx(1.0, 0.3) / (1.0 + static_cast<double>(std::min(d, half - d))));
+    }
+  SpMat A(n, n);
+  A.setFromTriplets(t.begin(), t.end());
+  SAIOptions o;
+  o.pattern_max_nnz = 5;
+  o.matrix_max_nnz = 9;
+  const SAIPreconditioner<cplx> fixed(A, o);
+  o.adaptive_fill = 0.25;
+  o.adaptive_max = 12;
+  const SAIPreconditioner<cplx> P(A, o);
+  const auto &M = P.matrix(), &F = fixed.matrix();
+  for (index_t i = 0; i < n; ++i) EXPECT_EQ(M.rowptr[i + 1] - M.rowptr[i], i < half ? 5 : 12) << i;  // 61 / 4 is above adaptive_max
+  for (std::int64_t p = 0; p < M.rowptr[half]; ++p) {
+    ASSERT_EQ(M.col[p], F.col[p]);
+    ASSERT_EQ(M.val[p], F.val[p]);
+  }
+  SpMat U = A;  // same limits when the matrix is not compressed
+  U.uncompress();
+  EXPECT_EQ(SAIPreconditioner<cplx>(U, o).nnz(), P.nnz());
+  o.matrix_max_nnz = 0;
+  EXPECT_THROW(SAIPreconditioner<cplx>(A, o), std::invalid_argument);
+}
+
 TEST(Precond, ReduceIterationsOnSparseHelmholtz2D) {
   const int nx = 100, ny = 100;  // N = 10000
   SpMat A = helmholtz2d(nx, ny, 0.4, 0.1);
