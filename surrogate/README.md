@@ -33,6 +33,12 @@ sabit/fiziksel katman (öğrenilmez):
 **Mimari seçenekleri** (`model.backbone`: `galerkin` | `transolver` | `anchor`, `model.head_mix_layers`) ve bunları
 karşılaştıran tarama aracı (`python -m rka_surrogate.sweep`): `docs/arsiv/SURROGATE_RESEARCH.md`.
 
+**Doğrusal uyarım başlığı** (`model.head: linear`, `rka_surrogate/linear_head.py`): akım = L(geometri, frekans) · gelen dalga.
+Matrisleri geometriden gövde üretir; gelen dalga bilinir ve bu matrislerden aktivasyon olmadan geçer.
+`model.decoder: query` ile birlikte her RWG'nin akımı doğrudan tahmin edilir: eğitimde her adım rastgele seçilen
+`data.n_query` RWG'de, tahminde parça parça bütün RWG'lerde. 1 milyon bilinmeyenli İHA ayarı
+`configs/sweeps/uav_1m_linear.yaml` (arayüzde "İHA, 1 milyon"); bu boyutta henüz eğitilmedi.
+
 Modül haritası: `rwg.py` (topoloji + kuadratür, C++ ile aynı sıra/kural) · `farfield.py` (parçalı, checkpoint'li uzak alan) ·
 `physics.py` (gelen alan, PO, faz çıkarımı) · `features.py` · `interp.py` (token seçimi + enterpolasyon) · `layers.py` ·
 `model.py` (`RcsOperator`) · `data.py` · `losses.py` · `metrics.py` · `train.py` · `inference.py` ·

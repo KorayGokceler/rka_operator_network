@@ -396,7 +396,7 @@ def test_recommended_preset_fits_the_data_set_and_keeps_what_the_user_typed():
 
 
 def test_only_general_presets_are_offered():
-    assert [p["id"] for p in tcfg.presets() if not p["hidden"]] == ["onerilen", "hizli"]
+    assert [p["id"] for p in tcfg.presets() if not p["hidden"]] == ["onerilen", "hizli", "iha_1m_dogrusal"]
 
 
 def test_configuration_without_a_section_is_refused_with_a_message(tclient, shard_dir):

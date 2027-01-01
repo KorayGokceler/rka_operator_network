@@ -187,3 +187,11 @@ def test_enriched_decoder_matches_reference(tiny_shard):
         env = ((tot * w[..., None, None]).sum(2) * quad.nu[:, :, None, :]).sum(-1)  # (B,N,E)
         ref = env.permute(0, 2, 1) * torch.exp(-1j * k[:, None, None] * torch.einsum("bnx,bex->ben", quad.mid, kh))
     torch.testing.assert_close(got, ref.to(got.dtype), rtol=2e-4, atol=1e-6 * float(ref.abs().max()))
+
+
+def test_fast_anchor_selection_is_the_plain_farthest_point_sampling():
+    from rka_surrogate.backbones import batched_fps, fps_indices
+    for seed, t, n in ((0, 400, 399), (1, 3000, 700), (2, 50, 1)):
+        x = torch.randn(t, 3, generator=torch.Generator().manual_seed(seed))
+        want = batched_fps(x[None], torch.ones(1, t, dtype=torch.bool), n)[0][0]
+        assert torch.equal(torch.from_numpy(fps_indices(x.numpy(), n)), want)

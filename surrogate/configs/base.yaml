@@ -53,7 +53,7 @@ model:
   head_mix_slices: 16
   head_mix_heads: 4
   head: film                     # excitation head: film (FiLM + MLP) | linear (complex linear in the incident field;
-                                 #   po_residual: true = PO + linear map, false = fully linear; needs decoder: interp)
+                                 #   po_residual: true = PO + linear map, false = fully linear; needs decoder: interp | query)
   lin_dim: 32                    # linear: complex channels of the wave state (divisible by lin_heads)
   lin_blocks: 3                  # linear: blocks (global low-rank coupling + neighbour differences)
   lin_heads: 4

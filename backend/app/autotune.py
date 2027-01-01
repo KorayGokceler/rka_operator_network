@@ -312,10 +312,17 @@ def estimate_step_bytes(cfg_flat: dict[str, Any], B: int, E: int, chunk: int, gc
     e_head = min(chunk, E) if gc else E * 2
     head = e_head * T * hd * hl * 2
     trunk = T * dim * nb * (2 if gc else 8)
+    lin = 0
+    if cfg_flat.get("model.head") == "linear":      # complex64 wave states: kept per block + one recomputed block
+        C, lb = int(cfg_flat.get("model.lin_dim") or 32), int(cfg_flat.get("model.lin_blocks") or 3)
+        q = min(int(cfg_flat.get("data.n_query") or 0), N) if cfg_flat.get("model.decoder") == "query" else 0
+        one = 3 * int(cfg_flat.get("data.knn") or 8) + 6
+        lin = 8 * E * C * (T * (2 * lb + one * (1 if gc else lb)) + q * lb * (2 * int(cfg_flat.get("data.interp_k") or 4) + 6))
+        head = 0
     rwg = N * E * 16
     act = (head + trunk + rwg) * _bytes_act(str(cfg_flat.get("train.precision", "32-true")), gpu) * 2
     state = 20 * (n_params or 1_500_000)
-    return int(B * act + state + 256 * 2 ** 20)
+    return int(B * (act + lin) + state + 256 * 2 ** 20)
 
 
 def is_abupt(cfg_flat: dict[str, Any]) -> bool:
@@ -364,8 +371,10 @@ def tune(cfg_flat: dict[str, Any], hw: dict[str, Any], facts: dict[str, Any], de
     chunk0 = int(cfg_flat.get("model.exc_chunk", 16))
     gc0 = bool(cfg_flat.get("model.grad_checkpoint", False))
     g = (hw.get("gpus") or [None])[0] if gpu else None
-    # AB-UPT: batch size 1 is an accuracy choice of the paper (with EMA), not a memory limit: never above the preset
-    batches = tuple(b for b in BATCHES if b <= max(1, B0)) if is_abupt(cfg_flat) else BATCHES
+    # AB-UPT: batch size 1 is an accuracy choice of the paper (with EMA), not a memory limit: never above the preset.
+    # The same for the query decoder at batch 1 (uav_1m_linear.yaml: the learning rate belongs to that batch).
+    capped = is_abupt(cfg_flat) or (cfg_flat.get("model.decoder") == "query" and B0 == 1)
+    batches = tuple(b for b in BATCHES if b <= max(1, B0)) if capped else BATCHES
     cpus = int(hw.get("cpu_count") or 1)
     ram_avail = hw.get("ram_available_bytes") or 0
     est: dict[str, Any] = {}

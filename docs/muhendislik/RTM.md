@@ -199,6 +199,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `backend/tests/test_targets_local.py` | 7 |
 | `backend/tests/test_targets_ssh.py` | 23 |
 | `backend/tests/test_train_config_abupt.py` | 6 |
+| `backend/tests/test_train_config_linear.py` | 4 |
 | `backend/tests/test_train_config_query.py` | 3 |
 | `backend/tests/test_training.py` | 15 |
 | `backend/tests/test_tunnel_auth.py` | 10 |
@@ -247,7 +248,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `python/tests/test_slivers.py` | 2 |
 | `python/tests/test_uav.py` | 4 |
 | `python/tests/test_validation.py` | 6 |
-| `surrogate/tests/test_backbones.py` | 9 |
+| `surrogate/tests/test_backbones.py` | 10 |
 | `surrogate/tests/test_card.py` | 4 |
 | `surrogate/tests/test_checkpoint_safety.py` | 2 |
 | `surrogate/tests/test_current_metrics.py` | 1 |
@@ -259,6 +260,8 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_infer_abupt.py` | 11 |
 | `surrogate/tests/test_infer_query.py` | 7 |
 | `surrogate/tests/test_layers_losses.py` | 8 |
+| `surrogate/tests/test_linear_head.py` | 9 |
+| `surrogate/tests/test_linear_query.py` | 6 |
 | `surrogate/tests/test_metrics_log.py` | 2 |
 | `surrogate/tests/test_model.py` | 3 |
 | `surrogate/tests/test_model_abupt.py` | 13 |

@@ -33,7 +33,7 @@ Her adımda sonuca ne kadar güvenebileceğini de görmelidir.
 |---|---|
 | Çözücü | PEC; EFIE, MFIE, CFIE; MoM ve MLFMA; yalnız işlemci, tek makine. 1 004 670 bilinmeyenli küre bir kez çözüldü |
 | Geometri | STL, OBJ, MSH, STEP, IGES; onarım, ağlama; parametrik uçak, gemi, İHA aileleri |
-| Vekil model | Eğitim ve tahmin arayüzde. Kendi mimarimiz (`arch: rcs`) var, büyük veride eğitilmedi; tanıtım modeli (`arch: abupt`) satılamaz |
+| Vekil model | Eğitim ve tahmin arayüzde. Kendi mimarimiz (`arch: rcs`) var, büyük veride eğitilmedi. 1 milyonluk İHA ayarı hazır (`uav_1m_linear.yaml`); tanıtım modeli (`arch: abupt`) satılamaz |
 | Optimizasyon | Tek hedefli genetik algoritma; açı, frekans ve polarizasyon üzerinden istatistik; farklı adayları çözücüyle doğrulama |
 | Veri | 34 parametreli İHA seti (256 tasarım, yaklaşık 1 milyon bilinmeyen, yalnız 9,65 GHz); PRIME seti (10-15 GHz) |
 | Kurulum | Windows kurucusu sanal makinede sınandı; gerçek bilgisayar, kiralık GPU ve küme denenmedi |
@@ -212,6 +212,11 @@ Her satır bir öncekinden sonra başlar; aynı satırdakiler sırayla ama birbi
 2. Paket; kod, test, belge ve kısa sonuç özetiyle biter. Ölçütü tutmayan paket "bitti" yazılmaz, nedeni yazılır.
 3. Sahibine yalnız para, silme, dışarıya ileti ve ürün yönü sorulur.
 4. Biten paket aşağıya tarih, sonuç ve commit ile eklenir.
+
+**Sahibin kararı (1 Ocak 2027):** İHA eğitimi çapa dikkati, her adımda rastgele seçilen sorgu noktaları, bütün
+bilinmeyenlerde doğrudan tahmin ve doğrusal başlıkla yapılacak. Ayar `surrogate/configs/sweeps/uav_1m_linear.yaml`.
+Bu yüzden A2'de gövde `anchor` ile başlanır, kodunun lisans incelemesi satıştan önce yine yapılır; A3'te bu ayarın belleği
+ve adım süresi GPU'da ölçülür. İşlemcide küçültülmüş adımdan hesaplanan bellek yaklaşık 21 GB'tır.
 
 | Paket | Tarih | Sonuç | Commit |
 |---|---|---|---|

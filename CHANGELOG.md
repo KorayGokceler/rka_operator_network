@@ -32,6 +32,8 @@ sonra konur.
 
 ### Vekil model
 
+- Gelen dalgaya göre tam doğrusal uyarım başlığı ve akımın her bilinmeyende doğrudan tahmini; 1 milyon bilinmeyenli İHA
+  eğitim ayarı (bu boyutta henüz eğitilmedi).
 - Yüzey akımını tahmin eden model; uzak alan çözücüyle aynı bağıntıyla hesaplanır.
 - Arayüzden eğitim: veri setine ve donanıma göre önerilen ayarlar, durdurma ve sürdürme, test tasarımlarında
   değerlendirme.

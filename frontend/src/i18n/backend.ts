@@ -539,6 +539,11 @@ const CONFIG: Rule[] = [
     'Küçük model, birkaç dakika. Veri setinin sorunsuz okunduğunu ve eğitimin yürüdüğünü görmek için.',
     'Small model, a few minutes. Shows that the dataset is read correctly and that training runs.',
   ],
+  ['İHA, 1 milyon', 'UAV, 1 million'],
+  [
+    'Yaklaşık 1 milyon bilinmeyenli İHA veri seti için. Akım her bilinmeyende doğrudan tahmin edilir. En az 40 GB bellekli GPU gerekir.',
+    'For the UAV dataset with about 1 million unknowns. The current is predicted directly at every unknown. Needs a GPU with at least 40 GB of memory.',
+  ],
   ['Standart', 'Standard'],
   ['Uzun', 'Long'],
   ['İHA', 'UAV'],

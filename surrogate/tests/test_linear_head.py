@@ -166,7 +166,7 @@ def test_old_configs_keep_the_film_head_and_bad_combinations_fail():
     cfg = dict(dim=32, n_blocks=1, rff_dim=16, head_dim=32, cond_dim=16)
     names = set(RcsOperator(**cfg).state_dict())
     assert {"exc_film.proj.weight", "head_out.weight"} <= names and not any(n.startswith("lin_") for n in names)
-    for bad in (dict(decoder="xattn"), dict(head_mix_layers=1), dict(enrich_waves=1), dict(lin_dim=10)):
+    for bad in (dict(decoder="xattn"), dict(decoder="query"), dict(head_mix_layers=1), dict(enrich_waves=1), dict(lin_dim=10)):
         with pytest.raises(ValueError):
             RcsOperator(**dict(CFG, **bad))
     with pytest.raises(ValueError):

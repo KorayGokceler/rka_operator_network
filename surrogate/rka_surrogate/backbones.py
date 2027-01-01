@@ -64,9 +64,30 @@ def precompute_anchors(tok_x, tok_w, n_anchors: int):
     mask = torch.ones(1, T, dtype=torch.bool)
     w = torch.as_tensor(tok_w, dtype=torch.float32)[None]
     w = w / w.sum().clamp(min=1e-30)
-    idx, valid = batched_fps(x, mask, int(n_anchors))
+    idx = torch.from_numpy(fps_indices(x[0].numpy(), int(n_anchors)))[None]
+    valid = torch.ones(1, int(n_anchors), dtype=torch.bool)
     mass = anchor_mass(x, w, mask, idx, valid)
     return idx[0].numpy(), valid[0].numpy(), mass[0].numpy().astype("float32")
+
+
+def fps_indices(x, n: int):
+    """batched_fps of one point set (T, 3) float32 on the CPU for many anchors. No point is farther from the chosen set
+    than the newest anchor was, so only the points inside that radius can change: ~1 s for 16k of 65k points
+    instead of ~25 s."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    tree = cKDTree(x)
+    cur = int((((x - torch.from_numpy(x).sum(0).numpy() / np.float32(len(x))) ** 2).sum(-1)).argmax())
+    dist = np.full(len(x), np.inf, np.float32)
+    idx = np.empty(n, np.int64)
+    for a in range(n):
+        idx[a] = cur
+        r2 = dist[cur]
+        near = slice(None) if a == 0 else \
+            np.asarray(tree.query_ball_point(x[cur], float(r2) ** 0.5 * 1.001 + 1e-12), np.int64)
+        dist[near] = np.minimum(dist[near], ((x[near] - x[cur]) ** 2).sum(-1))
+        cur = int(dist.argmax())
+    return idx
 
 
 @torch.no_grad()

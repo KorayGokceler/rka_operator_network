@@ -17,6 +17,11 @@ state W that passes through them without bias, activation or normalisation:
 so J(a u1 + b u2) = a J(u1) + b J(u2) for complex a, b. Conventions: docs/CONVENTIONS.md (exp(+j w t), incident phase
 exp(-j k khat.r)). The low-rank quadrature weights w sum to 1 per design. The last layer is zero-initialised.
 
+Queries (model.decoder: query): any other RWG q reads the same wave state with the same weights. It carries its own
+W_q = D(h_q) u_q, takes the global term from the token sums S Psi^T (w * W) and the local term from its nearest tokens,
+and ends with O(h_q). Queries never write to the tokens or see each other, so a random subset in training and all RWGs in
+chunks at inference are the same function, and J_q stays complex linear in the incident field.
+
 model.po_residual selects what the map is added to:
   true   J = J_PO + linear map. The PO current has a lit / shadow switch that depends on the angle, so the SUM is linear
          only in the polarisation at one angle, not across angles; the network part alone is linear.
@@ -29,6 +34,7 @@ import math
 
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
 
 from .layers import mass_weights
 
@@ -75,27 +81,48 @@ class LinearBlock(nn.Module):
             nn.init.normal_(m.weight, std=0.1 / math.sqrt(m.in_features))
             nn.init.zeros_(m.bias)
 
+    def _waves(self, lin, h, xk, sign: float):
+        """Generated amplitudes times the plane waves exp(sign j d . xk): complex (B,M,P,R)."""
+        arg = torch.einsum("btx,mrx->bmtr", xk, self.dirs)
+        wave = torch.complex(torch.cos(arg), sign * torch.sin(arg))
+        return _cplx(lin(h)).view(*h.shape[:2], self.M, self.R).transpose(1, 2) * wave
+
     def forward(self, W, h, xk, w, edges):
         """W complex (B,T,E,C), h (B,T,D), xk = kL x/L (B,T,3), w (B,T) weights (0 at padding), edges = (src, dst, geo,
-        1/degree) on the flattened (B*T) axis or None."""
+        1/degree) on the flattened (B*T) axis or None. Returns the new W and what queries read: the collected waves z
+        (B,M,R,E C/M) and the token state before the neighbour step."""
         B, T, E, C = W.shape
-        M, R = self.M, self.R
-        arg = torch.einsum("btx,mrx->bmtr", xk, self.dirs)
-        wave = torch.complex(torch.cos(arg), torch.sin(arg))                      # (B,M,T,R)
-        gen = lambda lin: _cplx(lin(h)).view(B, T, M, R).transpose(1, 2)        # noqa: E731
-        psi = gen(self.psi) * wave * w[:, None, :, None]
-        phi = gen(self.phi) * wave.conj()
+        M = self.M
+        psi = self._waves(self.psi, h, xk, 1.0) * w[:, None, :, None]
+        phi = self._waves(self.phi, h, xk, -1.0)
         Wh = W.view(B, T, E, M, C // M).permute(0, 3, 1, 2, 4).reshape(B, M, T, -1)
         z = torch.complex(self.core[:, 0], self.core[:, 1]) @ (psi.transpose(-1, -2) @ Wh)
         W = W + (phi @ z).view(B, M, T, E, C // M).permute(0, 2, 3, 1, 4).reshape(B, T, E, C)
+        W0 = W
         if edges is not None:
             src, dst, geo, ideg = edges
             a = _cplx(self.edge(geo)) * ideg[dst, None]                          # (edges, C)
             Wf = W.reshape(B * T, E, C)
             m = torch.view_as_real(a[:, None, :] * (Wf[src] - Wf[dst]))
             W = W + torch.view_as_complex(torch.zeros_like(torch.view_as_real(Wf)).index_add_(0, dst, m)).view(B, T, E, C)
+        return self._mix(W, h), z, W0
+
+    def _mix(self, W, h):
         y = (W @ torch.complex(self.u1[0], self.u1[1])) * _cplx(self.gate(h))[:, :, None, :]
         return W + y @ torch.complex(self.u2[0], self.u2[1])
+
+    def query(self, W, h, xk, z, W_tok, nbr, geo):
+        """The same map at query points: W (B,Q,E,C), h (B,Q,D), xk (B,Q,3); z, W_tok from forward() of the tokens;
+        nbr (B,Q,K) token indices with edge features geo (B,Q,K,N_EDGE)."""
+        B, Q, E, C = W.shape
+        phi = self._waves(self.phi, h, xk, -1.0)
+        W = W + (phi @ z).view(B, self.M, Q, E, C // self.M).permute(0, 2, 3, 1, 4).reshape(B, Q, E, C)
+        a = _cplx(self.edge(geo)) / nbr.shape[2]                                # (B,Q,K,C)
+        ar = torch.arange(B, device=W.device)[:, None]
+        m = -a.sum(2)[:, :, None, :] * W
+        for j in range(nbr.shape[2]):                                          # one neighbour at a time: memory
+            m = m + a[:, :, j, None, :] * W_tok[ar, nbr[:, :, j]]
+        return self._mix(W + m, h)
 
 
 class LinearHead(nn.Module):
@@ -121,26 +148,51 @@ class LinearHead(nn.Module):
         src, dst = edge_index[0], edge_index[1]
         xf, nf = xk.reshape(-1, 3), n.reshape(-1, 3)
         sp = spacing_k[:, None].expand(B, T).reshape(-1)[dst].clamp(min=1e-9)
-        rel = xf[src] - xf[dst]
-        kr = rel.norm(dim=-1)
-        u = rel / kr.clamp(min=1e-9)[:, None]
-        geo = torch.cat([rel / sp[:, None], torch.stack([
-            kr / sp, torch.log(sp), torch.cos(kr), torch.sin(kr), (nf[src] * nf[dst]).sum(-1), (u * nf[dst]).sum(-1),
-            (u * nf[src]).sum(-1)], dim=-1)], dim=-1)
-        deg = torch.zeros(B * T, dtype=xk.dtype, device=xk.device).index_add_(0, dst, torch.ones_like(kr))
+        geo = LinearHead._edge_features(xf[src] - xf[dst], nf[src], nf[dst], sp)
+        deg = torch.zeros(B * T, dtype=xk.dtype, device=xk.device).index_add_(0, dst, torch.ones_like(sp))
         return src, dst, geo, 1.0 / deg.clamp(min=1.0)
 
-    def forward(self, u, h, n, xk, spacing_k, edge_index, area, mask):
-        B, T, E, _ = u.shape
-        m = mask.to(h.dtype)[:, :, None]
-        D = _cplx(self.lift(h) * m).view(B, T, 6, self.C)
-        W = u @ D
-        w = mass_weights(area, mask).to(h.dtype)
-        edges = self.edge_geometry(xk, n, spacing_k, edge_index)
-        for blk in self.blocks:
-            W = blk(W, h, xk, w, edges)
-        J = W @ _cplx(self.out(h) * m).view(B, T, self.C, 3)
+    @staticmethod
+    def _edge_features(rel, n_src, n_dst, sp):
+        """(..., N_EDGE) features of the step rel = k (x_src - x_dst) between points with normals n_src, n_dst."""
+        kr = rel.norm(dim=-1)
+        u = rel / kr.clamp(min=1e-9)[..., None]
+        return torch.cat([rel / sp[..., None], torch.stack([
+            kr / sp, torch.log(sp), torch.cos(kr), torch.sin(kr), (n_src * n_dst).sum(-1), (u * n_dst).sum(-1),
+            (u * n_src).sum(-1)], dim=-1)], dim=-1)
+
+    def _output(self, W, u, h, n, m):
+        J = W @ _cplx(self.out(h) * m).view(*h.shape[:2], self.C, 3)
         if self.base:
             J = J + u[..., 3:]
         nc = torch.complex(n, torch.zeros_like(n))[:, :, None, :]
         return J - (J * nc).sum(-1, keepdim=True) * nc
+
+    def forward(self, u, h, n, xk, spacing_k, edge_index, area, mask, ckpt: bool = False):
+        """Returns (eta0 J, src): src = [(z, W_tok)] per block is what query() reads. ckpt recomputes every block in the
+        backward pass."""
+        B, T, E, _ = u.shape
+        m = mask.to(h.dtype)[:, :, None]
+        W = u @ _cplx(self.lift(h) * m).view(B, T, 6, self.C)
+        w = mass_weights(area, mask).to(h.dtype)
+        edges = self.edge_geometry(xk, n, spacing_k, edge_index)
+        src = []
+        for blk in self.blocks:
+            W, z, W0 = checkpoint(blk, W, h, xk, w, edges, use_reentrant=False) if ckpt else blk(W, h, xk, w, edges)
+            src.append((z, W0))
+        return self._output(W, u, h, n, m), src
+
+    def query(self, u, h, n, xk, mask, tok_n, tok_xk, spacing_k, nbr, src):
+        """eta0 J (B,Q,E,3) at query points (incident state u (B,Q,E,6), trunk state h (B,Q,D), normals n, xk = kL x/L) from
+        the token states src of forward(); nbr (B,Q,K) = nearest tokens."""
+        B, Q = h.shape[:2]
+        m = mask.to(h.dtype)[:, :, None]
+        ar = torch.arange(B, device=h.device)[:, None, None]
+        nbr = nbr.long()
+        sp = spacing_k.clamp(min=1e-9)[:, None, None].expand(nbr.shape)
+        nq = n[:, :, None, :].expand(*nbr.shape, 3)
+        geo = self._edge_features(tok_xk[ar, nbr] - xk[:, :, None, :], tok_n[ar, nbr], nq, sp)
+        W = u @ _cplx(self.lift(h) * m).view(B, Q, 6, self.C)
+        for blk, (z, W0) in zip(self.blocks, src):
+            W = blk.query(W, h, xk, z, W0, nbr, geo)
+        return self._output(W, u, h, n, m)

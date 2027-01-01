@@ -21,6 +21,7 @@ SURROGATE_DIR = REPO_ROOT / "surrogate"
 CONFIG_DIR = SURROGATE_DIR / "configs"
 SUNUM_SWEEP = CONFIG_DIR / "sweeps" / "prime_akim.yaml"
 IHA_SWEEP = CONFIG_DIR / "sweeps" / "uav_1m.yaml"
+IHA_LIN_SWEEP = CONFIG_DIR / "sweeps" / "uav_1m_linear.yaml"
 SECTIONS = ("data", "model", "loss", "train", "metrics")
 SECTION_TITLES = {"general": "Genel", "data": "Veri", "model": "Model", "loss": "Kayıp fonksiyonu", "train": "Eğitim",
                   "metrics": "Metrikler"}
@@ -354,6 +355,11 @@ def iha_sweep() -> Optional[dict[str, Any]]:
     return load_yaml(IHA_SWEEP) if IHA_SWEEP.is_file() else None
 
 
+def iha_linear_sweep() -> Optional[dict[str, Any]]:
+    """The UAV sweep file of our own model (anchors, random queries, linear head), or None when it is not in this checkout."""
+    return load_yaml(IHA_LIN_SWEEP) if IHA_LIN_SWEEP.is_file() else None
+
+
 def presets() -> list[dict[str, Any]]:
     """Presets of the interface. ``hidden`` ones belong to earlier studies: they stay valid so that their runs can be
     resumed and copied, but the new-run form does not offer them."""
@@ -362,6 +368,10 @@ def presets() -> list[dict[str, Any]]:
          "description": "Model boyutu ve örnekleme, seçtiğiniz veri setine ve bu bilgisayarın donanımına göre ayarlanır."},
         {"id": "hizli", "label": "Hızlı deneme", "variants": [], "hidden": False,
          "description": "Küçük model, birkaç dakika. Veri setinin sorunsuz okunduğunu ve eğitimin yürüdüğünü görmek için."},
+        {"id": "iha_1m_dogrusal", "label": "İHA, 1 milyon", "variants": list((iha_linear_sweep() or {}).get("variants") or []),
+         "hidden": iha_linear_sweep() is None,
+         "description": "Yaklaşık 1 milyon bilinmeyenli İHA veri seti için. Akım her bilinmeyende doğrudan tahmin edilir. "
+                        "En az 40 GB bellekli GPU gerekir."},
         {"id": "standart", "label": "Standart", "variants": [], "hidden": True, "description": ""},
         {"id": "uzun", "label": "Uzun", "variants": [], "hidden": True, "description": ""},
     ]
@@ -412,6 +422,7 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
     onerilen : the standart settings; on a GPU tokens and anchors are then fitted to the data (fit_to_data)
     sunum    : prime_akim.yaml (common + variant: T4096 / T8192) on gpu24.yaml
     iha_1m   : uav_1m.yaml (common + variant) on gpu24.yaml
+    iha_1m_dogrusal : uav_1m_linear.yaml (common + variant) on gpu24_1m.yaml: our own model with the linear head
     hizli    : small model, a few minutes (demo): T 256 (CPU) / 1024 (GPU)
     standart : current-oriented (the sunum settings without the sweep file): anchor, loss.coef 3, max_coef_exc 8,
                EMA 0.999, val/coef_rel, freq_terms 3; T 2048 (CPU) / 4096 (GPU)
@@ -428,9 +439,9 @@ def preset_overrides(preset: str, device: str, variant: Optional[str] = None) ->
     }
     if gpu:
         common.update({"data.prefetch_factor": 4, "data.anchors": "auto", "train.matmul_precision": "high"})
-    if preset in ("sunum", "iha_1m"):
-        name, path = ("Sunum", SUNUM_SWEEP) if preset == "sunum" else ("İHA", IHA_SWEEP)
-        sw = sunum_sweep() if preset == "sunum" else iha_sweep()
+    if preset in ("sunum", "iha_1m", "iha_1m_dogrusal"):
+        name, path, sw = {"sunum": ("Sunum", SUNUM_SWEEP, sunum_sweep()), "iha_1m": ("İHA", IHA_SWEEP, iha_sweep()),
+                          "iha_1m_dogrusal": ("İHA", IHA_LIN_SWEEP, iha_linear_sweep())}[preset]
         if sw is None:
             raise ValueError(f"{name} hazır ayarı bu sürümde yok (surrogate/configs/sweeps/{path.name}).")
         variants = list(sw["variants"])
@@ -672,9 +683,9 @@ def validate(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         errors.append("model.decoder query yalnız model.backbone anchor ile çalışır")
     if out.get("model.head") == "linear":
         ld, lh = out.get("model.lin_dim"), out.get("model.lin_heads")
-        if arch == "abupt" or (out.get("model.decoder") or "interp") != "interp" or out.get("model.head_mix_layers") \
+        if arch == "abupt" or out.get("model.decoder") == "xattn" or out.get("model.head_mix_layers") \
                 or out.get("model.enrich_waves"):
-            errors.append("model.head linear yalnız model.arch rcs ve model.decoder interp ile, head_mix_layers ve "
+            errors.append("model.head linear yalnız model.arch rcs ve model.decoder interp ya da query ile, head_mix_layers ve "
                           "enrich_waves 0 iken çalışır")
         if isinstance(ld, int) and isinstance(lh, int) and lh > 0 and ld % lh:
             errors.append(f"model.lin_dim ({ld}) model.lin_heads ({lh}) ile tam bölünmeli")

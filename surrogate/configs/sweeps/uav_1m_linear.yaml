@@ -1,0 +1,62 @@
+# UAV family uav2 (N ~ 1 million; see uav_1m.yaml for the data file) with our own model (arch rcs): anchors, random query
+# points and the excitation head that is complex linear in the incident field. UI preset "iha_1m_dogrusal".
+#
+# One step = one design with 8 of its 40 currents.
+#   tokens  : 65,536 RWGs, one per voxel, fixed per design (~0.2 wavelengths apart on average at 9.65 GHz). They collect
+#             the incident wave: the head sums over them, so they have to cover the surface evenly.
+#   anchors : 16,384 of the tokens (farthest points). Every token and every query attends to the anchors in all blocks.
+#   queries : 32,768 RWGs drawn at random from all ~1M, anew every step. The current loss is taken there. Prediction
+#             decodes all RWGs the same way, in chunks; no current is interpolated.
+# The far field of every training step comes from the token currents (interpolated), so the RCS loss trains the token side;
+# validation and prediction integrate the currents decoded at every RWG.
+# Attention cost per block ~ (tokens + queries) * anchors = 1.6e9, as uav_1m (32k * 64k = 2.1e9).
+# Status: written and unit-tested, NOT trained yet. lin_rank * lin_heads = 256 plane waves per block is a choice, not a
+# tuned value; a body of ~70 wavelengths has far more degrees of freedom (the local steps and blocks carry the rest).
+name: uav_1m_linear
+base: ../gpu24_1m.yaml
+seeds: [0]
+common:
+  model.arch: rcs
+  model.backbone: anchor
+  model.decoder: query
+  model.head: linear
+  model.po_residual: false         # fully linear in the incident field (true: PO is added, linear in polarisation only)
+  model.dim: 192
+  model.n_heads: 3
+  model.n_blocks: 12
+  model.n_anchors: 16384
+  model.lin_dim: 64
+  model.lin_blocks: 4
+  model.lin_heads: 8
+  model.lin_rank: 32
+  model.query_chunk: 32768         # RWGs per chunk when all unknowns are decoded
+  model.exc_chunk: 8
+  model.grad_checkpoint: true
+  data.token_budget: 65536
+  data.n_query: 32768
+  data.batch_size: 1
+  data.n_exc_per_item: 8
+  data.max_coef_exc: 8
+  data.val_fraction: 0.0           # the file has its own val designs
+  data.num_workers: 4
+  data.cache_dir: cache/uav_T65536
+  loss.coef: 3.0
+  loss.coef_tok: 1.0               # the same current loss at the tokens
+  train.optimizer: lion
+  train.lr: 5.0e-5
+  train.weight_decay: 0.05
+  train.warmup_steps: 2000
+  train.min_lr_ratio: 0.02
+  train.gradient_clip_val: 1.0
+  train.ema_decay: 0.9995
+  train.max_steps: 40000
+  train.max_epochs: 100000
+  train.precision: "bf16-mixed"
+  train.val_coef: true
+  train.val_coef_exc: 8
+  train.monitor: val/coef_rel
+  train.progress_bar: false
+  train.trainer_kwargs: {val_check_interval: 4000, check_val_every_n_epoch: null}
+variants:
+  dogrusal: {}
+  dogrusal_kucuk: {model.dim: 128, model.n_heads: 2, model.n_blocks: 8}  # is the large trunk needed?
