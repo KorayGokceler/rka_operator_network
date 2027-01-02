@@ -21,7 +21,7 @@ Gereksinim sayısı 57: 46 karşılandı, 6 kısmen, 5 doğrulanmadı.
 | SOL-02 | PEC küre bistatik sonucu Mie serisinden RMS 0,4 dB ve en çok 1,2 dB sapar | T | `core/mom` | `tests/integration/test_rka_solve.py::test_sphere_bistatic_vs_mie` | karşılandı |
 | SOL-03 | EFIE, MFIE ve CFIE seçilebilir, otomatik seçim kapalı yüzeyde CFIE kullanır | T | `core/mom`<br>`apps/rka_solve` | `tests/integration/test_rka_solve.py::test_sphere_ka1_efie_mfie_cfie` | karşılandı |
 | SOL-04 | Açık yüzey EFIE ile çözülür, levha için yan bakış sonucu fiziksel optikten en çok 1 dB sapar | T | `apps/rka_solve` | `tests/integration/test_rka_solve.py::test_plate_po_broadside`<br>`tests/integration/test_rka_solve.py::test_plate_oblique_vs_po` | karşılandı |
-| SOL-05 | Yinelemeli çözüm doğrudan çözümle aynı sonucu verir | T | `core/solver` | `tests/integration/test_rka_solve.py::test_iterative_matches_direct`<br>`gtest:Krylov.*` | karşılandı |
+| SOL-05 | Yinelemeli çözüm doğrudan çözümle aynı sonucu verir | T | `core/solver` | `tests/integration/test_rka_solve.py::test_iterative_matches_direct`<br>`tests/integration/test_rka_solve.py::test_open_surface_converges_with_auto_settings`<br>`gtest:Krylov.*` | karşılandı |
 | SOL-06 | Aynı ağda çok sayıda uyarım blok çözücüyle tek tek çözümle aynı sonucu verir | T | `core/solver` | `tests/integration/test_rka_solve.py::test_block_gmres_equals_single_solves`<br>`gtest:BlockGmres.*` | karşılandı |
 | SOL-07 | MLFMA sonucu aynı ağda yoğun MoM ve Mie ile uyuşur | T | `core/mlfma` | `tests/integration/test_rka_solve.py::test_mlfma_vs_dense_and_mie`<br>`gtest:Matvec.*` | karşılandı |
 | SOL-08 | Yaklaşık 1 milyon bilinmeyenli PEC küre 12 GB bellek altında çözülür | A | `core/mlfma` | `core/mlfma/README.md` | kısmen |
@@ -145,6 +145,7 @@ Gereksinim sayısı 57: 46 karşılandı, 6 kısmen, 5 doğrulanmadı.
 | `tests/integration/test_rka_solve.py::test_malformed_json_and_missing_config` | SOL-09 |
 | `tests/integration/test_rka_solve.py::test_mlfma_sigterm_cancellation` | SOL-10 |
 | `tests/integration/test_rka_solve.py::test_mlfma_vs_dense_and_mie` | SOL-07 |
+| `tests/integration/test_rka_solve.py::test_open_surface_converges_with_auto_settings` | SOL-05 |
 | `tests/integration/test_rka_solve.py::test_plate_oblique_vs_po` | SOL-04 |
 | `tests/integration/test_rka_solve.py::test_plate_po_broadside` | SOL-04 |
 | `tests/integration/test_rka_solve.py::test_save_coefficients_subsets` | SOL-14 |
@@ -187,7 +188,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `backend/tests/test_optimize_verdict.py` | 4 |
 | `backend/tests/test_real_solver.py` | 1 |
 | `backend/tests/test_requirements.py` | 4 |
-| `backend/tests/test_result_checks.py` | 8 |
+| `backend/tests/test_result_checks.py` | 10 |
 | `backend/tests/test_results_bundle.py` | 2 |
 | `backend/tests/test_security_docs.py` | 2 |
 | `backend/tests/test_security_key.py` | 3 |
@@ -210,7 +211,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `frontend/src/api/mock/mock.test.ts` | 14 |
 | `frontend/src/components/CadReportPanel.test.tsx` | 1 |
 | `frontend/src/components/Library.test.tsx` | 3 |
-| `frontend/src/components/ResultWarnings.test.tsx` | 2 |
+| `frontend/src/components/ResultWarnings.test.tsx` | 3 |
 | `frontend/src/components/geometryStatus.test.tsx` | 7 |
 | `frontend/src/components/training/NewRunForm.test.tsx` | 2 |
 | `frontend/src/lib/angles.test.ts` | 12 |
@@ -256,7 +257,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_data_abupt.py` | 17 |
 | `surrogate/tests/test_data_query.py` | 7 |
 | `surrogate/tests/test_decoder.py` | 7 |
-| `surrogate/tests/test_gpu_efficiency.py` | 12 |
+| `surrogate/tests/test_gpu_efficiency.py` | 13 |
 | `surrogate/tests/test_gpu_forms.py` | 2 |
 | `surrogate/tests/test_infer_abupt.py` | 11 |
 | `surrogate/tests/test_infer_query.py` | 7 |
@@ -280,7 +281,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `tests/integration/test_bad_inputs.py` | 2 |
 | `tests/integration/test_out_of_memory.py` | 2 |
 | `tests/integration/test_provenance.py` | 2 |
-| `tests/integration/test_rka_solve.py` | 8 |
+| `tests/integration/test_rka_solve.py` | 10 |
 | `tools/release/tests/test_checks.py` | 3 |
 | `tools/release/tests/test_make_str.py` | 3 |
 | `tools/release/tests/test_make_svd.py` | 2 |
@@ -307,7 +308,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `gtest:Operators.*` | 3 |
 | `gtest:Performance.*` | 1 |
 | `gtest:Plate.*` | 1 |
-| `gtest:Precond.*` | 12 |
+| `gtest:Precond.*` | 13 |
 | `gtest:Prepare.*` | 1 |
 | `gtest:Provenance.*` | 1 |
 | `gtest:Rwg.*` | 1 |

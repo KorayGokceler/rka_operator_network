@@ -68,7 +68,7 @@ Yarıçap 10 cm, MLFMA 3 basamak, GMRES toleransı 1e-3. Kaynak: `docs/validatio
 
 Fiziksel optik kenar kırınımını içermez; dik geliş dışındaki farklar çözücü hatasının ölçüsü **değildir** ve bu vaka
 yalnız dik geliş denetimi olarak kullanılabilir. Vakanın hazır iş dosyasındaki yinelemeli çözücü ayarı bu levhada
-ilk uyarımda yakınsamadı (yaklaşık 800 iterasyonda kalan 6e-3, hedef 1e-3; koşu durduruldu).
+o sürümde yakınsamıyordu (BS-13); sonraki ölçüm bölüm 2.1'dedir.
 
 ## 2. Başka yönteme karşı
 
@@ -77,6 +77,38 @@ ilk uyarımda yakınsamadı (yaklaşık 800 iterasyonda kalan 6e-3, hedef 1e-3; 
 | MLFMA ile yoğun MoM ve Mie | otomatik test | `tests/integration/test_rka_solve.py` (`test_mlfma_vs_dense_and_mie`), `core/mlfma/tests/test_mlfma.cpp` |
 | Yinelemeli ile doğrudan çözüm | σ farkı 0,01 dB'den küçük | `tests/integration/test_rka_solve.py` (`test_iterative_matches_direct`) |
 | Üretim ayarı ile 100 kat sıkı ayar (PRIME, 10 GHz, N = 66 474) | σ farkı en çok 0,022 dB; akım katsayıları %5-10 | `docs/validation/drive_shards.md` bölüm 4, `docs/validation/results/check4_resolve.json` (2026-12-16) |
+
+### 2.1 Açık yüzeyde yinelemeli çözüm (2027-01-01)
+
+0,5 m × 0,5 m levha, EFIE, tolerans 1e-3, ön koşullayıcı **Otomatik**; 2 iş parçacığı, paylaşılan Intel Xeon 2,1 GHz. Ölçen:
+çözücünün kendisi; ham sonuç `docs/validation/results/acik_yuzey_levha.json`.
+
+İterasyon sayısı (θ = 40°, θ polarizasyonu):
+
+| Frekans, ağ | N | Yöntem | Önce | Sonra |
+|---|---|---|---|---|
+| 1,5 GHz, λ/10 | 2 312 | MLFMA | 20 | 20 |
+| 1,5 GHz, λ/20 | 8 982 | MLFMA | 173 | 31 |
+| 3 GHz, λ/10 | 8 982 | MLFMA | 26 | 26 |
+| 3 GHz, λ/10 | 8 982 | MoM, GMRES | yakınsamadı (1000 iterasyon, 5,3e-3) | 26 |
+| 3 GHz, λ/20 | 45 772 | MLFMA | yakınsamadı (500 iterasyon, 1,05e-3) | 39 |
+| 6 GHz, λ/10 | 45 772 | MLFMA | 33 | 33 |
+| 6 GHz, λ/20 | 164 549 | MLFMA | yakınsamadı (400 iterasyon, 1,5e-3) | 47 |
+
+Doğrudan (LU) çözüme göre eş polarizasyon RCS farkı, monostatik θ = 0-85°, 5° adım, iki polarizasyon (36 uyarımın hepsi
+yakınsadı):
+
+| Frekans, ağ | N | MLFMA, en büyük (RMS) | MoM ve GMRES, en büyük (RMS) |
+|---|---|---|---|
+| 1,5 GHz, λ/10 | 2 312 | 0,039 dB (0,011) | 0,031 dB (0,009) |
+| 1,5 GHz, λ/20 | 8 982 | 0,021 dB (0,007) | 0,012 dB (0,005) |
+| 3 GHz, λ/10 | 8 982 | 0,047 dB (0,013) | 0,039 dB (0,011) |
+| 3 GHz, λ/14 (N > 15 000: otomatik seçim MLFMA) | 16 936 | 0,026 dB (0,012) | ölçülmedi |
+
+Başka açık biçimler (boru, iki yüzlü köşe, kupa, yarıklı levha, bir kenarı λ/60 olan levha) ve denenen ön koşullayıcılar:
+`core/mlfma/README.md`, "Open surfaces". **Sınır:** birbirine λ/50 uzaklıktaki iki açık levhada çözüm yakınsar ama MLFMA sonucu
+LU'dan 1,3 dB'ye kadar ayrılır (850 bilinmeyen; N 15 000'e kadar otomatik seçim LU'dur); λ/200 aralıkta 300 iterasyonda
+yakınsama görülmedi. Uygulama iki durumu da sonuçta uyarı olarak gösterir.
 
 ## 3. Başka koda ve ölçüme karşı: Austin PRIME (kayıtlı, 2026-12-15 ve 16)
 
@@ -116,7 +148,7 @@ Yayımlanan 7 ve 10,25 GHz verisiyle karşılaştırma raporda yoktur.
 | Ortam | serbest uzay; yer, deniz, çoklu cisim yok |
 | Sınanan boyut | otomatik testlerde birkaç bin bilinmeyene kadar; kayıtlı koşularda 122 880'e kadar karşılaştırmalı, 1 004 670 tek koşu |
 | Ağ | kenar en çok λ/10; küçük ve eğri cisimlerde daha ince (bölüm 1.1); keskin kenarlarda yakınsama denetlenmeli |
-| Açık yüzey | EFIE; ince kenarlı açık yüzeylerde yinelemeli çözüm yavaş yakınsayabilir |
+| Açık yüzey | EFIE; birbirine çok yakın açık yüzeylerde yinelemeli çözüm yakınsamayabilir ya da MLFMA hatası büyüyebilir (bölüm 2.1) |
 | Vekil model verisi | ürünle üretilen veri setlerinde θ = 90° (yatay kesit) ağırlıklıdır; başka yükseliş açıları için veri gerekir |
 | Akım doğruluğu | yüzey akımı RCS'den daha az kesindir (üretim ayarında %5-10) |
 

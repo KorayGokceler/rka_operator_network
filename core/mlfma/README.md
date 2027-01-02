@@ -166,12 +166,49 @@ Preconditioner study (iterations to 1e-3; setup time, memory; time per iteration
 N = 75,000 (ka 29.9) CFIE: none 23, Jacobi 21, block-Jacobi 22, ILU0 11, ILU0-DD 14, SAI 15 iterations. EFIE with SAI: pattern 15 does
 not converge, 30 / 60 / 120 give 197 / 196 / 195 iterations (setup 2 / 10 / 27 s), ILU(0) with a diagonal shift of 0.2j converges in 216.
 
-**Recommendation ("auto")**: *EFIE (open bodies)*: SAI on the float near field, `pattern_max_nnz = 30`, `matrix_max_nnz = 40..120` -
-the only one that converges; use GMRES restart >= 100. *CFIE (closed bodies)*: SAI (pattern 30) as default: 30 % fewer iterations
+**Recommendation ("auto")**: *EFIE (open bodies)*: SAI on the float near field, `pattern_max_nnz = 30`, `matrix_max_nnz = 40` at lambda/10 and
+more on finer meshes ("Open surfaces" below); use GMRES restart >= 100. *CFIE (closed bodies)*: SAI (pattern 30) as default: 30 % fewer iterations
 than unpreconditioned, 350 B/unknown, no serial triangular solves, robust on non-convex targets (the sphere is the best case for
 CFIE); ILU(0) halves the iterations but needs a full copy of the near field (2 KB/unknown) and a serial apply (use `num_parts = 0`),
 block-Jacobi on 0.25 lambda boxes does not help at all. For smooth convex CFIE bodies `none` is as fast overall (the SAI setup of
 39 s at 1M equals ~20 matvecs). SAI setup builds a CSR copy of the near field (peak +3 GB at N = 1M).
+
+### Open surfaces (EFIE, 2027-01-01)
+
+`bench/bench_open.cpp`, GMRES(100), tol 1e-3, digits 3, one plane wave, 2 threads of a shared Xeon 2.1 GHz. Meshes from Gmsh; "3 GHz, lambda/20"
+= 0.5 m plate at 3 GHz with that edge length. SAI p:q = pattern : matrix entries per row; "adaptive" = p is 1/12 of the near-field entries of
+the row, 30..90, and q = 2p (`SAIOptions::adaptive_fill`, what `rka_solve` uses on open surfaces). Iterations:
+
+| mesh | N | near nnz/row | SAI 30:40 (before) | SAI 60:80 | SAI 60:120 | SAI adaptive | ILU(0), shift 0.1j |
+|---|---|---|---|---|---|---|---|
+| plate 1.5 GHz, lambda/10 (theta 0) | 2,312 | 183 | 17 | 16 | - | as 30:40 | 17 |
+| plate 1.5 GHz, lambda/20 (theta 0) | 8,982 | 708 | 171 | 25 | - | 31 (theta 40) | 23 |
+| plate 1.5 GHz, lambda/30 (theta 40) | 19,512 | 1,523 | - | 76 | 79 | 42 | - |
+| plate 0.75 GHz, lambda/40 (theta 40) | 8,633 | 2,148 | - | - | 83 | 38 | 37 |
+| plate 3 GHz, lambda/10 (theta 0) | 8,982 | 189 | 22 | 21 | - | as 30:40 | 22 |
+| plate 3 GHz, lambda/14 (theta 40) | 16,936 | 356 | 34 | - | 24 | 32 | - |
+| plate 3 GHz, lambda/20 (theta 0) | 45,772 | 960 | **400, 1.6e-3** | 36 | - | 39 (theta 40) | 31 |
+| plate 6 GHz, lambda/10 (theta 0) | 45,772 | 249 | 28 | - | - | as 30:40 | - |
+| plate 3 GHz, lambda/10, one edge lambda/60 (theta 40) | 16,021 | 698 | **500, 5.2e-3** | 194 | 65 | 69 | 53 |
+| plate 3 GHz with 2 mm slots and 8 mm holes (theta 40) | 10,364 | 576 | - | - | - | 89 | 41 |
+| tube, open ends, 2 x 3 lambda (theta 30) | 6,606 | 205 | 39 | 37 | - | as 30:40 | 40 |
+| dihedral 4 x 4 lambda (theta 45) | 11,004 | 194 | 28 | 28 | - | as 30:40 | 26 |
+| cup, 3 lambda wide and deep, lambda/10 (theta 30) | 12,599 | 229 | 63 | 62 | - | as 30:40 | 61 |
+| cup, lambda/20 (theta 30) | 49,479 | 897 | - | 81 | 79 | 81 | 69 |
+| two 3 lambda plates, gap lambda/50 (theta 40) | 6,243 | 349 | - | - | **500, 1.3e-2** | **500, 7.7e-2** | 152 |
+| two 3 lambda plates, gap lambda/200 (theta 40) | 6,243 | 349 | - | - | - | - | **300, 2.2e-3** |
+
+* A pattern of 30 is enough at lambda/10; on finer meshes it covers too little of the near field and the iteration stalls. Restart 200
+  instead of 100 made no difference with a longer pattern (refined edge, cup) and did not rescue the short one (171 -> 147 iterations).
+* ILU(0) without a shift does not converge (0.75 after 300 iterations on the smallest plate); cut into one part per thread it needs 143
+  iterations instead of 17. With the shift and one part it is the most robust one, but its solves are serial, its memory is that of the near field
+  (528 MB against 33 MB for SAI at N = 45,772) and its setup took 30 s there. `rka_solve` therefore uses it only when SAI stalls.
+* FGMRES with 10-20 inner GMRES steps on the near field (SAI 30:40 inside) needs fewer outer iterations (lambda/20, 3 GHz: 24-50) but more time than
+  the longer SAI pattern, and stalls on the plate with the refined edge (500 iterations, 1.9e-3).
+* The longer pattern costs setup time: 45 s instead of 3 s at N = 45,772, lambda/20 (2 threads), against 0.13 s per iteration.
+* **Accuracy of close sheets.** Two plates lambda/50 apart form a cavity that amplifies the error of the product: with the default 0.25 lambda leaf
+  boxes the RCS differs from LU by up to 1.3 dB although the residual is below 1e-3 (1 x 1 lambda plates, N = 850; dense GMRES: 0.05 dB; digits 5 with
+  0.4 lambda leaf boxes: 0.01 dB). `rka_solve` marks results that needed the ILU(0), the application warns.
 
 ## Scaling (`bench_scaling`, CFIE, digits 3, 4 threads, GMRES(50) tol 1e-3, SAI(30) float, monostatic RCS vs Mie)
 
@@ -210,6 +247,7 @@ no optimisation beyond the design choices above (float near field and patterns, 
     build/core/mlfma/rka_mlfma_tests                                  # 11 tests, ~15 s on 4 cores
     build/core/mlfma/rka_mlfma_bench_scaling --freq 183 --form cfie --precond sai   # N = 30 F^2 ; --freq 183 -> 1,004,670
     build/core/mlfma/rka_mlfma_bench_rcs --freq 42 --form cfie|efie                  # RCS vs Mie + preconditioner table
+    build/core/mlfma/rka_mlfma_bench_open plate.msh 3 --runs sai:30:40/100,sai:30:40:0.0833:90/100,ilu0:0.1/100   # open surfaces
 
 `bench_scaling` options: `--digits --tol --restart --maxit --threads --precond auto|none|jacobi|bj|ilu0|ilu0dd|sai --no-solve
 --double-near --order --lbw --matvecs`. Both benchmarks include `core/mom/tests/mie.hpp`.
