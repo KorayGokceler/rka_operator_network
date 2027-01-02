@@ -658,13 +658,14 @@ def train_one(cfg: dict, seed: int, run_dir: str, resume=None, extra_callbacks=(
             monitor = "val/loss"
     tag = "val_loss" if monitor == "val/loss" else (monitor or "").split("/")[-1]
     ckpt = ModelCheckpoint(dirpath=run_dir, filename=f"best-epoch={{epoch:02d}}-{tag}={{{monitor}:.4f}}" if monitor else "last",
-                           auto_insert_metric_name=False, save_top_k=1 if monitor else 0, save_last=True, monitor=monitor, mode="min")
-    cbs = [ckpt]
+                           auto_insert_metric_name=False, save_top_k=1 if monitor else 0, save_last=True, monitor=monitor, mode="min",
+                           enable_version_counter=False)
+    cbs = [ckpt]        # no version counter: both callbacks write the one last.ckpt (else last-v1.ckpt may be the newer one)
     # train.ckpt_every_min: last.ckpt also every N minutes of training, independent of validation (a slow model with
     # validation every few thousand steps would otherwise lose hours when the runtime dies); 0 = only at validation
     every = float(tc.get("ckpt_every_min", 15) or 0)
     if every > 0:
-        cbs.append(ModelCheckpoint(dirpath=run_dir, filename="last", save_top_k=0, save_last=True,
+        cbs.append(ModelCheckpoint(dirpath=run_dir, filename="last", save_top_k=0, save_last=True, enable_version_counter=False,
                                    train_time_interval=timedelta(minutes=every)))
     cbs += [LearningRateMonitor(logging_interval="step"), ProgressFile(os.path.join(run_dir, "progress.json")),
            RunMeta(os.path.join(run_dir, "run_meta.json"), cfg, train_ds,

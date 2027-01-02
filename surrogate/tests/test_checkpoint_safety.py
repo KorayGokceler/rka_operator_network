@@ -53,6 +53,7 @@ def test_trainer_checkpoints_load_and_a_bad_resume_runs_nothing(tiny_shard, tmp_
     load_model(run)                                                                    # inference
     train_one(load_config(None, dict(ov, **{"train.init_from": run})), 0, str(tmp_path / "tuned"))   # fine-tuning
     train_one(load_config(None, dict(ov, **{"train.max_epochs": 2})), 0, run, resume=os.path.join(run, "last.ckpt"))
+    assert [f for f in os.listdir(run) if f.startswith("last")] == ["last.ckpt"]       # one name: always the newest state
     marker, files = _bad_checkpoints(tmp_path)
     for f in files:
         with pytest.raises(Exception):

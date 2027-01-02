@@ -3,6 +3,8 @@ training runs (start -> metrics -> evaluation, stop, resume) on a synthetic shar
 from __future__ import annotations
 
 import json
+import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -355,6 +357,83 @@ def test_stop_then_resume(tclient, shard_dir):
     assert r.status_code == 200, r.text
     fin = wait_status(tclient, rid, ("finished", "failed"))
     assert fin["status"] == "finished" and fin["step"] == step0 + 6, fin
+
+
+def test_interrupted_run_is_continued_by_itself(tclient, shard_dir):
+    """The machine goes away (here: the process is killed and the run moved to another host name): the newest run goes on from
+    its newest checkpoint; before the first checkpoint it starts again. Runs the user stopped stay stopped."""
+    shard = str(shard_dir / "tiny.h5")
+    cfg = tiny_config(tclient, steps=100000, **{"train.trainer_kwargs": {"val_check_interval": 5, "check_val_every_n_epoch": None}})
+    run = tclient.post("/api/training/runs", json={"name": "t3", "shards": [shard], "preset": "hizli", "device": "cpu",
+                                                   "config": cfg, "eval_currents": False}).json()
+    rid, folder = run["id"], Path(run["path"])
+
+    def ask():
+        r = tclient.post("/api/training/resume_interrupted")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def lose_machine():
+        job = json.loads((folder / "ui_job.json").read_text())
+        os.kill(job["pid"], signal.SIGKILL)
+        t0 = time.time()
+        while tclient.get(f"/api/training/runs/{rid}").json()["status"] in tr.ACTIVE:
+            assert time.time() - t0 < 30
+            time.sleep(0.2)
+        (folder / "ui_job.json").write_text(json.dumps(dict(json.loads((folder / "ui_job.json").read_text()), host="gone")))
+        for p in folder.rglob("*"):
+            os.utime(p, (time.time() - 3600,) * 2)
+    assert ask()["reason"] == "active"
+    lose_machine()                                            # before the first checkpoint
+    s = tclient.get(f"/api/training/runs/{rid}").json()
+    assert s["status"] == "stale" and s["interrupted"] and not s["checkpoints"]
+    ans = ask()
+    assert ans["reason"] == "resumed" and ans["resumed"]["id"] == rid
+    wait_status(tclient, rid, ("training",))
+    t0 = time.time()
+    while not (folder / "last.ckpt").is_file() or tclient.get(f"/api/training/runs/{rid}").json()["step"] < 10:
+        assert time.time() - t0 < 120
+        time.sleep(0.3)
+    lose_machine()
+    (folder / "last-v1.ckpt").write_bytes(b"cut off")         # newer but incomplete: passed over
+    assert ask()["reason"] == "resumed"
+    job = json.loads((folder / "ui_job.json").read_text())
+    assert [r["checkpoint"] for r in job["resumes"]] == [None, "last.ckpt"]
+    wait_status(tclient, rid, ("training",))
+    assert "resumed_from" in json.loads((folder / "status.json").read_text())
+    tclient.post(f"/api/training/runs/{rid}/stop")
+    done = wait_status(tclient, rid, ("stopped", "failed"), timeout=120)
+    assert done["status"] == "stopped" and not done["interrupted"] and ask()["reason"] == "none"
+
+
+def test_runs_that_are_not_continued_by_themselves(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path)
+    m = tr.TrainingManager(settings)
+    started: list[str] = []
+    monkeypatch.setattr(m, "resume", lambda rid, max_steps=None: started.append(rid) or {"id": rid})
+
+    def put(name, created, status, **job):
+        d = m.root / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "config.json").write_text("{}")
+        (d / "ui_job.json").write_text(json.dumps({"host": "gone", "created": created, "device": "gpu", "auto_resume": True, **job}))
+        (d / "status.json").write_text(json.dumps({"status": status}))
+        for p in d.iterdir():
+            os.utime(p, (1e9, 1e9))
+        return d
+    put("old", 1, "training", auto_resume=None)
+    assert m.resume_interrupted(True)["reason"] == "none"                 # from before this function
+    put("a", 2, "training")
+    assert m.resume_interrupted(False)["reason"] == "no_gpu" and not started
+    assert m.resume_interrupted(True)["reason"] == "resumed" and len(started) == 1
+    assert m.resume_interrupted(True)["reason"] == "no_progress" and len(started) == 1       # died again at the same step
+    put("b", 3, "failed")
+    assert m.resume_interrupted(True) == {"resumed": None, "name": "b", "status": "failed", "reason": "none"}
+    d = put("c", 4, "stopped")                                            # the system ended it (SIGTERM) ...
+    assert m.resume_interrupted(True)["reason"] == "resumed"
+    (d / "stop_request").write_text("1")                                  # ... or the user
+    m._auto_resumed.clear()
+    assert m.resume_interrupted(True)["reason"] == "none"
 
 
 def test_resumed_run_hides_the_previous_error(tmp_path):

@@ -417,6 +417,16 @@ def stop_run(rid: str, request: Request) -> dict[str, Any]:
         raise HTTPException(403, str(exc)) from exc
 
 
+@router.post("/resume_interrupted")
+def resume_interrupted(request: Request) -> dict[str, Any]:
+    """Continue the newest run if its machine or process went away (the notebook asks this by itself)."""
+    st = get_state(request)
+    try:
+        return manager(request).resume_interrupted(bool(at.detect_hardware(st.settings)["gpus"]))
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 class ResumeRequest(BaseModel):
     max_steps: Optional[int] = Field(default=None, ge=1, le=10 ** 9)
 
@@ -430,7 +440,5 @@ def resume_run(rid: str, request: Request, body: Optional[ResumeRequest] = None)
         raise HTTPException(404, "Eğitim bulunamadı") from exc
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(409, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc

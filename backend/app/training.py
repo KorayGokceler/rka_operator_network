@@ -26,6 +26,7 @@ import os
 import re
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -40,6 +41,18 @@ ACTIVE = ("starting", "staging", "preparing", "training", "evaluating", "stoppin
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 SKIP_DIRS = {"cache", "node_modules", "__pycache__", "work", "checkpoints", "lightning_logs", "report", "plots"}
 STALE_S = 600.0                    # an external run whose files did not change for this long is no longer "running"
+
+
+def resume_point(run: Path) -> Optional[Path]:
+    """The newest complete checkpoint of a run. Runs made before January 2027 may hold last.ckpt and a newer last-v1.ckpt;
+    a file cut off by a crash has no zip directory at its end and is passed over."""
+    found = []
+    for p in [*run.glob("last*.ckpt"), *run.glob("best*.ckpt")]:
+        try:
+            found.append((p.stat().st_mtime, p.name.startswith("last"), p))
+        except OSError:
+            pass
+    return next((p for *_, p in sorted(found, reverse=True) if zipfile.is_zipfile(p)), None)
 
 
 # ================================================================================================ metrics readers
@@ -304,6 +317,7 @@ class TrainingManager:
         thr = int(os.environ.get("RKA_TRAIN_THREADS", "0"))
         self.threads = thr if thr > 0 else max(1, os.cpu_count() or 1)
         self.host = host_name()
+        self._auto_resumed: dict[str, int] = {}     # run id -> step at the last automatic continuation
 
     # ---------------------------------------------------------------------------------------------- folders
     @property
@@ -457,12 +471,11 @@ class TrainingManager:
         prog = read_json(run / "progress.json") or {}
         stop_req = (run / "stop_request").exists()
         updated = self._last_change(run)
-        out: dict[str, Any] = {"error": st.get("error") or prog.get("error"), "updated": updated,
+        out: dict[str, Any] = {"error": st.get("error") or prog.get("error"), "updated": updated, "interrupted": False,
                                "phase": {k: st.get(k) for k in ("copied_bytes", "total_bytes", "files_done", "files_total",
                                                                 "file", "split", "split_index", "n_splits", "message")
                                          if st.get(k) is not None},
                                "device_used": st.get("device"), "precision": st.get("precision")}
-        has_last = (run / "last.ckpt").is_file()
         if isinstance(job, dict) and (not job.get("host") or job.get("host") == self.host):
             alive = self._alive(run, job)
             s = st.get("status")
@@ -473,16 +486,18 @@ class TrainingManager:
                 out["error"] = st.get("error")
             elif s in ("finished", "failed", "stopped"):
                 status = s
+                out["interrupted"] = s == "stopped" and not stop_req      # ended by the system (SIGTERM), not by the user
             elif stop_req:
                 status = "stopped"
             elif job.get("pid") is None and time.time() - float(job.get("created") or 0) < 30:
                 status = "starting"
             else:
                 status = "failed"
+                out["interrupted"] = True
                 out["error"] = out["error"] or ("Eğitim süreci sonlandı (çalışma zamanı yeniden başlatılmış olabilir; "
-                                                "ayrıntı train.log'da). 'Devam ettir' ile last.ckpt'den sürdürülebilir.")
+                                                "ayrıntı train.log'da). 'Devam ettir' ile son kayıttan sürdürülebilir.")
             out.update(status=status, can_stop=alive and not stop_req, source="ui",
-                       can_resume=not alive and status not in ACTIVE and has_last)
+                       can_resume=not alive and status not in ACTIVE)
             return out
         # a run of another machine / started outside the UI: judge by its files
         s = st.get("status") or prog.get("status")
@@ -492,10 +507,10 @@ class TrainingManager:
         elif s in ("running", "training", "staging", "preparing", "evaluating", "starting") or (s is None and recent):
             status = ("training" if s in (None, "running") else s) if recent else "stale"
         else:
-            status = "unknown"
+            status = "stale" if s is None and isinstance(job, dict) else "unknown"      # lost before its first status
+        out["interrupted"] = isinstance(job, dict) and status in ("stale", "stopped") and not stop_req
         out.update(status=status, can_stop=False, source="ui" if isinstance(job, dict) else "external",
-                   can_resume=isinstance(job, dict) and has_last and status not in ("training", "staging", "preparing",
-                                                                                     "evaluating", "starting"))
+                   can_resume=isinstance(job, dict) and status not in ("training", "staging", "preparing", "evaluating", "starting"))
         return out
 
     def summary(self, rid: str, run: Path, root: Optional[Path] = None) -> dict[str, Any]:
@@ -676,7 +691,7 @@ class TrainingManager:
                "shards": list(shards), "staging": (staging or {}).get("files") or [], "eval_currents": bool(eval_currents),
                "eval_max_exc": eval_max_exc, "threads": int(threads or self.threads), "created": time.time(),
                "host": self.host, "pid": None, "pid_start": None, "baseline": baseline, "time_budget_s": time_budget_s,
-               "copied_from": copied_from, "resumes": []}
+               "copied_from": copied_from, "resumes": [], "auto_resume": True}
         write_json_atomic(run / "ui_job.json", job)
         handle = self._launch(run, job)
         rid = self._register(run)
@@ -684,7 +699,8 @@ class TrainingManager:
         return self.summary(rid, run.resolve(), root)
 
     def resume(self, rid: str, max_steps: Optional[int] = None) -> dict[str, Any]:
-        """Continue a stopped / failed / interrupted UI run from its last.ckpt (same directory, same config)."""
+        """Continue a stopped / failed / interrupted UI run from its newest checkpoint (same directory, same config). One
+        that ended before its first checkpoint starts again from step 0; the prepared data is not made again."""
         run = self.path_of(rid)
         if run is None:
             raise KeyError(rid)
@@ -693,9 +709,7 @@ class TrainingManager:
             raise PermissionError("Yalnızca arayüzden başlatılan eğitimler devam ettirilebilir.")
         if self._alive(run, job) if job.get("host") in (None, self.host) else False:
             raise RuntimeError("Bu eğitim zaten çalışıyor.")
-        last = run / "last.ckpt"
-        if not last.is_file():
-            raise FileNotFoundError("last.ckpt yok: bu eğitim baştan başlatılmalı.")
+        last = resume_point(run)
         self.check_capacity()
         if max_steps:
             cfg = read_json(run / "config.json") or {}
@@ -706,9 +720,33 @@ class TrainingManager:
                 (run / n).unlink()
             except OSError:
                 pass
-        job.setdefault("resumes", []).append({"t": time.time(), "max_steps": max_steps})
-        self._launch(run, job, resume=str(last))
+        job.setdefault("resumes", []).append({"t": time.time(), "max_steps": max_steps, "checkpoint": last.name if last else None})
+        self._launch(run, job, resume=str(last) if last else None)
         return self.summary(rid, run)
+
+    def resume_interrupted(self, has_gpu: bool) -> dict[str, Any]:
+        """Continue the newest run if its machine went away (Colab closed the runtime) or its process was killed. Not: a run
+        the user stopped, one that ended with an error, runs of before this function (no "auto_resume" in ui_job.json), a
+        GPU run on a machine without one, and a run that was already continued here and died again without a new step."""
+        newest: Optional[tuple[float, str, Path, dict[str, Any]]] = None
+        for rid, run in self.discover().items():
+            job = read_json(run / "ui_job.json")
+            if isinstance(job, dict) and float(job.get("created") or 0) > (newest[0] if newest else -1.0):
+                newest = (float(job.get("created") or 0), rid, run, job)
+        if newest is None:
+            return {"resumed": None, "reason": "none"}
+        _, rid, run, job = newest
+        s = self.summary(rid, run)
+        out = {"resumed": None, "name": s["name"], "status": s["status"]}
+        if not s["interrupted"] or not job.get("auto_resume"):
+            return {**out, "reason": "active" if s["status"] in ACTIVE else "none"}
+        if job.get("device") == "gpu" and not has_gpu:
+            return {**out, "reason": "no_gpu"}
+        if self._auto_resumed.get(rid, -1) >= s["step"]:
+            return {**out, "reason": "no_progress"}
+        self._auto_resumed[rid] = s["step"]
+        log.info("yarıda kalan eğitim sürdürülüyor: %s (adım %s)", run.name, s["step"])
+        return {**out, "resumed": self.resume(rid), "reason": "resumed"}
 
     def run_config(self, rid: str) -> Optional[dict[str, Any]]:
         from .train_config import diff

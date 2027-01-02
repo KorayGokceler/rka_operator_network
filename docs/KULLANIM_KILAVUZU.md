@@ -204,7 +204,9 @@ küçük denemeler için uygundur.
    için) ve **Eğitim bitince test tasarımlarında değerlendir** bulunur.
 5. **Eğitimi başlat**.
 
-Eğitim arayüz kapalıyken de sürer. **Durdur** o ana kadarki modeli kaydeder; **Devam ettir** kaldığı yerden sürdürür.
+Eğitim arayüz kapalıyken de sürer. **Durdur** o ana kadarki modeli kaydeder; **Devam ettir** son kayıttan
+sürdürür; henüz kayıt yoksa baştan başlar, hazırlanmış veriyi yeniden kullanır. Colab kapanırsa not defterindeki hücreyi
+yeniden çalıştırın: yarıda kalan eğitim kendiliğinden sürer.
 Eğitim ayrıntısında kayıp grafikleri, **Doğruluk (en iyi kayıt)** tablosu (**RCS hatası (dB)**, **Akım hatası, ort.**)
 ve **Günlük** vardır. **Tasarımda kullan** modeli **Tasarım** sayfasında açar.
 

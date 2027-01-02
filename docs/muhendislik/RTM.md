@@ -209,7 +209,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `backend/tests/test_train_config_abupt.py` | 6 |
 | `backend/tests/test_train_config_linear.py` | 4 |
 | `backend/tests/test_train_config_query.py` | 3 |
-| `backend/tests/test_training.py` | 15 |
+| `backend/tests/test_training.py` | 17 |
 | `backend/tests/test_tunnel_auth.py` | 10 |
 | `backend/tests/test_val_fraction.py` | 1 |
 | `desktop/tests/test_remote.py` | 2 |
@@ -278,7 +278,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `surrogate/tests/test_model_query.py` | 11 |
 | `surrogate/tests/test_physics.py` | 3 |
 | `surrogate/tests/test_pipeline.py` | 3 |
-| `surrogate/tests/test_prepare_parallel.py` | 1 |
+| `surrogate/tests/test_prepare_parallel.py` | 2 |
 | `surrogate/tests/test_report.py` | 3 |
 | `surrogate/tests/test_sweep.py` | 1 |
 | `surrogate/tests/test_tokens.py` | 2 |

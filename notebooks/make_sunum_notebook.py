@@ -32,6 +32,10 @@ bağlantısı yalnızca sizin Google hesabınızla açıldığı için anahtar i
 
 Depo herkese açıktır, GitHub anahtarı gerekmez. Depo yeniden gizlenirse hücre Colab gizli değişkeni `GITHUB_TOKEN` ile dener, yoksa sorar.
 
+**OTOMATIK_DEVAM** işaretliyse yarıda kalan son eğitim kendiliğinden sürdürülür: Colab kapanırsa bu hücreyi yeniden çalıştırmak
+yeter. Eğitim 15 dakikada bir Drive'a kaydedilir; hazırlıkta seçilen noktalar da `rka/.cache/train_features` altında
+saklanır ve yeniden hesaplanmaz. Sizin durdurduğunuz ya da hatayla biten eğitim kendiliğinden başlamaz.
+
 **HF_DOSYA** alanına bir dosya adı yazılırsa (ör. `uav2_egitim.h5`) hücre dosyayı Hugging Face'teki gizli deponuzdan (`rka-veri`) indirir. Token: Colab gizli değişkeni
 `HF_TOKEN`, yoksa hücre sorar.
 
@@ -44,6 +48,7 @@ DRIVE_DATA = "/content/drive/MyDrive/rka"  #@param {type:"string"}
 DRIVE_MODELS = "/content/drive/MyDrive/rka/models"  #@param {type:"string"}
 GENEL_BAGLANTI = False  #@param {type:"boolean"}
 HF_DOSYA = ""  #@param {type:"string"}
+OTOMATIK_DEVAM = True  #@param {type:"boolean"}
 REPO_URL = "https://github.com/koraygokceler/rka_operator_network.git"
 
 import os, sys, subprocess, time, json, shutil, signal, urllib.request, multiprocessing
@@ -253,6 +258,7 @@ env = dict(os.environ, PYTHONPATH=f"{ROOT}/python:{ROOT}:{ROOT}/surrogate", RKA_
            RKA_THREADS=str(NPROC), RKA_DATA_DIR=os.path.join(WORK, "backend_data"), RKA_FRONTEND_DIST=DIST,
            RKA_DATASET_DIRS=data_dirs, RKA_MODEL_DIRS=model_dirs, RKA_SURROGATE_DEVICE=DEVICE,
            RKA_CATALOG_CACHE=os.path.join(CACHE, "dataset_catalog.json"),
+           RKA_FEATURE_KEEP_DIR=os.path.join(CACHE, "train_features"),   # outlives this machine: a restart skips it
            RKA_EXPORT_DIR=os.path.join(DRIVE_DATA if DRIVE_OK else WORK, "exports"))   # Demo "PNG → Drive"
 TUNNEL_TOKEN = ""
 if GENEL_BAGLANTI:   # tunnel requests need this key: Colab secret RKA_TUNNEL_TOKEN, else a new one each run
@@ -322,10 +328,11 @@ if GENEL_BAGLANTI:   # başka bir bilgisayardan / Claude'dan erişim için anaht
         print(open(cf_log).read()[-2000:]); print("⚠️ tünel adresi alınamadı (günlük yukarıda)")
 step("tamam")
 
-# 8) eğitimi izle: hücre eğitim boyunca çalışır durumda kalır ve durumu yazar (durdurmak eğitimi durdurmaz)
+# 8) eğitimi izle: hücre eğitim boyunca çalışır durumda kalır ve durumu yazar (durdurmak eğitimi durdurmaz); yarıda
+#    kalan son eğitimi sürdürür. Kapanan makinenin eğitimi, dosyaları 10 dakika değişmeyince "yarıda kaldı" sayılır.
 if IN_COLAB:
     print("Eğitim izleniyor. Bu hücreyi durdurmak izlemeyi kapatır, eğitimi kapatmaz.")
-    idle = time.time()
+    idle, asked, told = time.time(), 0.0, ""
     try:
         while time.time() - idle < 3600:          # bir saat boyunca eğitim yoksa izleme biter
             try:
@@ -333,6 +340,17 @@ if IN_COLAB:
                 runs = json.load(urllib.request.urlopen(f"{base}/training/runs", timeout=60))["runs"]
                 mem = json.load(urllib.request.urlopen(f"{base}/system/usage", timeout=60))["memory"]
                 act = [r for r in runs if r["status"] in ("starting", "staging", "preparing", "training", "evaluating", "stopping")]
+                if OTOMATIK_DEVAM and not act and time.time() - asked > 60:
+                    asked = time.time()
+                    req = urllib.request.Request(f"{base}/training/resume_interrupted", data=b"", method="POST")
+                    ans = json.load(urllib.request.urlopen(req, timeout=300))
+                    say = {"resumed": "yarıda kalmıştı, sürdürülüyor", "no_gpu": "yarıda kalmış ama bu makinede GPU yok: GPU'lu çalışma zamanı seçin",
+                           "no_progress": "yeniden başlatıldı ama ilerlemeden durdu: Model eğitimi sayfasındaki günlüğe bakın"}.get(ans["reason"])
+                    if say and say != told:
+                        told = say
+                        print(f"\n▶ {ans['name']}: {say}")
+                    if ans["resumed"]:
+                        act = [ans["resumed"]]
                 line = f"boş RAM {mem['available_bytes'] / 1e9:.0f} GB"
                 if act:
                     idle, r = time.time(), act[0]

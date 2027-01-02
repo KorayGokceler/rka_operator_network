@@ -126,6 +126,7 @@ ROUTES: tuple[tuple[str, re.Pattern[str], str], ...] = tuple((m, re.compile(p + 
     ("DELETE", rf"/api/jobs/{_ID}", "job_stop_or_delete"),
     ("POST", r"/api/training/runs", "training_start"),
     ("POST", rf"/api/training/runs/{_ID}/resume", "training_start"),
+    ("POST", r"/api/training/resume_interrupted", "training_start"),
     ("POST", rf"/api/training/runs/{_ID}/stop", "training_stop"),
     ("POST", r"/api/training/autotune", "autotune_start"),
     ("DELETE", rf"/api/training/autotune/{_ID}", "autotune_stop"),

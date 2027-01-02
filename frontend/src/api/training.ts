@@ -276,6 +276,7 @@ export interface RunSummary {
   source: 'ui' | 'external';
   can_stop: boolean;
   can_resume: boolean;
+  interrupted?: boolean;
   error: string | null;
   updated: number | null;
   phase: {

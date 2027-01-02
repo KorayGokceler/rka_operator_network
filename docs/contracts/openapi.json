@@ -4979,6 +4979,30 @@
     ]
    }
   },
+  "/api/training/resume_interrupted": {
+   "post": {
+    "description": "Continue the newest run if its machine or process went away (the notebook asks this by itself).",
+    "operationId": "resume_interrupted_api_training_resume_interrupted_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Resume Interrupted Api Training Resume Interrupted Post",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Resume Interrupted",
+    "tags": [
+     "training"
+    ]
+   }
+  },
   "/api/training/runs": {
    "get": {
     "operationId": "list_runs_api_training_runs_get",

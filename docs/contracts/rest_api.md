@@ -286,7 +286,8 @@ Short index of the routes not described above. Parameters and input fields of ev
 | `GET /api/training/runs/{rid}/log` | log lines |
 | `GET /api/training/runs/{rid}/config` | configuration used |
 | `POST /api/training/runs/{rid}/stop` | stop, keeping the model reached |
-| `POST /api/training/runs/{rid}/resume` | continue from the last checkpoint |
+| `POST /api/training/runs/{rid}/resume` | continue from the newest checkpoint; without one, start again from step 0 (the prepared data is kept) |
+| `POST /api/training/resume_interrupted` | continue the newest run if its machine or process went away; `{"resumed": run or null, "reason": "resumed" \| "active" \| "no_gpu" \| "no_progress" \| "none"}` |
 | `GET /api/demo/families` | design families that have a data set or a model (design and optimisation pages) |
 | `GET /api/demo/families/{fid}/mesh.bin` | base mesh of a family |
 | `GET /api/demo/families/{fid}/val` | validation designs of a model |

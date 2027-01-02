@@ -42,6 +42,8 @@ sonra konur.
 - Yüzey akımını tahmin eden model; uzak alan çözücüyle aynı bağıntıyla hesaplanır.
 - Arayüzden eğitim: veri setine ve donanıma göre önerilen ayarlar, durdurma ve sürdürme, test tasarımlarında
   değerlendirme.
+- Colab kapanınca yarıda kalan eğitim, hücre yeniden çalıştırılınca kendiliğinden sürer; hazırlıkta seçilen noktalar Drive'da
+  saklanır.
 
 ### Optimizasyon
 

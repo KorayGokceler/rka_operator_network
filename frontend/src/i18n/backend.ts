@@ -445,8 +445,8 @@ const TRAINING: Rule[] = [
   ['GPU bulunamadı.', 'No GPU found.'],
   ['Eğitim bulunamadı', 'Training run not found'],
   [
-    "Eğitim süreci sonlandı (çalışma zamanı yeniden başlatılmış olabilir; ayrıntı train.log'da). 'Devam ettir' ile last.ckpt'den sürdürülebilir.",
-    "The training process ended (the runtime may have restarted; see train.log). Use 'Resume' to continue from last.ckpt.",
+    "Eğitim süreci sonlandı (çalışma zamanı yeniden başlatılmış olabilir; ayrıntı train.log'da). 'Devam ettir' ile son kayıttan sürdürülebilir.",
+    "The training process ended (the runtime may have restarted; see train.log). Use 'Resume' to continue from the last saved state.",
   ],
   [
     "Ad yalnızca harf, rakam, '.', '_' ve '-' içerebilir (en çok 64 karakter).",
@@ -457,7 +457,6 @@ const TRAINING: Rule[] = [
   ['cihaz cpu ya da gpu olmalı', 'the device must be cpu or gpu'],
   ['Yalnızca arayüzden başlatılan eğitimler devam ettirilebilir.', 'Only runs started from this interface can be resumed.'],
   ['Bu eğitim zaten çalışıyor.', 'This run is already active.'],
-  ['last.ckpt yok: bu eğitim baştan başlatılmalı.', 'There is no last.ckpt: this run must be started from scratch.'],
   ['Bu eğitim arayüzden başlatılmadı; buradan durdurulamaz.', 'This run was not started from this interface and cannot be stopped here.'],
   [
     'Yerel diskte yer yok: {} GiB kopyalanacak, {} GiB boş ({}). Daha az veri seti seçin ya da diskte yer açın.',

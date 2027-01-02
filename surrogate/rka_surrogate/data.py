@@ -10,10 +10,13 @@ slices labels. Extensions accepted by the reader (all optional, not yet written 
 """
 from __future__ import annotations
 
+import functools
 import glob
 import hashlib
 import json
 import os
+import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
@@ -289,12 +292,63 @@ def _attach_anchors(dc: "DesignCache", n_anchors) -> "DesignCache":
     return dc
 
 
+@functools.lru_cache(maxsize=1)
+def _selection_code() -> str:
+    """The source of everything that decides the selected points: changed code never reads the picks of the old code."""
+    import inspect
+
+    from . import backbones, interp
+    return "".join(map(inspect.getsource, (interp, rwg_features, backbones.precompute_anchors, backbones.fps_indices,
+                                           backbones.anchor_mass)))
+
+
+def _picks_path(vertices: np.ndarray, triangles, rwg, cfg: dict) -> Optional[str]:
+    """File with the selected points of this very mesh (tokens, anchors) in RKA_FEATURE_KEEP_DIR, a folder that outlives
+    the machine (Google Drive on Colab). ~0.3 MB per design; selecting them is ~80 % of the preparation at N = 1M. The
+    name is a digest of the mesh and the settings, so the location of the shard does not matter."""
+    keep = os.environ.get("RKA_FEATURE_KEEP_DIR", "").strip()
+    if not keep:
+        return None
+    h = hashlib.sha1(json.dumps([cfg.get("token_budget"), cfg.get("token_method"), cfg.get("interp_k"), cfg.get("anchors"),
+                                 _selection_code()]).encode(), usedforsecurity=False)
+    for a in (vertices, np.asarray(triangles, np.int32), *(np.asarray(rwg[k], np.int32) for k in RWG_KEYS)):
+        h.update(np.ascontiguousarray(a))
+    return os.path.join(keep, h.hexdigest()[:24] + ".npz")
+
+
+def _load_picks(path: Optional[str], n: int) -> dict:
+    """{} when there is no usable file (missing, cut off, unreadable drive): the points are then selected again."""
+    try:
+        with np.load(path or "", allow_pickle=False) as z:
+            p = {k: z[k] for k in z.files}
+        ids = p["tok_ids"]
+        ok = 0 < ids.size <= n and int(ids.min()) >= 0 and int(ids.max()) < n
+        if "anchor_idx" in p:
+            ok = ok and p["anchor_idx"].shape == p["anchor_mass"].shape and int(p["anchor_idx"].max()) < ids.size
+        return p if ok else {}
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        return {}
+
+
+def _save_picks(path: str, dc: "DesignCache") -> None:
+    anchors = {} if dc.anchor_idx is None else {k: getattr(dc, k) for k in _ANCHOR_KEYS}
+    tmp = f"{path[:-4]}.{os.getpid()}.tmp.npz"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        np.savez(tmp, tok_ids=dc.tok_ids, **anchors)
+        os.replace(tmp, path)
+    except OSError as exc:                                   # full or disconnected drive: the training does not need it
+        print(f"[data] the selected points could not be kept in {path}: {exc}", flush=True)
+
+
 def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
     v64 = np.asarray(vertices, dtype=np.float64)
     feat, g = rwg_features(v64, triangles, rwg, cfg.get("sharp_deg", 30.0))
     n = feat.shape[0]
     budget = cfg.get("token_budget") or n
-    ids = select_tokens(g["mid"], g["n_avg"], int(budget), cfg.get("token_method", "auto"))
+    kept = _picks_path(v64, triangles, rwg, cfg) if budget < n else None
+    picks = _load_picks(kept, n)
+    ids = picks["tok_ids"] if picks else select_tokens(g["mid"], g["n_avg"], int(budget), cfg.get("token_method", "auto"))
     idx, w, mass, spacing = build_interpolation(g["mid"], g["n_avg"], g["support"], ids, cfg.get("interp_k", 4))
     if ids.size == n:
         edge = rwg_adjacency(rwg, triangles.shape[0])
@@ -307,7 +361,12 @@ def build_design_cache(vertices, triangles, rwg, cfg: dict) -> DesignCache:
         tok_n=g["n_avg"][ids].astype(np.float32), tok_w=(mass / mass.sum()).astype(np.float32), tok_spacing=float(spacing / L),
         edge_index=edge, interp_idx=idx, interp_w=w, symmetric=mirror_symmetric(v64), n_tokens=int(ids.size),
         tok_ids=np.asarray(ids, dtype=np.int32), rwg_feat=feat if cfg.get("fine_features") else None)
-    return _attach_anchors(dc, cfg.get("anchors"))
+    if "anchor_idx" in picks:
+        dc.anchor_idx, dc.anchor_valid, dc.anchor_mass = (picks[k] for k in _ANCHOR_KEYS)
+    _attach_anchors(dc, cfg.get("anchors"))
+    if kept and not picks:
+        _save_picks(kept, dc)
+    return dc
 
 
 _CACHE_KEYS = ("vertices", "triangles", "L", "center", "tok_feat", "tok_x", "tok_n", "tok_w", "tok_spacing", "edge_index",
