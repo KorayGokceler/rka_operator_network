@@ -97,3 +97,14 @@ def test_a_result_of_a_remote_target_is_checked(tmp_path, monkeypatch, kind):
     with pytest.raises(ssh.TargetError, match="reddedildi"):
         target.fetch({"dir": str(tmp_path)})
     assert not (tmp_path / "result.h5").exists() and not (tmp_path / "result.h5.part").exists()
+
+
+def test_a_shard_on_a_network_drive_is_checked_after_the_copy(tmp_path):
+    """start_run does not read it over the network; the training process refuses its local copy."""
+    from backend.app.train_worker import Status, stage
+    _secret(tmp_path)
+    _make(tmp_path / "bad.h5", "link", tmp_path)
+    dst = tmp_path / "local" / "bad.h5"
+    with pytest.raises(UnsafeFile):
+        stage({"staging": [{"src": str(tmp_path / "bad.h5"), "dst": str(dst), "staged": True}]}, Status(tmp_path))
+    assert dst.is_file()

@@ -78,6 +78,8 @@ def _resolve_shards(request: Request, items: list[str]) -> list[str]:
     if not out:
         raise HTTPException(422, "En az bir veri seti seçin.")
     for f in out:                        # the training process reads them
+        if at.is_slow_fs(Path(f)):       # thousands of small reads over the network (minutes): the training process checks its
+            continue                     # local copy instead (train_worker.stage)
         try:
             check_untrusted_h5(f)
         except OSError as exc:

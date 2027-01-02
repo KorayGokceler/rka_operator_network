@@ -186,7 +186,7 @@ Bu testler koşulur, ama henüz bir gereksinime bağlanmamıştır.
 | `backend/tests/test_exports.py` | 3 |
 | `backend/tests/test_genetic.py` | 2 |
 | `backend/tests/test_geometry_async.py` | 10 |
-| `backend/tests/test_h5safe.py` | 4 |
+| `backend/tests/test_h5safe.py` | 5 |
 | `backend/tests/test_import_shard.py` | 5 |
 | `backend/tests/test_library.py` | 3 |
 | `backend/tests/test_notebooks.py` | 2 |

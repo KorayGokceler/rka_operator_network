@@ -50,6 +50,14 @@ def _on_sigterm(signum: int, frame: Any) -> None:
 
 
 def stage(job: dict[str, Any], status: Status) -> None:
+    """Local copies of the shards that are on a network drive; every file is checked before the training reads it."""
+    from backend.app.h5safe import check_untrusted_h5
+    copy_shards(job, status)
+    for f in job.get("staging") or []:
+        check_untrusted_h5(f["dst"])
+
+
+def copy_shards(job: dict[str, Any], status: Status) -> None:
     from backend.app.autotune import _up_to_date, copy_with_progress
     files = [f for f in job.get("staging") or [] if f.get("staged")]
     if not files:
