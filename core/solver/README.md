@@ -85,7 +85,8 @@ row-major `Eigen::SparseMatrix<S, RowMajor, I>` (e.g. the MLFMA near field store
 SAI controls: `drop_tol` (relative threshold), `matrix_max_nnz` (largest entries of each row of
 A used in the LS problems -> bounds |I|), `pattern_max_nnz` (nnz per row of M -> bounds memory
 and |J|); cost per row O(|I||J|²). Rank-deficient LS problems fall back to a complete
-orthogonal decomposition (`num_rank_deficient()`). `make_preconditioner<Scalar>(A, PreconditionerConfig)`
+orthogonal decomposition (`num_rank_deficient()`). `adaptive_fill > 0` lets both limits follow the number of entries of each
+row (up to `adaptive_max`), for EFIE matrices of meshes with finely meshed regions; 0 (default) keeps them fixed. `make_preconditioner<Scalar>(A, PreconditionerConfig)`
 (factory.hpp) builds any of them from `PrecondType::{None,Jacobi,BlockJacobi,ILU0,SAI}` /
 `parse_precond_type("block_jacobi")`.
 
@@ -103,7 +104,7 @@ Every preconditioner reports `memory_bytes()` (and `setup_seconds()`).
 
 ## Tests and benchmark
 
-`ctest` target `rka_solver_tests` (33 tests): dense diagonally dominant and complex-symmetric
+`ctest` target `rka_solver_tests` (34 tests): dense diagonally dominant and complex-symmetric
 systems, 2D/3D Helmholtz-like sparse matrices (vs. `SparseLU`), restart behaviour, initial
 guess, cancellation (callback and stop flag), monotone GMRES history, FGMRES with a variable
 (inner-solve) preconditioner, exactness of the preconditioners on structured matrices

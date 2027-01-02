@@ -56,4 +56,4 @@ Implementation extras on `MlfmaOperator` (not required by callers): `memory_repo
 `apply_near()`, `near_field_nnz()`. `apply()` is not re-entrant; `pm` must outlive the operator.
 
 Preconditioner policy used by `rka_solve` (`preconditioner: "auto"`): SAI on the near field
-(pattern 30). EFIE + MLFMA forces GMRES restart >= 100.
+(pattern 30; on open surfaces 30-90, following the local mesh density). EFIE + MLFMA forces GMRES restart >= 100.

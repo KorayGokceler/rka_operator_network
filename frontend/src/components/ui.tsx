@@ -44,8 +44,10 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
 
-export function StatusBadge({ status }: { status: JobStatus }) {
+/** `unreliable`: completed, but some excitations did not converge. */
+export function StatusBadge({ status, unreliable }: { status: JobStatus; unreliable?: boolean }) {
   const i18n = useT();
+  if (unreliable) return <span className="badge err">{i18n.results.warnings.status}</span>;
   return (
     <span className={`badge ${status}`}>
       {status === 'running' && <span className="dot" />}

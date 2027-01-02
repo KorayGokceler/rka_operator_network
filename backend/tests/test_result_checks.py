@@ -39,6 +39,35 @@ def test_not_converged_is_judged_against_the_job_tolerance(tmp_path):
     assert "yakınsamadı" in texts(w, "tr") and "did not converge" in texts(w, "en")
 
 
+@pytest.mark.parametrize("method, n, solver, advice", [
+    ("mom", 9000, {"type": "auto"}, "mesh"),                                     # dense "auto" is the direct solver
+    ("mom", 9000, {"type": "gmres", "preconditioner": "block_jacobi"}, "direct"),
+    ("mlfma", 9000, {"type": "auto"}, "direct"),
+    ("mlfma", 90000, {"type": "auto", "preconditioner": "none"}, "auto_precond"),
+    ("mlfma", 90000, {"type": "auto", "preconditioner": "auto"}, "max_iter"),
+])
+def test_not_converged_says_what_to_do(tmp_path, method, n, solver, advice):
+    p = _result(tmp_path, residuals=[[0.2], [1e-4]], config={"solver": {"tol": 1e-3, **solver}})
+    with h5py.File(p, "a") as f:
+        f["meta"].attrs["method"], f["meta"].attrs["n_unknowns"] = method, n
+    (w,) = result_warnings(p)
+    assert w["advice"] == advice
+    assert texts(w, "tr") != texts({**w, "advice": "other"}, "tr") or advice == "max_iter"
+    assert "{" not in texts(w, "tr") + texts(w, "en")
+
+
+def test_fallback_preconditioner_with_mlfma_is_reported(tmp_path):
+    p = _result(tmp_path, residuals=[[1e-4]] * 2)
+    with h5py.File(p, "a") as f:
+        f["convergence"].attrs["fallback_from_excitation"] = 0
+        f["meta"].attrs["method"] = "mom"
+    assert result_warnings(p) == []                                  # dense: no MLFMA error to amplify
+    with h5py.File(p, "a") as f:
+        f["meta"].attrs["method"] = "mlfma"
+    (w,) = result_warnings(p)
+    assert w["code"] == "sensitive" and "MLFMA" in texts(w, "tr") and "MLFMA" in texts(w, "en")
+
+
 def test_solver_flag_and_tolerance_attribute_win(tmp_path):
     p = _result(tmp_path, residuals=[[1e-4], [1e-4]])
     with h5py.File(p, "a") as f:
@@ -100,7 +129,7 @@ def test_two_iterations_warn_and_a_normal_sphere_does_not(tmp_path):
                          timeout=300) for c in (short, cfg)]
         assert [j["status"] for j in jobs] == ["completed", "completed"], jobs
         (w,) = jobs[0]["warnings"]
-        assert w["code"] == "not_converged" and w["count"] == 2
+        assert w["code"] == "not_converged" and w["count"] == 2 and w["advice"] == "direct"
         assert jobs[1]["warnings"] == []
         rcs = client.get(f"/api/jobs/{jobs[0]['id']}/results/rcs").json()
         assert rcs["unconverged"] == [0, 1]

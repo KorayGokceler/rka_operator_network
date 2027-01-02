@@ -27,6 +27,11 @@ struct SAIOptions {
   double drop_tol = 0.0;       // drop a_ij with |a_ij| < drop_tol * max_j |a_ij| (diagonal kept)
   int matrix_max_nnz = 0;      // keep at most this many largest entries per row of A~ (0 = all)
   int pattern_max_nnz = 0;     // at most this many entries per row of M (0 = pattern of A~ row)
+  // > 0: the two limits follow the local density of A (finely meshed regions of an EFIE matrix need a longer pattern). Row i of M
+  // keeps p_i = clamp(adaptive_fill * nnz(A_i), pattern_max_nnz, adaptive_max) entries, row i of A~ 2 p_i. Rows where p_i is
+  // pattern_max_nnz keep exactly the two limits above.  Needs both limits.
+  double adaptive_fill = 0.0;
+  int adaptive_max = 90;
   double rcond_tol = 1e-10;    // |R_min|/|R_max| below which a rank-revealing solve is used
 };
 
@@ -40,6 +45,18 @@ public:
     detail::Timer timer;
     if (A.rows() != A.cols()) throw std::invalid_argument("SAI: matrix must be square");
     n_ = A.rows();
+    plim_.clear();
+    if (opt.adaptive_fill > 0.0) {
+      if (opt.pattern_max_nnz <= 0 || opt.matrix_max_nnz <= 0)
+        throw std::invalid_argument("SAI: adaptive_fill needs pattern_max_nnz and matrix_max_nnz");
+      plim_.resize(static_cast<std::size_t>(n_));
+      const auto* inner = A.innerNonZeroPtr();
+      for (index_t i = 0; i < n_; ++i) {
+        const double nnz = inner ? double(inner[i]) : double(A.outerIndexPtr()[i + 1] - A.outerIndexPtr()[i]);
+        plim_[static_cast<std::size_t>(i)] =
+            std::max(opt.pattern_max_nnz, int(std::min(double(opt.adaptive_max), std::ceil(opt.adaptive_fill * nnz))));
+      }
+    }
     const bool sparsify = opt.drop_tol > 0.0 || opt.matrix_max_nnz > 0;
     if (!sparsify && A.isCompressed()) {
       build<S, I, I>(A.outerIndexPtr(), A.innerIndexPtr(), A.valuePtr(), opt);
@@ -54,6 +71,7 @@ public:
       std::vector<S>().swap(C.val);
       build<S, std::int64_t, std::int32_t>(T.rowptr.data(), T.col.data(), T.val.data(), opt);
     }
+    std::vector<int>().swap(plim_);
     setup_seconds_ = timer.seconds();
   }
 
@@ -73,6 +91,12 @@ public:
   const CsrMatrix<Scalar>& matrix() const { return M_; }
 
 private:
+  int pattern_limit(index_t i, const SAIOptions& opt) const { return plim_.empty() ? opt.pattern_max_nnz : plim_[static_cast<std::size_t>(i)]; }
+  int matrix_limit(index_t i, const SAIOptions& opt) const {
+    const int p = pattern_limit(i, opt);
+    return p <= opt.pattern_max_nnz ? opt.matrix_max_nnz : std::max(opt.matrix_max_nnz, 2 * p);
+  }
+
   // Positions (into the row's arrays) of the entries kept by threshold + count limit. The
   // diagonal entry (if stored) is always kept; `maxnnz` counts it.
   template <class Sv, class IO, class IC>
@@ -101,7 +125,7 @@ private:
   }
 
   template <class S>
-  static CsrMatrix<S> sparsify_rows(const CsrMatrix<S>& C, const SAIOptions& opt) {
+  CsrMatrix<S> sparsify_rows(const CsrMatrix<S>& C, const SAIOptions& opt) const {
     CsrMatrix<S> T;
     T.n = C.n;
     T.rowptr.assign(C.n + 1, 0);
@@ -112,7 +136,7 @@ private:
 #pragma omp for schedule(static)
       for (index_t i = 0; i < C.n; ++i) {
         select_positions(C.col.data(), C.val.data(), C.rowptr[i], C.rowptr[i + 1], i, opt.drop_tol,
-                         opt.matrix_max_nnz, sel, scr);
+                         matrix_limit(i, opt), sel, scr);
         T.rowptr[i + 1] = std::int64_t(sel.size());
       }
     }
@@ -126,7 +150,7 @@ private:
 #pragma omp for schedule(static)
       for (index_t i = 0; i < C.n; ++i) {
         select_positions(C.col.data(), C.val.data(), C.rowptr[i], C.rowptr[i + 1], i, opt.drop_tol,
-                         opt.matrix_max_nnz, sel, scr);
+                         matrix_limit(i, opt), sel, scr);
         std::int64_t q = T.rowptr[i];
         for (auto p : sel) { T.col[q] = C.col[p]; T.val[q] = C.val[p]; ++q; }
       }
@@ -146,7 +170,7 @@ private:
       std::vector<std::pair<double, std::int64_t>> scr;
 #pragma omp for schedule(static)
       for (index_t k = 0; k < n_; ++k) {
-        select_positions(col, val, rp[k], rp[k + 1], k, 0.0, opt.pattern_max_nnz, sel, scr);
+        select_positions(col, val, rp[k], rp[k + 1], k, 0.0, pattern_limit(k, opt), sel, scr);
         bool has_diag = false;
         for (auto p : sel) if (index_t(col[p]) == k) { has_diag = true; break; }
         M_.rowptr[k + 1] = std::int64_t(sel.size()) + (has_diag ? 0 : 1);
@@ -169,7 +193,7 @@ private:
       VectorXc e, m;
 #pragma omp for schedule(dynamic, 32)
       for (index_t k = 0; k < n_; ++k) {
-        select_positions(col, val, rp[k], rp[k + 1], k, 0.0, opt.pattern_max_nnz, sel, scr);
+        select_positions(col, val, rp[k], rp[k + 1], k, 0.0, pattern_limit(k, opt), sel, scr);
         J.clear();
         J.push_back(std::int32_t(k));
         for (auto p : sel) if (index_t(col[p]) != k) J.push_back(std::int32_t(col[p]));
@@ -240,6 +264,7 @@ private:
 
   index_t n_ = 0;
   CsrMatrix<Scalar> M_;
+  std::vector<int> plim_;  // pattern limit of every row during the setup (adaptive_fill), empty afterwards
   index_t rank_deficient_ = 0;
   double setup_seconds_ = 0.0;
 };

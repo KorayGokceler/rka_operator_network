@@ -9,7 +9,7 @@ import { logLine, STAGES } from '../lib/jobStream';
 import { overallFraction } from '../lib/jobProgress';
 import { Empty, KV, Loading, ProgressBar, StatusBadge } from '../components/ui';
 import { Menu, Section, Workspace } from '../components/Shell';
-import { ResultWarnings } from '../components/ResultWarnings';
+import { notConverged, ResultWarnings } from '../components/ResultWarnings';
 import { formatPercent } from '../lib/training';
 import { PlotlyChart } from '../charts/PlotlyChart';
 import { PLOT_COLORS } from '../charts/PlotlyChart';
@@ -228,7 +228,7 @@ export default function JobDetailPage() {
           <Link to="/isler" className="muted">
             ‹ {i18n.jobs.title}
           </Link>
-          {status && <StatusBadge status={status} />}
+          {status && <StatusBadge status={status} unreliable={notConverged(job)} />}
           <span className="pill" data-testid="ws-state" title="WebSocket" hidden={!running}>
             <span className={`dot ${connection === 'open' ? 'ok' : connection === 'closed' ? '' : 'warn'}`} />
             {i18n.jobs.ws[connection]}

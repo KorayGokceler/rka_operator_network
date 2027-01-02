@@ -27,6 +27,8 @@ Written by `rka_solve` (C++, core/io) and by `backend/mock_solver.py`; read by t
 /convergence/iterations i32 (Na*Np,)
 /convergence/converged  i32 (Na*Np,)   1 if the relative residual of the excitation met solver.tol, else 0 (also 0 for
                         solver.type "none"); direct solver: the sampled residual estimate is tested
+/convergence@fallback_from_excitation  i64  optional attribute: on an open surface the automatic preconditioner stalled at
+                        this excitation and a second one (ILU0) was used from there on; such problems are sensitive
 /currents/excitation_index  i32 (Ns,)  which excitations have saved currents
 /currents/triangle_J_re f64 (Ns, Nt, 3) surface current vector at triangle centroids (A/m), real
 /currents/triangle_J_im f64 (Ns, Nt, 3) imaginary part

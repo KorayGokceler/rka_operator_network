@@ -194,6 +194,11 @@ class ResultFile:
             ok = ~has | (last <= self.tolerance * (1.0 + 1e-9))
         return ok, last
 
+    def fallback_from(self) -> Optional[int]:
+        """First excitation that needed the solver's second preconditioner; None if there was none (or an old file)."""
+        v = self._f["convergence"].attrs.get("fallback_from_excitation") if "convergence" in self._f else None
+        return None if v is None else int(v)
+
     def provenance(self) -> dict[str, Any]:
         """Where the result comes from; a value the file does not hold is None (shown as "unknown")."""
         m = self.meta

@@ -36,7 +36,7 @@ FLOOR_DB = 60.0                 # a chart shows this much below its highest valu
 NO_VALUE = -399.0               # sigma_to_dbsm writes -400 for sigma = 0
 LETTERS = "ABCD"
 SYMBOL = {"theta": "θ", "phi": "φ"}
-SERIOUS = ("not_converged", "mock_solver", "check_failed", "no_record")
+SERIOUS = ("not_converged", "sensitive", "mock_solver", "check_failed", "no_record")
 
 
 @dataclass

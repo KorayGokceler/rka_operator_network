@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useGo } from '../lib/useGo';
 import { useT } from '../i18n';
 import { useDeleteJob, useGeometries, useJobs } from '../api/hooks';
+import { notConverged } from '../components/ResultWarnings';
 import { Empty, Loading, ProgressBar, StatusBadge } from '../components/ui';
 import { Icon } from '../components/Shell';
 import { ReportMenu } from '../components/ReportMenu';
@@ -87,7 +88,7 @@ export default function JobsPage() {
                     <td className="muted">{gname(j.geometry_id)}</td>
                     <td className="num">{formatFrequency(j.config.frequency_hz)}</td>
                     <td style={{ minWidth: 150 }}>
-                      <StatusBadge status={j.status} />
+                      <StatusBadge status={j.status} unreliable={notConverged(j)} />{' '}
                       {!!j.warnings?.length && (
                         <span className="pill warn-text" data-testid="job-warnings">
                           {i18n.results.warnings.count(j.warnings.length)}

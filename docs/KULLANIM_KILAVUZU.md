@@ -262,7 +262,7 @@ setlerinde yapılabilir.
 | "STEP/IGES için metre cinsinden pozitif bir hedef kenar uzunluğu girin" | **Hedef ağ kenarı (m)** alanını doldurun |
 | "Yüzey kapalı değil … CFIE kullanılamaz, EFIE seçilecek" | sonuç EFIE ile hesaplanır; mümkünse CAD'i kapalı hale getirin |
 | İş **Başarısız**, iletide bellek | ağı kabalaştırın ya da **Yöntem** olarak MLFMA seçin |
-| Yakınsamayan uyarım (rezidü tolerans üstünde) | **Yakınsama** sekmesine bakın; **Maks. iterasyon** değerini artırın ya da ağı gözden geçirin |
+| İş listesinde **Yakınsamadı**, sonuç üstünde **Sonuç güvenilir değil** | uyarıdaki **Ne yapmalı?** cümlesini uygulayıp yeniden çözün; o açılardaki değerleri kullanmayın. Ayarlar **Otomatik** ise önce **Yakınsama** sekmesine bakın |
 | "Zaten çalışan bir eğitim var" | önce süren eğitimi **Durdur** |
 | "GPU bulunamadı: cihaz olarak CPU seçin" | **Cihaz**: **CPU**, ya da NVIDIA sürücüsünü denetleyin |
 | "Google Drive bağlantısı bu kurulumda henüz açılmadı" | istemci dosyasını yükleyin ([KURULUM.md](KURULUM.md)) |

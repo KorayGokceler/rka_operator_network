@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ResultWarnings } from './ResultWarnings';
+import { notConverged, ResultWarnings } from './ResultWarnings';
 import { buildCsv, seriesFromResponse } from '../lib/rcsSeries';
 import type { RcsResponse } from '../api/types';
 
@@ -19,6 +19,21 @@ describe('ResultWarnings', () => {
     expect(screen.getByTestId('result-warnings')).toHaveTextContent('8 uyarımın 2 tanesi yakınsamadı');
     expect(screen.getByTestId('result-warnings')).toHaveTextContent('θ=0° φ=90° (φ) ve 1 tane daha');
     expect(screen.getByTestId('result-warnings')).toHaveTextContent('λ/5');
+  });
+
+  it('makes a result that did not converge stand out and says what to do', () => {
+    const base = { code: 'not_converged' as const, count: 1, total: 2, tolerance: 0.001, worst_residual: 0.2, indices: [1], excitations: [] };
+    const { rerender } = render(<ResultWarnings warnings={[{ ...base, advice: 'direct' }]} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Sonuç güvenilir değil');
+    expect(screen.getByRole('alert')).toHaveTextContent('Çözücü tipini Doğrudan (LU), yöntemi Otomatik yapıp yeniden çözün');
+    rerender(<ResultWarnings warnings={[base]} />); // checked by an earlier version
+    expect(screen.getByRole('alert')).toHaveTextContent('Maks. iterasyon değerini artırıp');
+    rerender(<ResultWarnings warnings={[{ code: 'open_mesh', boundary_edges: 3 }]} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    expect(notConverged({ status: 'completed', warnings: [base] })).toBe(true);
+    expect(notConverged({ status: 'completed', warnings: [{ code: 'mock_solver' }] })).toBe(false);
+    expect(notConverged({ status: 'completed' })).toBe(false);
   });
 
   it('marks the affected samples of a curve and of the exported table', () => {

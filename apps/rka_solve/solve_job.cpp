@@ -22,6 +22,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <new>
 #include <optional>
@@ -140,6 +141,7 @@ struct Ctx {
   double k = 0, lambda = 0;
   mom::Formulation form = mom::Formulation::Auto;
   std::string form_name, method, solver_type, precond;
+  bool open_surface = false;  // EFIE on a mesh with boundary edges: the iterative solvers need stronger settings
   std::vector<mom::PlaneWave> waves;  // per excitation (e = i_angle * n_pol + i_pol)
   std::unique_ptr<io::InitialGuessFile> guess;  // solver.initial_guess (Krylov solvers only)
 
@@ -226,8 +228,11 @@ public:
                                                     : std::vector<std::size_t>{na_, np_, 2};
     writer_.write_rcs(sigma_, ffre_, ffim_, dims, cfg_.bistatic() ? std::span<const double>(cfg_.obs_theta_deg) : std::span<const double>(),
                       cfg_.bistatic() ? std::span<const double>(cfg_.obs_phi_deg) : std::span<const double>());
-    writer_.write_convergence(residuals_, iterations_, converged_);
+    writer_.write_convergence(residuals_, iterations_, converged_, fallback_from_);
   }
+
+  // The automatic preconditioner stalled at excitation e; the second one was used from there on.
+  void note_fallback(std::size_t e) { fallback_from_ = static_cast<std::int64_t>(e); }
 
 private:
   void store(std::size_t base, const mom::FarField& F) {
@@ -248,6 +253,7 @@ private:
   std::vector<double> sigma_, ffre_, ffim_, obs_th_, obs_ph_;
   std::vector<std::vector<double>> residuals_;
   std::vector<std::int32_t> iterations_, converged_;
+  std::int64_t fallback_from_ = -1;
   std::vector<cplx> jbuf_;
 };
 
@@ -302,9 +308,11 @@ void operator_outputs(Ctx& c, const LinearOperator& A, const mom::Assembler& asm
 }
 
 // ------------------------------------------------------------------------------------------------
-// Krylov loop shared by dense-iterative MoM and MLFMA.
+// Krylov loop shared by dense-iterative MoM and MLFMA.  `make_stronger` (may be empty): builds a second preconditioner for an
+// excitation that M does not bring to the tolerance; it is then used for the rest of the job.  nullptr: not available.
+using PrecondMaker = std::function<std::unique_ptr<Preconditioner>()>;
 void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* M, const mom::Assembler& asmb,
-                         Collector& col) {
+                         Collector& col, PrecondMaker make_stronger = {}) {
   const std::size_t n_exc = c.cfg.n_excitations(), np = c.cfg.n_pol();
   const index_t N = A.size();
   const solver::SolverType st = solver::parse_solver_type(c.solver_type);
@@ -313,9 +321,9 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
   opt.tol = c.cfg.tol;
   opt.max_iter = c.cfg.max_iter;
   opt.restart = c.cfg.restart;
-  // MLFMA + EFIE needs a long Krylov memory (core/mlfma/README.md): enforce restart >= 100.
-  if (c.method == "mlfma" && c.form_name == "EFIE" && opt.restart < 100) {
-    (void)std::fprintf(stderr, "rka_solve: EFIE + MLFMA: GMRES restart %d -> 100\n", opt.restart);
+  // MLFMA + EFIE and every open surface need a long Krylov memory (core/mlfma/README.md): enforce restart >= 100.
+  if (((c.method == "mlfma" && c.form_name == "EFIE") || c.open_surface) && opt.restart < 100) {
+    (void)std::fprintf(stderr, "[rka_solve] EFIE: GMRES restart %d -> 100\n", opt.restart);
     opt.restart = 100;
   }
   opt.stop_flag = &c.stop.flag;
@@ -327,6 +335,30 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
   std::vector<bool> have(np, false);
   VectorXc b, x;
   int n_unconverged = 0;
+
+  // One excitation.  With `make_stronger`, M gets at most 200 iterations (half of max_iter if that is less) and the stronger
+  // preconditioner goes on from there; max_iter stays the limit of the sum.
+  std::unique_ptr<Preconditioner> strong;
+  auto solve_one = [&](std::size_t e, const VectorXc& rhs, VectorXc& sol) {
+    if (!make_stronger || opt.max_iter < 2) return solver::solve(st, A, rhs, sol, opt, strong ? strong.get() : M);
+    solver::SolverOptions o = opt;
+    o.max_iter = std::min(200, opt.max_iter / 2);
+    solver::SolverResult r = solver::solve(st, A, rhs, sol, o, M);
+    if (r.converged || r.cancelled || c.stop.flag.load()) return r;
+    (void)std::fprintf(stderr, "[rka_solve] residual %.3e after %d iterations with %s: changing to ilu0\n", r.final_rel_residual, r.iterations,
+                       c.precond.c_str());
+    strong = make_stronger();
+    if (strong) col.note_fallback(e);
+    make_stronger = {};
+    c.check_stop();
+    const int used = r.iterations;
+    o.max_iter = opt.max_iter - used;
+    if (opt.callback) o.callback = [&](int it, double res) { return opt.callback(used + it, res); };
+    solver::SolverResult r2 = solver::solve(st, A, rhs, sol, o, strong ? strong.get() : M);
+    r2.iterations += used;
+    r2.residual_history.insert(r2.residual_history.begin(), r.residual_history.begin(), r.residual_history.end());
+    return r2;
+  };
 
   // Block GMRES (solver.block_size > 1): the excitations are solved in groups.  Every right-hand side that a group leaves
   // above the tolerance (nearly dependent right-hand sides, stagnation) is finished below by plain GMRES from the block solution.
@@ -356,7 +388,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
         bool converged = br.converged[i];
         if (!converged) {
           opt.callback = [&](int, double) { return !c.stop.flag.load(); };
-          const solver::SolverResult res = solver::solve(st, A, VectorXc(B.col(col_i)), x, opt, M);
+          const solver::SolverResult res = solve_one(e0 + i, VectorXc(B.col(col_i)), x);
           if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
           hist.insert(hist.end(), res.residual_history.begin(), res.residual_history.end());
           its = br.block_steps + res.iterations;
@@ -395,7 +427,7 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
       c.ev.iteration(ex, nex, it, r, it == 1 && ex == 0);
       return !c.stop.flag.load();
     };
-    const solver::SolverResult res = solver::solve(st, A, b, x, opt, M);
+    const solver::SolverResult res = solve_one(e, b, x);
     if (res.cancelled || c.stop.flag.load()) throw Cancelled{};
     if (!res.converged) {
       ++n_unconverged;
@@ -418,6 +450,39 @@ void iterative_solve_all(Ctx& c, const LinearOperator& A, const Preconditioner* 
 // ------------------------------------------------------------------------------------------------
 // Dense MoM
 solver::PrecondType parse_precond(const std::string& s) { return solver::parse_precond_type(s); }
+
+// Options of the near-field preconditioners. Closed bodies: SAI with 30 entries per row, ILU(0) in one part per thread.
+// Open surfaces (EFIE; core/mlfma/README.md, "Open surfaces"): the SAI pattern grows with the local mesh density, because 30
+// entries stop converging on meshes finer than ~lambda/15, and ILU(0) needs a diagonal shift and one part.
+solver::PreconditionerConfig near_precond_config(const Ctx& c, solver::PrecondType type) {
+  solver::PreconditionerConfig pc;
+  pc.type = type;
+  pc.ilu0.num_parts = 0;
+  pc.sai.pattern_max_nnz = 30;
+  pc.sai.matrix_max_nnz = 40;
+  if (c.open_surface) {
+    pc.sai.adaptive_fill = 1.0 / 12.0;
+    pc.sai.adaptive_max = 90;
+    pc.ilu0.diag_shift = cplx(0.0, 0.1);
+    pc.ilu0.num_parts = 1;
+  }
+  return pc;
+}
+
+// Second preconditioner of an open surface with automatic settings (two sheets close to each other: SAI stalls, the shifted
+// ILU(0) converges; core/mlfma/README.md).  It needs about the memory of the near field once more: skipped if that is short.
+template <class S>
+PrecondMaker ilu0_fallback(const Ctx& c, const Eigen::SparseMatrix<S, Eigen::RowMajor>& near) {
+  if (!c.open_surface || c.cfg.preconditioner != "auto") return {};
+  return [&c, &near]() -> std::unique_ptr<Preconditioner> {
+    const double bytes = static_cast<double>(near.nonZeros()) * static_cast<double>(sizeof(S) + sizeof(int));
+    if (bytes > 0.8 * static_cast<double>(available_memory_bytes())) {
+      (void)std::fprintf(stderr, "[rka_solve] ilu0 needs %s, not enough memory\n", fmt_bytes(bytes).c_str());
+      return nullptr;
+    }
+    return solver::make_preconditioner<S>(near, near_precond_config(c, solver::PrecondType::ILU0));
+  };
+}
 
 void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& writer, double& solve_seconds) {
   const index_t N = pm.rwg.size();
@@ -492,6 +557,7 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
     c.ev.stage("precondition", "Ön koşullayıcı kuruluyor (" + c.precond + ")");
     c.ev.progress("precondition", 0.0, true);
     std::unique_ptr<Preconditioner> M;
+    Eigen::SparseMatrix<cplx, Eigen::RowMajor> S;  // near field (ilu0, sai)
     const solver::PrecondType pt = parse_precond(c.precond);
     if (pt == solver::PrecondType::Jacobi) {
       M = std::make_unique<solver::DiagonalPreconditioner>(Z);
@@ -500,8 +566,10 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
       const auto part = solver::BlockPartition::from_labels(bx.label);
       M = std::make_unique<solver::BlockJacobiPreconditioner<cplx>>(Z, part);
     } else if (pt == solver::PrecondType::ILU0 || pt == solver::PrecondType::SAI) {
-      // sparse near-field of the dense matrix: entries between a box and its 26 neighbours
-      const Boxes bx = make_boxes(pm, 64);
+      // sparse near-field of the dense matrix: entries between a box and its 26 neighbours.  Open surfaces: boxes of 0.25
+      // wavelength as in the MLFMA, so that a row has as many entries as the SAI pattern rule expects.
+      const double per_box = static_cast<double>(N) * 0.0625 * c.lambda * c.lambda / pm.stats.total_area;
+      const Boxes bx = make_boxes(pm, c.open_surface ? std::clamp(per_box, 16.0, 250.0) : 64.0);
       std::vector<std::vector<int>> cols(static_cast<std::size_t>(N));
 #pragma omp parallel for schedule(static)
       for (index_t i = 0; i < N; ++i) {
@@ -513,19 +581,15 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
             row.push_back(static_cast<int>(j));
         }
       }
-      Eigen::SparseMatrix<cplx, Eigen::RowMajor> S(N, N);
+      S.resize(N, N);
       Eigen::VectorXi sizes(N);
       for (index_t i = 0; i < N; ++i) sizes[i] = static_cast<int>(cols[static_cast<std::size_t>(i)].size());
       S.reserve(sizes);
       for (index_t i = 0; i < N; ++i)
         for (int j : cols[static_cast<std::size_t>(i)]) S.insert(i, j) = Z(i, j);
       S.makeCompressed();
-      solver::PreconditionerConfig pc;
-      pc.type = pt;
-      pc.ilu0.num_parts = 0;
-      pc.sai.pattern_max_nnz = 30;
-      pc.sai.matrix_max_nnz = 40;
-      M = solver::make_preconditioner<cplx>(S, pc);
+      M = solver::make_preconditioner<cplx>(S, near_precond_config(c, pt));
+      if (!c.open_surface) S.resize(0, 0);  // only ilu0_fallback needs it later
     }
     c.check_stop();
     c.ev.progress("precondition", 1.0, true);
@@ -533,7 +597,7 @@ void run_dense(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
     c.ev.stage("solve", std::to_string(n_exc) + " uyarım çözülüyor");
     const auto ts = Clock::now();
     DenseOperator op(Z);
-    iterative_solve_all(c, op, M.get(), asmb, col);
+    iterative_solve_all(c, op, M.get(), asmb, col, ilu0_fallback(c, S));
     solve_seconds = seconds_since(ts);
   }
 
@@ -589,12 +653,8 @@ void run_mlfma(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
   const solver::PrecondType pt = parse_precond(c.precond);
   if (pt != solver::PrecondType::None) {
     const auto part = solver::BlockPartition::from_labels(op.leaf_box_of_unknown());
-    solver::PreconditionerConfig pc;
-    pc.type = pt;
+    solver::PreconditionerConfig pc = near_precond_config(c, pt);
     pc.partition = &part;
-    pc.ilu0.num_parts = 0;  // domain-decomposed over the OpenMP threads
-    pc.sai.pattern_max_nnz = 30;
-    pc.sai.matrix_max_nnz = 40;
     if (nf_s) M = solver::make_preconditioner<cplxf>(*nf_s, pc);
     else if (nf_d) M = solver::make_preconditioner<cplx>(*nf_d, pc);
     else throw JobError(kExitRuntime, "MLFMA yakın alan matrisi yok");
@@ -614,7 +674,7 @@ void run_mlfma(Ctx& c, const geometry::PreparedMesh& pm, io::ResultWriter& write
   } else {
     c.ev.stage("solve", std::to_string(n_exc) + " uyarım çözülüyor");
     const auto ts = Clock::now();
-    iterative_solve_all(c, op, M.get(), op.assembler(), col);
+    iterative_solve_all(c, op, M.get(), op.assembler(), col, nf_s ? ilu0_fallback(c, *nf_s) : ilu0_fallback(c, *nf_d));
     solve_seconds = seconds_since(ts);
   }
 
@@ -680,6 +740,8 @@ static int run_inner(Ctx& c) {
   if ((c.form == mom::Formulation::MFIE || c.form == mom::Formulation::CFIE) && !pm.stats.closed)
     throw JobError(kExitUnsupported, c.form_name + " yalnızca kapalı yüzeylerde kullanılabilir");
 
+  c.open_surface = !pm.stats.closed;
+
   // ---- method
   const double dense_bytes = 16.0 * static_cast<double>(N) * static_cast<double>(N);
   const double avail = static_cast<double>(available_memory_bytes());
@@ -716,9 +778,10 @@ static int run_inner(Ctx& c) {
   if (c.solver_type == "auto") c.solver_type = c.method == "mom" ? "direct" : "gmres";
   if (c.solver_type == "direct" && c.method != "mom") throw JobError(kExitUnsupported, "direct çözücü yalnızca method=mom ile kullanılabilir");
   c.precond = cfg.preconditioner;
-  // auto: dense iterative -> block-Jacobi on spatial boxes; MLFMA -> SAI on the near field
-  // (core/mlfma/README.md: the only preconditioner that converges for EFIE, robust and small for CFIE).
-  if (c.precond == "auto") c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" ? "sai" : "block_jacobi");
+  // auto: MLFMA and open surfaces -> SAI on the near field (core/mlfma/README.md: block-Jacobi does not converge for EFIE);
+  // dense iterative on closed bodies -> block-Jacobi on spatial boxes.
+  if (c.precond == "auto")
+    c.precond = c.solver_type == "direct" ? "none" : (c.method == "mlfma" || c.open_surface ? "sai" : "block_jacobi");
   if (c.solver_type == "direct" || c.solver_type == "none") c.precond = "none";
   if (c.guess && c.solver_type == "direct")
     (void)std::fprintf(stderr, "[rka_solve] solver.initial_guess is ignored by the direct solver\n");

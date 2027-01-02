@@ -16,6 +16,8 @@ sonra konur.
 - Aynı ağda çok sayıda uyarımın blok halinde çözülmesi.
 - İlerleme olayları, iptal (yarım sonuç dosyası bırakmadan), anlamlı çıkış kodları.
 - HDF5 sonuç dosyası; istenince yüzey akımları, RWG tanımları ve katsayıları.
+- Açık yüzeylerde yinelemeli çözüm otomatik ayarla yakınsar: ön koşullayıcı ağ sıklığına uyar, takılırsa ikincisine
+  geçilir. Kapalı cisimlerin sonuçları değişmedi.
 
 ### Geometri
 
@@ -31,6 +33,7 @@ sonra konur.
 - İş kuyruğu; sunucu yeniden başlasa da süren çözümün bulunması; SSH ile başka bir makinede çözüm.
 - PDF rapor: bir iş, 2-4 işin karşılaştırması ya da biten bir optimizasyon araması; Türkçe ve İngilizce, isteğe bağlı
   kurum adı ve logo. Uyarılar her zaman ilk sayfadadır.
+- Yakınsamayan sonuç iş listesinde "Yakınsamadı" görünür; sonuç ekranı ne yapılacağını söyler.
 
 ### Vekil model
 
@@ -87,4 +90,4 @@ sonra konur.
 | BS-10 | Yaklaşık 1 milyon bilinmeyenli çözüm yalnız bir kez, bir kürede ölçüldü | |
 | BS-11 | Vekil modelin ağı tasarımdan tasarıma değişen ailelerdeki davranışı sınırlı sınandı | sonuçları çözücüyle doğrulayın |
 | BS-12 | PyTorch yalnız sürümle kilitlidir, özet değeriyle değil; GPU sunucusuna kurulumda sürüm aralıkları kullanılır | sürüm tanımındaki paket listesini saklayın |
-| BS-13 | Açık yüzeylerde (EFIE) yinelemeli çözücü yakınsamayabilir (0,5 m levha, 3 GHz örneğinde gözlendi) | küçük problemlerde çözücü olarak **Doğrudan (LU)** seçin |
+| BS-13 | Birbirine çok yakın açık yüzeylerde (aralık yaklaşık λ/50 ve altı) MLFMA sonucu 1 dB'yi aşan hata taşıyabilir ya da çözüm yakınsamayabilir; sonuçta uyarı çıkar. 0,5 m levha, 3 GHz örneği giderildi | yöntemi **Otomatik** bırakın (N 15 000'e kadar LU) ya da MLFMA hassasiyetini 5 basamak, en küçük kutu boyunu 0,4 λ yapıp karşılaştırın |

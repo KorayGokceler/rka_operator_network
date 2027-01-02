@@ -223,3 +223,4 @@ ve adım süresi GPU'da ölçülür. L4'te ilk ölçüm (12 blok, 32.768 sorgu, 
 |---|---|---|---|
 | A1 | 1 Ocak 2027 | Ölçütler tuttu. Test tasarımlarında akım hatası %25,3, eski başlıkta %31,7 (küçük veri, 3 tohum): [dogrusal_baslik.md](research/dogrusal_baslik.md). Akım her bilinmeyende doğrudan okunabiliyor | a806730, 866af44 |
 | G3 | 2 Ocak 2027 | Ölçütler tuttu. İş, 2-4 işin karşılaştırması ve biten arama için Türkçe/İngilizce PDF; aynı işin iki raporu tarih dışında aynı, uyarılar hep ilk sayfada. Yeni paket yok. Gerçek Windows kurulumunda denenmedi | d77eb09, fe68db0, 71a1dc5 |
+| E1 | 2 Ocak 2027 | Ölçüt tuttu: 0,5 m levha (1,5/3/6 GHz, λ/10 ve λ/20) otomatik ayarla 1e-3'e 20-47 iterasyonda iner; LU ile fark en çok 0,047 dB (N ≤ 16 936). Kalan sınır: λ/50 ve daha yakın açık levhalar (BS-13) | 8a88904, 9f58fd6, 7d8ef01, 708934b |

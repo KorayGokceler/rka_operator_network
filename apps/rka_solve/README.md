@@ -79,7 +79,8 @@ start -> mesh -> setup -> stage fill -> (progress) -> stage precondition -> (pro
 | `formulation.type` | CFIE (alpha from job, default 0.5) for closed surfaces, EFIE for open ones. MFIE/CFIE on open surfaces: error (exit 3) |
 | `method` | `mom` if N <= 15000 else `mlfma`. (Not built: `mom`, if the dense matrix needs <= 90 % of the available memory, else error.) An explicit `mom` is refused (exit 3) if N^2 * 16 B exceeds 90 % of `MemAvailable` / the cgroup limit |
 | `solver.type` | `mom` -> `direct`, `mlfma` -> `gmres` |
-| `solver.preconditioner` | `direct`: none. Iterative on dense MoM: **block-Jacobi** (spatial boxes of ~64 unknowns from a uniform grid over the RWG edge midpoints, double precision LU of the dense diagonal blocks). MLFMA: **block-Jacobi** on the MLFMA near-field matrix with the leaf boxes as blocks (`BlockPartition::from_labels(leaf_box_of_unknown())`, storage precision = `near_field_precision`) (to be revisited when core/mlfma documents a different recommendation) |
+| `solver.preconditioner` | `direct`: none. MLFMA, and every iterative solve on an **open surface**: **SAI** of the near field (see below). Iterative on dense MoM of a closed body: **block-Jacobi** (spatial boxes of ~64 unknowns from a uniform grid over the RWG edge midpoints, double precision LU of the dense diagonal blocks). |
+| `solver.restart` | the job's value; at least 100 for EFIE with MLFMA and for every open surface |
 
 Details:
 
@@ -89,11 +90,15 @@ Details:
   original matrix (`||b_S - Z_S x|| / ||b_S||`, rows copied before the factorisation), i.e. a real but sampled
   check (typically ~1e-15).
 * **mom + gmres/fgmres/bicgstab**: Krylov solver on `DenseOperator`. `ilu0` / `sai` on dense MoM use a sparse
-  matrix with the entries between a box and its 26 neighbouring boxes; `block_jacobi` as above; `none`/`jacobi`
+  matrix with the entries between a box and its 26 neighbouring boxes (~64 unknowns per box; open surfaces: 0.25 wavelength); `block_jacobi` as above; `none`/`jacobi`
   straightforward.
 * **mlfma**: `MlfmaOperator` (`digits`, `leaf_box_wavelengths`, `near_field_precision` from `job.mlfma`), RHS from
   `plane_wave_rhs(op.assembler(), ...)` so scaling matches. `ilu0` uses the domain-decomposed variant (one part per
   OpenMP thread), `sai` uses `pattern_max_nnz = 30`, `matrix_max_nnz = 40`.
+* **Open surfaces** (`near_precond_config`): the SAI pattern of a row is 1/12 of its near-field entries, between 30 and 90
+  (`SAIOptions::adaptive_fill`), and `ilu0` runs in one part with the diagonal shift 0.1j. With 30 entries everywhere the
+  iteration stalls on meshes finer than about lambda/15; block-Jacobi stalls already at lambda/10. Measurements:
+  `core/mlfma/README.md`, "Open surfaces". Closed bodies keep the fixed settings above.
 * **Warm start** (Krylov): the first guess of an excitation is the solution of the previous excitation with the same
   polarisation, but only if `||b - b_prev|| < 0.7 ||b||` (then the initial residual provably shrinks); otherwise
   zero. Excitations are ordered `e = i_angle * n_pol + i_pol`, so a monostatic sweep warm-starts angle by angle.
